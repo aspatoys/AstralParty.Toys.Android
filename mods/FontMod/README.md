@@ -2,7 +2,7 @@
 
 适用于已安装 CesiumLoader 的吉星派对安卓版。模组跟随手机主题字体，替换游戏内 FairyGUI、旧版动态字体和场景中的 TMP 文本。也可以手动选择 `.ttf`、`.otf` 或 `.ttc` 字库。
 
-在工具箱打开「模组 → 安装本地模组」，选择 `FontMod-android-1.1.0-android-theme.1.zip`，然后完全重启游戏。已有 FontMod 配置会保留。清空 `fontPath` 和 `fontFamily` 后，`followSystemFont: true` 会启用自动跟随。将 `enabled` 设为 `false` 可以恢复游戏默认字体。
+在工具箱打开「模组 → 安装本地模组」，选择 `FontMod-android-1.1.0-android-theme.2.zip`，然后完全重启游戏。已有 FontMod 配置会保留。清空 `fontPath` 和 `fontFamily` 后，`followSystemFont: true` 会启用自动跟随。将 `enabled` 设为 `false` 可以恢复游戏默认字体。
 
 ## 配置
 

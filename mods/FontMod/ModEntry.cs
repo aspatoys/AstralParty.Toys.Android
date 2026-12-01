@@ -39,7 +39,7 @@ namespace FontMod
         private bool _trimPending;
 
         public override string Name => "系统字体（跟随手机主题）";
-        public override string Version => "1.1.0-android-theme.1";
+        public override string Version => "1.1.0-android-theme.2";
         public override string Author => "CesiumLoader";
         public override string Description => "跟随 Android 手机主题字体，替换游戏界面字体，也支持手动指定字库。";
 

@@ -18,8 +18,9 @@ namespace FontMod
         private readonly BaseFont _inner;
         private readonly PropertyInfo _fontAssetProp;
         private TextFormat _lastFormat;
+        private Action<string> _prepareText;
 
-        internal static DynamicBridgeTmpFont Create(string fontName, object tmpFontAsset)
+        internal static DynamicBridgeTmpFont Create(string fontName, object tmpFontAsset, Action<string> prepareText)
         {
             if (tmpFontAsset == null) return null;
             Type tmpFontType = typeof(BaseFont).Assembly.GetType("FairyGUI.TMPFont");
@@ -35,6 +36,7 @@ namespace FontMod
             prop.SetValue(inner, tmpFontAsset, null);
 
             var bridge = new DynamicBridgeTmpFont(fontName, inner, prop);
+            bridge._prepareText = prepareText;
             bridge.SyncFromInner();
             return bridge;
         }
@@ -107,6 +109,7 @@ namespace FontMod
 
         public override void PrepareCharacters(string text)
         {
+            _prepareText?.Invoke(text);
             _inner.PrepareCharacters(text);
         }
 
@@ -159,6 +162,7 @@ namespace FontMod
             catch
             {
             }
+            _prepareText = null;
             this.mainTexture = null;
         }
     }

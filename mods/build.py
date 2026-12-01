@@ -136,5 +136,14 @@ if not ui_only:
     card_target.mkdir(parents=True, exist_ok=True)
     shutil.copy2(card, card_target / 'CardSkinMod.dll')
     shutil.copy2(ROOT / 'CardSkinMod/CardSkinMod.json', card_target / 'CardSkinMod.json')
+if not ui_only:
+    import sys
+    command = [sys.executable, str(ROOT / 'build.py'), '--fontmod-only', '--refs', str(args.refs), '--sdk', str(sdk)]
+    if args.tools:
+        command.extend(['--tools', str(args.tools)])
+    subprocess.run(command, check=True)
+    version = json.loads((ROOT / 'FontMod/FontMod.json').read_text(encoding='utf-8'))['version']
+    with ZipFile(ROOT.parent / 'out' / f'FontMod-android-{version}.zip') as font_package:
+        font_package.extractall(staged / 'mods')
 shutil.copytree(staged, assets, dirs_exist_ok=True)
 print('Bundled overlay and Android API (existing speed, camera and card adapters retained).' if args.overlay_and_api_only else 'Bundled overlay only (existing API, speed adapter and camera retained).' if args.overlay_only else 'Bundled AndroidApi, overlay and panel-only speed adapter (official SDK retained).')

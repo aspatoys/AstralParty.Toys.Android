@@ -13,6 +13,7 @@ MOBILE_OVERRIDDEN_MODS = {
     'cesiumoverlaymod',
     'speedhackmod',
     'freecameramod',
+    'fontmod',
     'languageunlockmod',
 }
 
@@ -92,6 +93,7 @@ def stage_managed(
             'CesiumLoader.Mobile.API.dll',
             'mods/CesiumOverlayMod/CesiumOverlayMod.dll',
             'mods/CardSkinMod/CardSkinMod.dll',
+            'mods/FontMod/FontMod.dll',
         ):
             if not (stage / required).is_file():
                 raise SystemExit(f'Missing required staged file: {required}')

@@ -10,6 +10,8 @@ namespace FontMod
     internal sealed class BuiltTmpFontBundle
     {
         internal object TmpFontAsset;
+        internal BuiltTmpFontBundle RuntimeFallback;
+        internal Action<string> PrepareText;
         internal object SourceUnityFont;
         internal string SourcePath;
         internal Material ClonedMaterial;
@@ -27,6 +29,9 @@ namespace FontMod
             ClonedMaterial = null;
             DestroyUnityObj(TmpFontAsset);
             TmpFontAsset = null;
+            RuntimeFallback?.Destroy();
+            RuntimeFallback = null;
+            PrepareText = null;
             DestroyUnityObj(SourceUnityFont);
             SourceUnityFont = null;
         }
@@ -246,6 +251,69 @@ namespace FontMod
                 }
             }
 
+            if (built != null)
+            {
+                var target = built.TmpFontAsset;
+                var attempted = new HashSet<uint>();
+                built.PrepareText = text =>
+                {
+                    if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(fallbackFontsCsv)) return;
+                    try
+                    {
+                        var lookup = GetPropertyValue(target, "characterLookupTable") as IDictionary;
+                        if (lookup == null) return;
+                        var needed = new System.Text.StringBuilder();
+                        for (int i = 0; i < text.Length; i++)
+                        {
+                            int first = i;
+                            uint code = CodePoint(text, ref i);
+                            if (code >= 32 && !lookup.Contains(code) && attempted.Add(code))
+                                needed.Append(text, first, i - first + 1);
+                        }
+                        if (needed.Length == 0) return;
+                        InvokeTryAddCharacters(target, needed.ToString(), out string missing);
+                        if (!string.IsNullOrEmpty(missing))
+                            FillMissingGlyphsInSameAtlas(target, missing, fallbackFontsCsv, resolvedFile,
+                                samplingPointSize, atlasPadding, log);
+                    }
+                    catch (Exception e) { log?.Debug("动态补字失败: " + e.Message); }
+                };
+                try
+                {
+                    var prop = target.GetType().GetProperty("fallbackFontAssetTable");
+                    if (prop != null)
+                    {
+                        var list = prop.GetValue(target, null) as IList;
+                        if (list == null && prop.CanWrite)
+                        {
+                            list = (IList)Activator.CreateInstance(prop.PropertyType);
+                            prop.SetValue(target, list, null);
+                        }
+                        // One dynamic fallback atlas handles text outside the warmup set.
+                        // Sharing the game's own asset afterwards also preserves game-specific glyphs.
+                        if (list != null)
+                        {
+                            foreach (var entry in (fallbackFontsCsv ?? "").Split(','))
+                            {
+                                if (!FontPathSpec.IsPath(entry)) continue;
+                                var candidate = FontFileResolver.Resolve(entry, "", "", "", loaderRoot, FontType, FontEngineType, null);
+                                if (candidate == null || (candidate.FilePath == resolvedFile?.FilePath &&
+                                    candidate.FaceIndex == resolvedFile.FaceIndex)) continue;
+                                var fallback = TryBuildFromFilePath(candidate, loaderRoot, "", samplingPointSize,
+                                    atlasPadding, Math.Min(atlasSize, 2048), fontScale, normalWeight, boldWeight,
+                                    false, templateOriginalAsset, log);
+                                if (fallback == null) continue;
+                                built.RuntimeFallback = fallback;
+                                list.Add(fallback.TmpFontAsset);
+                                break;
+                            }
+                            if (templateOriginalAsset != null && !ReferenceEquals(templateOriginalAsset, target))
+                                list.Add(templateOriginalAsset);
+                        }
+                    }
+                }
+                catch (Exception e) { log?.Warn("设置 TMP 动态回退失败: " + e.Message); }
+            }
             return built;
         }
 
@@ -594,6 +662,14 @@ namespace FontMod
             }
         }
 
+        private static uint CodePoint(string text, ref int index)
+        {
+            if (!char.IsSurrogatePair(text, index)) return text[index];
+            uint code = (uint)char.ConvertToUtf32(text, index);
+            index++;
+            return code;
+        }
+
         private int FillMissingGlyphsInSameAtlas(
             object tmpAsset,
             string missingChars,
@@ -669,7 +745,7 @@ namespace FontMod
                 var seen = new HashSet<uint>();
                 for (int i = 0; i < missingChars.Length; i++)
                 {
-                    uint u = (uint)missingChars[i];
+                    uint u = CodePoint(missingChars, ref i);
                     if (u < 32 || charLookup.Contains(u)) continue;
                     if (seen.Add(u)) pending.Add(u);
                 }

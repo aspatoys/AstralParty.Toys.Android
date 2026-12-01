@@ -12,7 +12,8 @@
 | `ModEntry.cs` | 订阅 SDK 配置变更事件，在游戏线程解析及检查主题，应用后回填状态。跳过 Windows 字体导出和后台预加载。 |
 | `FontFileResolver.cs` | 支持路径的 `#编号` 和默认字面，使用安卓可用的接口读取和写入字库索引。 |
 | `FontReplacement.cs` | 将运行时字库及回退链传给上游渲染管线，提供应用和缓存状态。旧字体列表写入沿用安卓原子写入接口。 |
-| `TmpFontFactory.cs` | 探测路径型 TMP 创建方法，支持 TTC 抽面和路径型缺字回退。 |
+| `DynamicBridgeTmpFont.cs` | 在旧版 FairyGUI 文本准备阶段按需补充新出现的字形。 |
+| `TmpFontFactory.cs` | 探测路径型 TMP 创建方法，支持 TTC 抽面、同图集补字、动态回退字库和原游戏字体回退。 |
 | `FontMod.csproj`、`README.md` | 使用安卓仓库的构建配置和发行版 SDK。说明安卓版安装、配置及兼容性。 |
 
 `AndroidThemeFont.cs`、`AndroidFontsXml.cs`、`FontPathSpec.cs`、`AndroidFontJava.cs`、`AndroidFontCache.cs`、`AndroidTmpFont.cs` 和 `TtcFace.cs` 承载安卓新增逻辑。

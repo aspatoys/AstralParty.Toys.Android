@@ -11,7 +11,7 @@ import java.util.zip.ZipFile
 /** Imports only the managed SDK/mod payload from the same official ZIP used on Windows. */
 class ManagedLoaderUpdate(private val fs: LoaderFs) {
     companion object {
-        val protectedMods = setOf("CesiumOverlayMod", "SpeedHackMod", "FreeCameraMod")
+        val protectedMods = setOf("CesiumOverlayMod", "SpeedHackMod", "FreeCameraMod", "FontMod")
         private val idPattern = Regex("[A-Za-z0-9_.-]{1,128}")
 
         /**

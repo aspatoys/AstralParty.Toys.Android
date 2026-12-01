@@ -461,7 +461,8 @@ namespace FontMod
 
                         try
                         {
-                            DynamicBridgeTmpFont bridge = DynamicBridgeTmpFont.Create(key, desiredAsset);
+                            DynamicBridgeTmpFont bridge = DynamicBridgeTmpFont.Create(key, desiredAsset,
+                                (isDecorative && _titleTmpBundle != null ? _titleTmpBundle : _mainTmpBundle).PrepareText);
                             if (bridge != null)
                             {
                                 _originalDynamicByKey[key] = df;

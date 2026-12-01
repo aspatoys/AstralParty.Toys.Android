@@ -18,6 +18,7 @@ android {
 
     defaultConfig {
         applicationId = "com.hiynet.aspatoys"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
         minSdk = 31
         targetSdk = 37
         versionCode = appVersionCode
@@ -40,6 +41,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (providers.gradleProperty("fontTestBuild").isPresent) {
+                applicationIdSuffix = ".fonttest"
+                manifestPlaceholders["appLabel"] = "Astral Party Toys 字体测试"
+            }
+        }
         release {
             signingConfig = signingConfigs.findByName("release")
             optimization {
@@ -128,7 +135,7 @@ val syncLoaderAssets = tasks.register("syncLoaderAssets") {
                     require(relative.split('/').none { it == ".." || it == "." || it.isEmpty() } && '\\' !in relative &&
                         ':' !in relative) { "内置模组路径无效：$name" }
                     if (relative.substringBefore('/').lowercase() in
-                        setOf("cesiumoverlaymod", "speedhackmod", "freecameramod", "languageunlockmod")) continue
+                        setOf("cesiumoverlaymod", "speedhackmod", "freecameramod", "fontmod", "languageunlockmod")) continue
                     val target = File(modsDir, relative)
                     target.parentFile.mkdirs()
                     val input = zip.getInputStream(entry)
@@ -169,6 +176,10 @@ val syncLoaderAssets = tasks.register("syncLoaderAssets") {
         val overlayAssets = File(repoRootDir, "build/builtin-overlay/assets")
         if (overlayAssets.isDirectory) {
             overlayAssets.copyRecursively(assetsCesium, overwrite = true)
+        }
+        require(File(assetsCesium, "mods/FontMod/FontMod.dll").isFile &&
+            File(assetsCesium, "mods/FontMod/config.json").takeIf { it.isFile }?.readText()?.contains("followSystemFont") == true) {
+            "缺少安卓 FontMod，请运行 mods/build.py 完整构建"
         }
         val buildModsHint = "先运行 python mods/build.py --refs <游戏引用程序集目录>（详见 mods/README.md）"
         require(File(assetsCesium, "CesiumLoader.Mobile.API.dll").isFile &&
