@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser()
@@ -12,12 +13,13 @@ parser.add_argument('--tools', type=Path, help='Optional csc/tasks + netstandard
 selection = parser.add_mutually_exclusive_group()
 selection.add_argument('--overlay-only', action='store_true', help='Rebuild only the overlay; keep the shipped API, speed adapter and camera unchanged')
 selection.add_argument('--overlay-and-api-only', action='store_true', help='Rebuild the overlay and its Android API; retain the speed, camera and card adapters')
+selection.add_argument('--fontmod-only', action='store_true', help='Build and package the market AndroidFontMod zip without syncing APK assets')
 parser.add_argument('--sdk', type=Path, help='Optional official SDK DLL path')
 args = parser.parse_args()
 ui_only = args.overlay_only or args.overlay_and_api_only
 assets = ROOT.parent / 'app/src/main/assets/cesium'
 sdk = args.sdk or assets / 'sdk/CesiumLoader.SDK.dll'
-out = ROOT.parent / 'build/builtin-overlay'
+out = ROOT.parent / ('build/fontmod' if args.fontmod_only else 'build/builtin-overlay')
 out.mkdir(parents=True, exist_ok=True)
 
 if args.tools:
@@ -25,15 +27,42 @@ if args.tools:
     if not standard:
         raise SystemExit('Missing netstandard2.0 reference assemblies')
     compiler = args.tools / 'csc/tasks/netcore/bincore/csc.dll'
-    def compile_mod(name, references):
+    def compile_mod(name, references, warnings_as_errors=False):
         target = out / (name + '.dll')
         options = ['-nologo', '-nostdlib+', '-langversion:latest', '-deterministic+', '-target:library', '-out:' + str(target)]
+        if warnings_as_errors:
+            options.append('-warnaserror+')
         options += ['-r:' + str(p.resolve()) for p in standard + references]
         options += [str(p) for p in (ROOT / name).glob('*.cs')]
         response = out / (name + '.rsp')
         response.write_text('\n'.join('"' + value + '"' for value in options), encoding='utf-8')
         subprocess.run(['dotnet', str(compiler), '@' + str(response)], check=True)
         return target
+if args.fontmod_only:
+    source = ROOT / 'AndroidFontMod'
+    if args.tools:
+        dll = compile_mod('AndroidFontMod', [sdk, args.refs / 'UnityEngine.CoreModule.dll',
+                                     args.refs / 'AstralParty.Runtime.dll'], warnings_as_errors=True)
+    else:
+        subprocess.run(['dotnet', 'build', str(source), '-c', 'Release', '--nologo',
+                        '-p:GameRefs=' + str(args.refs.resolve()),
+                        '-p:CesiumSdkDll=' + str(sdk.resolve())], check=True)
+        dll = source / 'bin/Release/netstandard2.0/AndroidFontMod.dll'
+
+    version = json.loads((source / 'AndroidFontMod.json').read_text(encoding='utf-8'))['version']
+    package = ROOT.parent / 'out' / f'AndroidFontMod-{version}.zip'
+    package.parent.mkdir(parents=True, exist_ok=True)
+    with ZipFile(package, 'w', compression=ZIP_DEFLATED) as archive:
+        archive.write(dll, 'AndroidFontMod/AndroidFontMod.dll')
+        for name in ('AndroidFontMod.json', 'config.json', 'README.md'):
+            archive.write(source / name, f'AndroidFontMod/{name}')
+        archive.write(ROOT.parent / 'LICENSE', 'AndroidFontMod/licenses/AGPL-3.0.txt')
+        archive.write(source / 'licenses/NOTICE.txt', 'AndroidFontMod/licenses/NOTICE.txt')
+    print(f'Built {dll} with no warnings')
+    print(f'Packaged {package}')
+    raise SystemExit(0)
+
+if args.tools:
     api = assets / 'CesiumLoader.Mobile.API.dll' if args.overlay_only else compile_mod('CesiumLoader.Mobile.API', [args.refs / 'UnityEngine.CoreModule.dll'])
     overlay = compile_mod('CesiumOverlayMod', [sdk, api] + [args.refs / name for name in (
         'UnityEngine.CoreModule.dll', 'AstralParty.Runtime.dll')])

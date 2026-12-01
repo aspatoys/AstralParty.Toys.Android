@@ -13,6 +13,7 @@ MOBILE_OVERRIDDEN_MODS = {
     'cesiumoverlaymod',
     'speedhackmod',
     'freecameramod',
+    'fontmod',
     'languageunlockmod',
 }
 

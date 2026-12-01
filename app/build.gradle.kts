@@ -13,11 +13,12 @@ android {
     }
 
     // 版本号由 CI 传入（tag 发布时取 tag 名），本地构建用默认值。
-    val appVersionName = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.7.0"
-    val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 10700
+    val appVersionName = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.7.1"
+    val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 10701
 
     defaultConfig {
         applicationId = "com.hiynet.aspatoys"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
         minSdk = 31
         targetSdk = 37
         versionCode = appVersionCode
@@ -40,6 +41,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (providers.gradleProperty("fontTestBuild").isPresent) {
+                applicationIdSuffix = ".fonttest"
+                manifestPlaceholders["appLabel"] = "Astral Party Toys 字体测试"
+            }
+        }
         release {
             signingConfig = signingConfigs.findByName("release")
             optimization {
@@ -128,7 +135,7 @@ val syncLoaderAssets = tasks.register("syncLoaderAssets") {
                     require(relative.split('/').none { it == ".." || it == "." || it.isEmpty() } && '\\' !in relative &&
                         ':' !in relative) { "内置模组路径无效：$name" }
                     if (relative.substringBefore('/').lowercase() in
-                        setOf("cesiumoverlaymod", "speedhackmod", "freecameramod", "languageunlockmod")) continue
+                        setOf("cesiumoverlaymod", "speedhackmod", "freecameramod", "fontmod", "languageunlockmod")) continue
                     val target = File(modsDir, relative)
                     target.parentFile.mkdirs()
                     val input = zip.getInputStream(entry)

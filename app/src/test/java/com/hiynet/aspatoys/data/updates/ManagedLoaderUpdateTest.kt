@@ -76,11 +76,12 @@ class ManagedLoaderUpdateTest {
     private val payload = mapOf(
         "sdk/CesiumLoader.SDK.dll" to text("sdk"),
         "CesiumLoader-LICENSE.txt" to text("license"),
-        "mods/FontMod/FontMod.dll" to text("font-dll"),
-        "mods/FontMod/FontMod.json" to text("{\"id\":\"FontMod\"}"),
-        "mods/FontMod/data/zh.pack" to text("pack"),
-        "mods/FontMod/config.json" to text("user-config"),
-        "mods/FontMod/mod.cfg" to text("user-cfg"),
+        "mods/ExampleStyleMod/ExampleStyleMod.dll" to text("font-dll"),
+        "mods/ExampleStyleMod/ExampleStyleMod.json" to text("{\"id\":\"ExampleStyleMod\"}"),
+        "mods/ExampleStyleMod/data/zh.pack" to text("pack"),
+        "mods/ExampleStyleMod/config.json" to text("user-config"),
+        "mods/ExampleStyleMod/mod.cfg" to text("user-cfg"),
+        "mods/FontMod/FontMod.dll" to text("win-font"),
         "mods/SpeedHackMod/SpeedHackMod.dll" to text("win-speed"),
         "mods/FreeCameraMod/FreeCameraMod.dll" to text("win-camera"),
         "mods/CesiumOverlayMod/CesiumOverlayMod.dll" to text("win-overlay"),
@@ -94,15 +95,15 @@ class ManagedLoaderUpdateTest {
     @Test fun `prepare keeps sdk mods and resources but drops protected windows mods`() = withTemp { dir ->
         val fs = MemoryFs()
         val pkg = ManagedLoaderUpdate(fs).prepare(zip(dir, payload), "3.8.7", File(dir, "stage"))
-        assertEquals(listOf("FontMod", "PvePanelMod"), pkg.mods)
+        assertEquals(listOf("ExampleStyleMod", "PvePanelMod"), pkg.mods)
         assertEquals("3.8.7", pkg.version)
         assertTrue(pkg.files.containsKey("sdk/CesiumLoader.SDK.dll"))
         assertTrue(pkg.files.containsKey("CesiumLoader-LICENSE.txt"))
-        assertTrue(pkg.files.containsKey("mods/FontMod/FontMod.dll"))
-        assertTrue(pkg.files.containsKey("mods/FontMod/FontMod.json"))
-        assertTrue(pkg.files.containsKey("mods/FontMod/data/zh.pack"))
+        assertTrue(pkg.files.containsKey("mods/ExampleStyleMod/ExampleStyleMod.dll"))
+        assertTrue(pkg.files.containsKey("mods/ExampleStyleMod/ExampleStyleMod.json"))
+        assertTrue(pkg.files.containsKey("mods/ExampleStyleMod/data/zh.pack"))
         assertFalse(pkg.files.keys.any { it.endsWith("config.json") || it.endsWith("mod.cfg") })
-        assertTrue(pkg.files.keys.none { it.contains("SpeedHackMod") || it.contains("FreeCameraMod") || it.contains("CesiumOverlayMod") })
+        assertTrue(pkg.files.keys.none { it.contains("FontMod") || it.contains("SpeedHackMod") || it.contains("FreeCameraMod") || it.contains("CesiumOverlayMod") })
         assertTrue(pkg.files.keys.none { it.contains("LanguageUnlockMod") })
         assertTrue(pkg.files.keys.none { it.startsWith("bootstrap/") || it == "doorstop_config.json" || it.endsWith(".pdb") })
         assertFalse(File(dir, "stage/sdk/CesiumLoader.SDK.dll").readText().isEmpty())
@@ -119,7 +120,7 @@ class ManagedLoaderUpdateTest {
         expectFailure(zip(dir, payload, hashes = mapOf("sdk/CesiumLoader.SDK.dll" to "b".repeat(64)), name = "hash.zip"), "hash")
         expectFailure(zip(dir, payload, manifestOverride = "{}", name = "no-manifest.zip"), "manifest")
         expectFailure(zip(dir, payload, manifestOverride = "{\"version\":\"3.8.7\",\"files\":{}}", name = "empty.zip"), "missing sdk")
-        expectFailure(zip(dir, mapOf("mods/FontMod/FontMod.dll" to text("dll")), name = "nomods.zip"), "mods")
+        expectFailure(zip(dir, mapOf("mods/ExampleStyleMod/ExampleStyleMod.dll" to text("dll")), name = "nomods.zip"), "mods")
         // Duplicate path differing only by case must not be silently merged.
         val dup = File(dir, "dup.zip")
         ZipOutputStream(dup.outputStream()).use { out ->
@@ -137,24 +138,24 @@ class ManagedLoaderUpdateTest {
         val pkg = installer.prepare(zip(dir, payload), "3.8.7", File(dir, "stage"))
         fs.files["$root/sdk/CesiumLoader.SDK.dll"] = text("android-sdk")
         fs.files["$root/bootstrap/CesiumLoader.Bootstrap.dll"] = text("android-bootstrap")
-        fs.files["$root/mods/FontMod.dll"] = text("legacy-flat")
-        fs.files["$root/mods/FontMod.json"] = text("{}")
+        fs.files["$root/mods/ExampleStyleMod.dll"] = text("legacy-flat")
+        fs.files["$root/mods/ExampleStyleMod.json"] = text("{}")
         fs.files["$root/mods/PvePanelMod/PvePanelMod.json"] = text("{\"user\":true}")
-        fs.files["$root/mods/FontMod/config.json"] = text("keep-config")
+        fs.files["$root/mods/ExampleStyleMod/config.json"] = text("keep-config")
         fs.files["$root/disabled_mods/AudioSkinMod/AudioSkinMod.dll"] = text("disabled")
         installer.install(root, pkg)
 
         assertEquals("sdk", fs.files["$root/sdk/CesiumLoader.SDK.dll"]!!.toString(Charsets.UTF_8))
         assertEquals("android-bootstrap", fs.files["$root/bootstrap/CesiumLoader.Bootstrap.dll"]!!.toString(Charsets.UTF_8))
-        assertEquals("font-dll", fs.files["$root/mods/FontMod/FontMod.dll"]!!.toString(Charsets.UTF_8))
-        assertEquals("pack", fs.files["$root/mods/FontMod/data/zh.pack"]!!.toString(Charsets.UTF_8))
-        assertEquals("keep-config", fs.files["$root/mods/FontMod/config.json"]!!.toString(Charsets.UTF_8))
-        assertFalse(fs.files.containsKey("$root/mods/FontMod/config.json.new"))
+        assertEquals("font-dll", fs.files["$root/mods/ExampleStyleMod/ExampleStyleMod.dll"]!!.toString(Charsets.UTF_8))
+        assertEquals("pack", fs.files["$root/mods/ExampleStyleMod/data/zh.pack"]!!.toString(Charsets.UTF_8))
+        assertEquals("keep-config", fs.files["$root/mods/ExampleStyleMod/config.json"]!!.toString(Charsets.UTF_8))
+        assertFalse(fs.files.containsKey("$root/mods/ExampleStyleMod/config.json.new"))
         assertEquals("{\"user\":true}", fs.files["$root/mods/PvePanelMod/PvePanelMod.json"]!!.toString(Charsets.UTF_8))
-        assertFalse(fs.files.containsKey("$root/mods/FontMod.dll"))
-        assertFalse(fs.files.containsKey("$root/mods/FontMod.json"))
+        assertFalse(fs.files.containsKey("$root/mods/ExampleStyleMod.dll"))
+        assertFalse(fs.files.containsKey("$root/mods/ExampleStyleMod.json"))
         assertEquals("disabled", fs.files["$root/disabled_mods/AudioSkinMod/AudioSkinMod.dll"]!!.toString(Charsets.UTF_8))
-        assertTrue(fs.files.keys.none { it.contains("SpeedHackMod") || it.contains("FreeCameraMod") || it.contains("CesiumOverlayMod") })
+        assertTrue(fs.files.keys.none { it.contains("FontMod") || it.contains("SpeedHackMod") || it.contains("FreeCameraMod") || it.contains("CesiumOverlayMod") })
         val index = fs.files["$root/installed.json"]!!.toString(Charsets.UTF_8)
         assertTrue(index.contains("\"3.8.7\""))
         assertEquals(1, fs.deletes) // only the finished transaction directory is removed
@@ -220,28 +221,28 @@ class ManagedLoaderUpdateTest {
         val installer = ManagedLoaderUpdate(fs)
         val pkg = installer.prepare(zip(dir, payload), "3.8.7", File(dir, "stage"))
         fs.files["$root/sdk/CesiumLoader.SDK.dll"] = text("old-sdk")
-        fs.files["$root/mods/FontMod/FontMod.dll"] = text("active")
-        fs.files["$root/disabled_mods/FontMod/FontMod.dll"] = text("disabled")
-        fs.files["$root/mods/FontMod/FontMod.json"] = text("active-meta")
-        fs.files["$root/disabled_mods/FontMod/FontMod.json"] = text("disabled-meta")
-        fs.files["$root/mods/FontMod/data/zh.pack"] = text("active-pack")
-        fs.files["$root/disabled_mods/FontMod/data/zh.pack"] = text("disabled-pack")
-        fs.files["$root/mods/FontMod/config.json"] = text("active-config")
-        fs.files["$root/disabled_mods/FontMod/config.json"] = text("disabled-config")
+        fs.files["$root/mods/ExampleStyleMod/ExampleStyleMod.dll"] = text("active")
+        fs.files["$root/disabled_mods/ExampleStyleMod/ExampleStyleMod.dll"] = text("disabled")
+        fs.files["$root/mods/ExampleStyleMod/ExampleStyleMod.json"] = text("active-meta")
+        fs.files["$root/disabled_mods/ExampleStyleMod/ExampleStyleMod.json"] = text("disabled-meta")
+        fs.files["$root/mods/ExampleStyleMod/data/zh.pack"] = text("active-pack")
+        fs.files["$root/disabled_mods/ExampleStyleMod/data/zh.pack"] = text("disabled-pack")
+        fs.files["$root/mods/ExampleStyleMod/config.json"] = text("active-config")
+        fs.files["$root/disabled_mods/ExampleStyleMod/config.json"] = text("disabled-config")
 
         val result = installer.install(root, pkg)
 
-        assertEquals(listOf("FontMod"), result.skippedLocalMods)
+        assertEquals(listOf("ExampleStyleMod"), result.skippedLocalMods)
         // The whole local mod is preserved byte for byte on both sides, including resources and configs.
-        assertEquals("active", fs.files["$root/mods/FontMod/FontMod.dll"]!!.toString(Charsets.UTF_8))
-        assertEquals("disabled", fs.files["$root/disabled_mods/FontMod/FontMod.dll"]!!.toString(Charsets.UTF_8))
-        assertEquals("active-meta", fs.files["$root/mods/FontMod/FontMod.json"]!!.toString(Charsets.UTF_8))
-        assertEquals("disabled-meta", fs.files["$root/disabled_mods/FontMod/FontMod.json"]!!.toString(Charsets.UTF_8))
-        assertEquals("active-pack", fs.files["$root/mods/FontMod/data/zh.pack"]!!.toString(Charsets.UTF_8))
-        assertEquals("disabled-pack", fs.files["$root/disabled_mods/FontMod/data/zh.pack"]!!.toString(Charsets.UTF_8))
-        assertEquals("active-config", fs.files["$root/mods/FontMod/config.json"]!!.toString(Charsets.UTF_8))
-        assertEquals("disabled-config", fs.files["$root/disabled_mods/FontMod/config.json"]!!.toString(Charsets.UTF_8))
-        assertTrue(fs.files.keys.none { it.contains("FontMod/FontMod.dll.cesium-tmp") })
+        assertEquals("active", fs.files["$root/mods/ExampleStyleMod/ExampleStyleMod.dll"]!!.toString(Charsets.UTF_8))
+        assertEquals("disabled", fs.files["$root/disabled_mods/ExampleStyleMod/ExampleStyleMod.dll"]!!.toString(Charsets.UTF_8))
+        assertEquals("active-meta", fs.files["$root/mods/ExampleStyleMod/ExampleStyleMod.json"]!!.toString(Charsets.UTF_8))
+        assertEquals("disabled-meta", fs.files["$root/disabled_mods/ExampleStyleMod/ExampleStyleMod.json"]!!.toString(Charsets.UTF_8))
+        assertEquals("active-pack", fs.files["$root/mods/ExampleStyleMod/data/zh.pack"]!!.toString(Charsets.UTF_8))
+        assertEquals("disabled-pack", fs.files["$root/disabled_mods/ExampleStyleMod/data/zh.pack"]!!.toString(Charsets.UTF_8))
+        assertEquals("active-config", fs.files["$root/mods/ExampleStyleMod/config.json"]!!.toString(Charsets.UTF_8))
+        assertEquals("disabled-config", fs.files["$root/disabled_mods/ExampleStyleMod/config.json"]!!.toString(Charsets.UTF_8))
+        assertTrue(fs.files.keys.none { it.contains("ExampleStyleMod/ExampleStyleMod.dll.cesium-tmp") })
         // Everything else still updates: SDK, the untouched second mod, and the version record.
         assertEquals("sdk", fs.files["$root/sdk/CesiumLoader.SDK.dll"]!!.toString(Charsets.UTF_8))
         assertEquals("pve", fs.files["$root/mods/PvePanelMod/PvePanelMod.dll"]!!.toString(Charsets.UTF_8))
@@ -255,17 +256,17 @@ class ManagedLoaderUpdateTest {
         val pkg = installer.prepare(zip(dir, payload), "3.8.7", File(dir, "stage"))
         fs.files["$root/sdk/CesiumLoader.SDK.dll"] = text("sdk")
         // Flat legacy files in the enabled tree versus a real folder in the disabled tree.
-        fs.files["$root/mods/FontMod.dll"] = text("flat-dll")
-        fs.files["$root/mods/FontMod.json"] = text("flat-meta")
-        fs.files["$root/disabled_mods/FontMod/FontMod.dll"] = text("folder-dll")
+        fs.files["$root/mods/ExampleStyleMod.dll"] = text("flat-dll")
+        fs.files["$root/mods/ExampleStyleMod.json"] = text("flat-meta")
+        fs.files["$root/disabled_mods/ExampleStyleMod/ExampleStyleMod.dll"] = text("folder-dll")
 
         val result = installer.install(root, pkg)
 
-        assertEquals(listOf("FontMod"), result.skippedLocalMods)
-        assertEquals("flat-dll", fs.files["$root/mods/FontMod.dll"]!!.toString(Charsets.UTF_8))
-        assertEquals("flat-meta", fs.files["$root/mods/FontMod.json"]!!.toString(Charsets.UTF_8))
-        assertEquals("folder-dll", fs.files["$root/disabled_mods/FontMod/FontMod.dll"]!!.toString(Charsets.UTF_8))
-        assertFalse(fs.files.containsKey("$root/mods/FontMod/FontMod.dll"))
+        assertEquals(listOf("ExampleStyleMod"), result.skippedLocalMods)
+        assertEquals("flat-dll", fs.files["$root/mods/ExampleStyleMod.dll"]!!.toString(Charsets.UTF_8))
+        assertEquals("flat-meta", fs.files["$root/mods/ExampleStyleMod.json"]!!.toString(Charsets.UTF_8))
+        assertEquals("folder-dll", fs.files["$root/disabled_mods/ExampleStyleMod/ExampleStyleMod.dll"]!!.toString(Charsets.UTF_8))
+        assertFalse(fs.files.containsKey("$root/mods/ExampleStyleMod/ExampleStyleMod.dll"))
         assertEquals("sdk", fs.files["$root/sdk/CesiumLoader.SDK.dll"]!!.toString(Charsets.UTF_8))
         assertEquals("pve", fs.files["$root/mods/PvePanelMod/PvePanelMod.dll"]!!.toString(Charsets.UTF_8))
     }
@@ -275,17 +276,17 @@ class ManagedLoaderUpdateTest {
         val installer = ManagedLoaderUpdate(fs)
         val pkg = installer.prepare(zip(dir, payload), "3.8.7", File(dir, "stage"))
         fs.files["$root/sdk/CesiumLoader.SDK.dll"] = text("sdk")
-        fs.files["$root/disabled_mods/FontMod/FontMod.dll"] = text("old-disabled")
-        fs.files["$root/disabled_mods/FontMod/FontMod.json"] = text("{\"user\":true}")
+        fs.files["$root/disabled_mods/ExampleStyleMod/ExampleStyleMod.dll"] = text("old-disabled")
+        fs.files["$root/disabled_mods/ExampleStyleMod/ExampleStyleMod.json"] = text("{\"user\":true}")
 
         val result = installer.install(root, pkg)
 
         assertTrue(result.skippedLocalMods.isEmpty())
         // Only the disabled *location* is preserved: a mod without an enabled twin is updated in place,
         // so its manifest follows the new DLL version instead of keeping a stale one.
-        assertFalse(fs.files.containsKey("$root/mods/FontMod/FontMod.dll"))
-        assertEquals("font-dll", fs.files["$root/disabled_mods/FontMod/FontMod.dll"]!!.toString(Charsets.UTF_8))
-        assertEquals("{\"id\":\"FontMod\"}", fs.files["$root/disabled_mods/FontMod/FontMod.json"]!!.toString(Charsets.UTF_8))
+        assertFalse(fs.files.containsKey("$root/mods/ExampleStyleMod/ExampleStyleMod.dll"))
+        assertEquals("font-dll", fs.files["$root/disabled_mods/ExampleStyleMod/ExampleStyleMod.dll"]!!.toString(Charsets.UTF_8))
+        assertEquals("{\"id\":\"ExampleStyleMod\"}", fs.files["$root/disabled_mods/ExampleStyleMod/ExampleStyleMod.json"]!!.toString(Charsets.UTF_8))
     }
 
     @Test fun `failed install leaves both copies of a conflicting mod untouched`() = withTemp { dir ->
@@ -294,15 +295,15 @@ class ManagedLoaderUpdateTest {
         val pkg = installer.prepare(zip(dir, payload), "3.8.7", File(dir, "stage"))
         fs.files["$root/sdk/CesiumLoader.SDK.dll"] = text("old-sdk")
         fs.files["$root/installed.json"] = text("{\"loaderVersion\":\"3.7.0\"}")
-        fs.files["$root/mods/FontMod/FontMod.dll"] = text("active")
-        fs.files["$root/disabled_mods/FontMod/FontMod.dll"] = text("disabled")
-        fs.files["$root/mods/FontMod/config.json"] = text("active-config")
+        fs.files["$root/mods/ExampleStyleMod/ExampleStyleMod.dll"] = text("active")
+        fs.files["$root/disabled_mods/ExampleStyleMod/ExampleStyleMod.dll"] = text("disabled")
+        fs.files["$root/mods/ExampleStyleMod/config.json"] = text("active-config")
         fs.failCopy = { it.contains("PvePanelMod/PvePanelMod.dll") }
         try { installer.install(root, pkg); fail("copy failure ignored") } catch (_: Exception) { }
 
-        assertEquals("active", fs.files["$root/mods/FontMod/FontMod.dll"]!!.toString(Charsets.UTF_8))
-        assertEquals("disabled", fs.files["$root/disabled_mods/FontMod/FontMod.dll"]!!.toString(Charsets.UTF_8))
-        assertEquals("active-config", fs.files["$root/mods/FontMod/config.json"]!!.toString(Charsets.UTF_8))
+        assertEquals("active", fs.files["$root/mods/ExampleStyleMod/ExampleStyleMod.dll"]!!.toString(Charsets.UTF_8))
+        assertEquals("disabled", fs.files["$root/disabled_mods/ExampleStyleMod/ExampleStyleMod.dll"]!!.toString(Charsets.UTF_8))
+        assertEquals("active-config", fs.files["$root/mods/ExampleStyleMod/config.json"]!!.toString(Charsets.UTF_8))
         assertEquals("old-sdk", fs.files["$root/sdk/CesiumLoader.SDK.dll"]!!.toString(Charsets.UTF_8))
         assertFalse(fs.files["$root/installed.json"]!!.toString(Charsets.UTF_8).contains("3.8.7"))
         assertTrue(fs.files.keys.none { it.contains(".toys-loader-update-") })
@@ -316,7 +317,7 @@ class ManagedLoaderUpdateTest {
         fs.files["$root/sdk/CesiumLoader.SDK.dll"] = text("sdk")
         fs.available = false
         try { installer.install(root, pkg); fail("installed offline") } catch (_: Exception) { }
-        assertTrue(fs.files.keys.none { it.contains("FontMod") })
+        assertTrue(fs.files.keys.none { it.contains("ExampleStyleMod") })
     }
 
     @Test fun `copy failure rolls back every original file and keeps installed version`() = withTemp { dir ->
@@ -325,12 +326,12 @@ class ManagedLoaderUpdateTest {
         val pkg = installer.prepare(zip(dir, payload), "3.8.7", File(dir, "stage"))
         fs.files["$root/sdk/CesiumLoader.SDK.dll"] = text("old-sdk")
         fs.files["$root/installed.json"] = text("{\"loaderVersion\":\"3.7.0\"}")
-        fs.files["$root/mods/FontMod/FontMod.dll"] = text("old-font")
+        fs.files["$root/mods/ExampleStyleMod/ExampleStyleMod.dll"] = text("old-font")
         fs.files["$root/mods/DisabledMod.dll"] = text("legacy-flat")
         fs.failCopy = { it.contains("PvePanelMod/PvePanelMod.dll") }
         try { installer.install(root, pkg); fail("copy failure ignored") } catch (_: Exception) { }
         assertEquals("old-sdk", fs.files["$root/sdk/CesiumLoader.SDK.dll"]!!.toString(Charsets.UTF_8))
-        assertEquals("old-font", fs.files["$root/mods/FontMod/FontMod.dll"]!!.toString(Charsets.UTF_8))
+        assertEquals("old-font", fs.files["$root/mods/ExampleStyleMod/ExampleStyleMod.dll"]!!.toString(Charsets.UTF_8))
         assertFalse(fs.files["$root/installed.json"]!!.toString(Charsets.UTF_8).contains("3.8.7"))
         assertEquals("legacy-flat", fs.files["$root/mods/DisabledMod.dll"]!!.toString(Charsets.UTF_8))
     }
@@ -341,12 +342,12 @@ class ManagedLoaderUpdateTest {
         val pkg = installer.prepare(zip(dir, payload), "3.8.7", File(dir, "stage"))
         fs.files["$root/sdk/CesiumLoader.SDK.dll"] = text("old-sdk")
         fs.files["$root/installed.json"] = text("{\"loaderVersion\":\"3.7.0\"}")
-        fs.files["$root/mods/FontMod/FontMod.dll"] = text("old-font")
+        fs.files["$root/mods/ExampleStyleMod/ExampleStyleMod.dll"] = text("old-font")
         // Fail the last published file: installed.json must not land before the payload does.
         fs.failMove = { _, to -> to.endsWith("installed.json") }
         try { installer.install(root, pkg); fail("publish failure ignored") } catch (_: Exception) { }
         assertEquals("old-sdk", fs.files["$root/sdk/CesiumLoader.SDK.dll"]!!.toString(Charsets.UTF_8))
-        assertEquals("old-font", fs.files["$root/mods/FontMod/FontMod.dll"]!!.toString(Charsets.UTF_8))
+        assertEquals("old-font", fs.files["$root/mods/ExampleStyleMod/ExampleStyleMod.dll"]!!.toString(Charsets.UTF_8))
         assertEquals("{\"loaderVersion\":\"3.7.0\"}", fs.files["$root/installed.json"]!!.toString(Charsets.UTF_8))
         assertFalse(fs.files.keys.any { it.contains("PvePanelMod/PvePanelMod.dll") })
         assertTrue(fs.files.keys.none { it.contains(".toys-loader-update-") })
@@ -368,18 +369,18 @@ class ManagedLoaderUpdateTest {
     @Test fun `prepare without expectedVersion imports release zip and records local-import source`() = withTemp { dir ->
         val fs = MemoryFs()
         fs.files["$root/sdk/CesiumLoader.SDK.dll"] = text("old-sdk")
-        fs.files["$root/mods/FontMod/config.json"] = text("user-config")
+        fs.files["$root/mods/ExampleStyleMod/config.json"] = text("user-config")
         fs.files["$root/mods/SpeedHackMod/SpeedHackMod.dll"] = text("android-speed")
 
         val installer = ManagedLoaderUpdate(fs)
         val pkg = installer.prepare(zip(dir, payload, version = "3.8.10", name = "cesium-loader-3.8.10.zip"), expectedVersion = null, staging = File(dir, "stage"))
         assertEquals("3.8.10", pkg.version)
-        assertEquals(listOf("FontMod", "PvePanelMod"), pkg.mods)
+        assertEquals(listOf("ExampleStyleMod", "PvePanelMod"), pkg.mods)
 
         installer.install(root, pkg, source = "local-import")
         assertEquals("sdk", fs.files["$root/sdk/CesiumLoader.SDK.dll"]!!.toString(Charsets.UTF_8))
-        assertEquals("font-dll", fs.files["$root/mods/FontMod/FontMod.dll"]!!.toString(Charsets.UTF_8))
-        assertEquals("user-config", fs.files["$root/mods/FontMod/config.json"]!!.toString(Charsets.UTF_8))
+        assertEquals("font-dll", fs.files["$root/mods/ExampleStyleMod/ExampleStyleMod.dll"]!!.toString(Charsets.UTF_8))
+        assertEquals("user-config", fs.files["$root/mods/ExampleStyleMod/config.json"]!!.toString(Charsets.UTF_8))
         assertEquals("android-speed", fs.files["$root/mods/SpeedHackMod/SpeedHackMod.dll"]!!.toString(Charsets.UTF_8))
         val index = fs.files["$root/installed.json"]!!.toString(Charsets.UTF_8)
         assertTrue(index.contains("\"3.8.10\""))

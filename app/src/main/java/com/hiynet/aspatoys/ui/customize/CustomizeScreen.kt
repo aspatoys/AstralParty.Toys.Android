@@ -15,12 +15,14 @@ import androidx.compose.ui.unit.dp
 
 enum class CustomizeTab(val label: String) {
     CARDS("卡牌"),
+    FONTS("字体"),
     HOME_BACKGROUND("主页背景"),
 }
 
 @Composable
 fun CustomizeScreen(
     cards: CardCustomizationController,
+    loaderRoot: String,
     homeBackground: HomeBackgroundController,
     loaderVersion: Int,
     onOpenMarketMod: (String) -> Unit,
@@ -43,6 +45,7 @@ fun CustomizeScreen(
     }
 
     when (tab) {
+        CustomizeTab.FONTS -> FontPickerScreen(loaderRoot, onOpenMarketMod, tabSelector, modifier)
         CustomizeTab.CARDS -> CardCustomizationScreen(
             controller = cards,
             tabSelector = tabSelector,

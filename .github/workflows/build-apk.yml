@@ -11,6 +11,10 @@ on:
         description: "Optional existing release tag version, without v (for example 1.1.2)"
         required: false
         type: string
+      build_version:
+        description: "Optional version for a signed test build of this branch, without v (for example 1.7.1); never published as a release"
+        required: false
+        type: string
       managed_only:
         description: "Only run the mobile-managed payload packaging job"
         required: false
@@ -57,6 +61,13 @@ jobs:
             name="${requested:-${GITHUB_REF_NAME#v}}"
             [[ "$name" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Invalid release version"; exit 1; }
             echo "tag=v$name" >> "$GITHUB_OUTPUT"
+            IFS='.' read -r major minor patch <<< "$name"
+            code=$(printf '%d%02d%02d' "${major:-0}" "${minor:-0}" "${patch:-0}")
+          elif [ -n "${{ inputs.build_version }}" ]; then
+            # Signed test build of a branch: real version code so it upgrades in place,
+            # but no release tag, so the publish step below never runs for it.
+            name="${{ inputs.build_version }}"
+            [[ "$name" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Invalid build version"; exit 1; }
             IFS='.' read -r major minor patch <<< "$name"
             code=$(printf '%d%02d%02d' "${major:-0}" "${minor:-0}" "${patch:-0}")
           else
