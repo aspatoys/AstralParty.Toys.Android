@@ -10,6 +10,6 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
     <Reference Remove="UnityEngine.CoreModule" />
     <Reference Include="CesiumLoader.SDK"><HintPath>$(CesiumSdkDll)</HintPath></Reference>
-    <Compile Include="../../FontMod/AndroidFontCache.cs;../../FontMod/AndroidFontJava.cs;../../FontMod/AndroidFontsXml.cs;../../FontMod/AndroidTmpFont.cs;../../FontMod/FontFileResolver.cs;../../FontMod/FontNames.cs;../../FontMod/FontPathSpec.cs;../../FontMod/FontSettings.cs;../../FontMod/GameCharset.cs;../../FontMod/TtcFace.cs" />
+    <Compile Include="../../AndroidFontMod/AndroidFontCache.cs;../../AndroidFontMod/AndroidFontJava.cs;../../AndroidFontMod/AndroidFontsXml.cs;../../AndroidFontMod/AndroidTmpFont.cs;../../AndroidFontMod/FontFileResolver.cs;../../AndroidFontMod/FontNames.cs;../../AndroidFontMod/FontPathSpec.cs;../../AndroidFontMod/FontSettings.cs;../../AndroidFontMod/GameCharset.cs;../../AndroidFontMod/TtcFace.cs" />
   </ItemGroup>
 </Project>

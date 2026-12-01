@@ -28,7 +28,7 @@ captures/
 *.apk
 *.aab
 *.ap_
-/out/FontMod-android-*.zip
+/out/
 
 # 内置悬浮窗的托管构建产物。
 /mods/**/bin/

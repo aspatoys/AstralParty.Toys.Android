@@ -13,7 +13,7 @@ parser.add_argument('--tools', type=Path, help='Optional csc/tasks + netstandard
 selection = parser.add_mutually_exclusive_group()
 selection.add_argument('--overlay-only', action='store_true', help='Rebuild only the overlay; keep the shipped API, speed adapter and camera unchanged')
 selection.add_argument('--overlay-and-api-only', action='store_true', help='Rebuild the overlay and its Android API; retain the speed, camera and card adapters')
-selection.add_argument('--fontmod-only', action='store_true', help='Build and package FontMod without syncing APK assets')
+selection.add_argument('--fontmod-only', action='store_true', help='Build and package the market AndroidFontMod zip without syncing APK assets')
 parser.add_argument('--sdk', type=Path, help='Optional official SDK DLL path')
 args = parser.parse_args()
 ui_only = args.overlay_only or args.overlay_and_api_only
@@ -39,25 +39,25 @@ if args.tools:
         subprocess.run(['dotnet', str(compiler), '@' + str(response)], check=True)
         return target
 if args.fontmod_only:
-    source = ROOT / 'FontMod'
+    source = ROOT / 'AndroidFontMod'
     if args.tools:
-        dll = compile_mod('FontMod', [sdk, args.refs / 'UnityEngine.CoreModule.dll',
+        dll = compile_mod('AndroidFontMod', [sdk, args.refs / 'UnityEngine.CoreModule.dll',
                                      args.refs / 'AstralParty.Runtime.dll'], warnings_as_errors=True)
     else:
         subprocess.run(['dotnet', 'build', str(source), '-c', 'Release', '--nologo',
                         '-p:GameRefs=' + str(args.refs.resolve()),
                         '-p:CesiumSdkDll=' + str(sdk.resolve())], check=True)
-        dll = source / 'bin/Release/netstandard2.0/FontMod.dll'
+        dll = source / 'bin/Release/netstandard2.0/AndroidFontMod.dll'
 
-    version = json.loads((source / 'FontMod.json').read_text(encoding='utf-8'))['version']
-    package = ROOT.parent / 'out' / f'FontMod-android-{version}.zip'
+    version = json.loads((source / 'AndroidFontMod.json').read_text(encoding='utf-8'))['version']
+    package = ROOT.parent / 'out' / f'AndroidFontMod-{version}.zip'
     package.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(package, 'w', compression=ZIP_DEFLATED) as archive:
-        archive.write(dll, 'FontMod/FontMod.dll')
-        for name in ('FontMod.json', 'config.json', 'README.md'):
-            archive.write(source / name, f'FontMod/{name}')
-        archive.write(ROOT.parent / 'LICENSE', 'FontMod/licenses/AGPL-3.0.txt')
-        archive.write(source / 'licenses/NOTICE.txt', 'FontMod/licenses/NOTICE.txt')
+        archive.write(dll, 'AndroidFontMod/AndroidFontMod.dll')
+        for name in ('AndroidFontMod.json', 'config.json', 'README.md'):
+            archive.write(source / name, f'AndroidFontMod/{name}')
+        archive.write(ROOT.parent / 'LICENSE', 'AndroidFontMod/licenses/AGPL-3.0.txt')
+        archive.write(source / 'licenses/NOTICE.txt', 'AndroidFontMod/licenses/NOTICE.txt')
     print(f'Built {dll} with no warnings')
     print(f'Packaged {package}')
     raise SystemExit(0)
@@ -136,14 +136,5 @@ if not ui_only:
     card_target.mkdir(parents=True, exist_ok=True)
     shutil.copy2(card, card_target / 'CardSkinMod.dll')
     shutil.copy2(ROOT / 'CardSkinMod/CardSkinMod.json', card_target / 'CardSkinMod.json')
-if not ui_only:
-    import sys
-    command = [sys.executable, str(ROOT / 'build.py'), '--fontmod-only', '--refs', str(args.refs), '--sdk', str(sdk)]
-    if args.tools:
-        command.extend(['--tools', str(args.tools)])
-    subprocess.run(command, check=True)
-    version = json.loads((ROOT / 'FontMod/FontMod.json').read_text(encoding='utf-8'))['version']
-    with ZipFile(ROOT.parent / 'out' / f'FontMod-android-{version}.zip') as font_package:
-        font_package.extractall(staged / 'mods')
 shutil.copytree(staged, assets, dirs_exist_ok=True)
 print('Bundled overlay and Android API (existing speed, camera and card adapters retained).' if args.overlay_and_api_only else 'Bundled overlay only (existing API, speed adapter and camera retained).' if args.overlay_only else 'Bundled AndroidApi, overlay and panel-only speed adapter (official SDK retained).')

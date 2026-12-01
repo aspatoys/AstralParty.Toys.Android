@@ -491,7 +491,7 @@ namespace FontMod
                     ["error"] = Error,
                 };
                 AndroidFontCache.WriteText(new AndroidFontJava(),
-                    Path.Combine(root, "data", "FontMod-android-status.json"), CesiumJson.Serialize(status));
+                    Path.Combine(root, "data", "AndroidFontMod-status.json"), CesiumJson.Serialize(status));
                 return true;
             }
             catch (Exception e)

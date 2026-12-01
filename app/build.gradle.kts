@@ -177,10 +177,6 @@ val syncLoaderAssets = tasks.register("syncLoaderAssets") {
         if (overlayAssets.isDirectory) {
             overlayAssets.copyRecursively(assetsCesium, overwrite = true)
         }
-        require(File(assetsCesium, "mods/FontMod/FontMod.dll").isFile &&
-            File(assetsCesium, "mods/FontMod/config.json").takeIf { it.isFile }?.readText()?.contains("followSystemFont") == true) {
-            "缺少安卓 FontMod，请运行 mods/build.py 完整构建"
-        }
         val buildModsHint = "先运行 python mods/build.py --refs <游戏引用程序集目录>（详见 mods/README.md）"
         require(File(assetsCesium, "CesiumLoader.Mobile.API.dll").isFile &&
             File(assetsCesium, "mods/CesiumOverlayMod/CesiumOverlayMod.dll").isFile &&

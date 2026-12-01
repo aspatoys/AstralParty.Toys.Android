@@ -13,7 +13,7 @@ namespace FontMod
             try { ModBase.Run(new FontController()); }
             catch (Exception e)
             {
-                try { SdkLog.Warn("FontMod", "启动字体模组失败: " + AndroidFontJava.Error(e)); }
+                try { SdkLog.Warn("AndroidFontMod", "启动字体模组失败: " + AndroidFontJava.Error(e)); }
                 catch { }
             }
         }
@@ -38,10 +38,10 @@ namespace FontMod
         private bool _buildFailureReported;
         private bool _trimPending;
 
-        public override string Name => "系统字体（跟随手机主题）";
-        public override string Version => "1.1.0-android-theme.2";
+        public override string Name => "手机字体（安卓）";
+        public override string Version => "1.0.0";
         public override string Author => "CesiumLoader";
-        public override string Description => "跟随 Android 手机主题字体，替换游戏界面字体，也支持手动指定字库。";
+        public override string Description => "跟随 Android 手机主题字体或所选字库，替换游戏界面字体；在工具箱「自定义 → 字体」里选择。";
 
         public override void OnLoad()
         {
@@ -144,7 +144,7 @@ namespace FontMod
             _nextCheck = now + CheckIntervalSeconds;
             _nextThemeCheck = now + next.ThemeCheckIntervalSeconds;
 
-            Log.Info("FontMod " + Version + ": " + next.DescribeTarget());
+            Log.Info("AndroidFontMod " + Version + ": " + next.DescribeTarget());
             if (!next.HasTarget) Log.Info("保持游戏默认字体。");
             status.WriteStatus(_loaderRoot, Log);
             ApplySafely();

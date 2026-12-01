@@ -17,7 +17,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun FontPickerScreen(root: String, tabs: @Composable () -> Unit, modifier: Modifier) {
+internal fun FontPickerScreen(
+    root: String,
+    onOpenMarketMod: (String) -> Unit,
+    tabs: @Composable () -> Unit,
+    modifier: Modifier,
+) {
     val context = LocalContext.current.applicationContext
     val catalog = remember { PhoneFonts(context) }
     val game = remember { GameFontPicker(context) }
@@ -47,9 +52,11 @@ internal fun FontPickerScreen(root: String, tabs: @Composable () -> Unit, modifi
                 withContext(Dispatchers.IO) { runCatching { game.apply(root, mode, face, titles) } }
                     .onSuccess {
                         selection = GameFontPicker.Selection(face?.name ?: if (mode == "theme") "跟随手机主题" else "游戏默认",
-                            face?.id ?: mode, titles)
+                            face?.id ?: mode, titles, installed = selection?.installed ?: true, enabled = mode != "default")
                         message = it
-                    }.onFailure { message = "应用失败：${it.message}" }
+                    }.onFailure {
+                        message = if (it.message == GameFontPicker.NotInstalled) it.message.orEmpty() else "应用失败：${it.message}"
+                    }
             } finally { busy = false }
         }
     }
@@ -80,6 +87,20 @@ internal fun FontPickerScreen(root: String, tabs: @Composable () -> Unit, modifi
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (selection?.installed == false) {
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("需要安装「手机字体（安卓）」模组", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "替换游戏字体依赖市场中的 ${GameFontPicker.ModId}；未安装时游戏保持默认字体。安装后完全重启游戏，再回到这里点选字体即可。下方可先预览本机字体。",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Button({ onOpenMarketMod(GameFontPicker.ModId) }) { Text("前往市场安装") }
+                            }
+                        }
+                    } else if (selection?.installed == true && !selection!!.enabled) {
+                        Text("字体模组当前未生效：点选字体或「跟随主题」会自动启用。", style = MaterialTheme.typography.bodySmall)
+                    }
                     OutlinedTextField(query, { query = it }, singleLine = true, label = { Text("搜索中文名、英文名或文件名") },
                         modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -45,7 +45,7 @@ fun CustomizeScreen(
     }
 
     when (tab) {
-        CustomizeTab.FONTS -> FontPickerScreen(loaderRoot, tabSelector, modifier)
+        CustomizeTab.FONTS -> FontPickerScreen(loaderRoot, onOpenMarketMod, tabSelector, modifier)
         CustomizeTab.CARDS -> CardCustomizationScreen(
             controller = cards,
             tabSelector = tabSelector,

@@ -1,17 +1,21 @@
-# 系统字体（跟随手机主题）
+# 手机字体（安卓）
 
-适用于已安装 CesiumLoader 的吉星派对安卓版。模组跟随手机主题字体，替换游戏内 FairyGUI、旧版动态字体和场景中的 TMP 文本。也可以手动选择 `.ttf`、`.otf` 或 `.ttc` 字库。
+适用于已安装 CesiumLoader 的吉星派对安卓版。模组跟随手机主题字体或所选字库，替换游戏内 FairyGUI、旧版动态字体和场景中的 TMP 文本；所选字体缺字时依次用回退字体与游戏原字体补字。没有安装本模组时，游戏保持默认字体。
 
-在工具箱打开「模组 → 安装本地模组」，选择 `FontMod-android-1.1.0-android-theme.2.zip`，然后完全重启游戏。已有 FontMod 配置会保留。清空 `fontPath` 和 `fontFamily` 后，`followSystemFont: true` 会启用自动跟随。将 `enabled` 设为 `false` 可以恢复游戏默认字体。
+## 使用
+
+1. 在工具箱「市场」安装「手机字体（安卓）」（`AndroidFontMod`）。工具箱「自定义 → 字体」在未安装时也会提示前往市场。
+2. 回到「自定义 → 字体」，搜索、预览并点选一款字体，或点「跟随主题」；也可以导入本地 `.ttf`、`.otf`、`.ttc` 字库。
+3. 第一次安装后完全重启游戏；之后切换字体，游戏运行中约 2 秒内生效。点「恢复默认」即换回游戏默认字体。
 
 ## 配置
 
-配置文件位于加载器的 `mods/FontMod/config.json`。可通过工具箱的模组配置编辑器修改。
+配置文件位于加载器的 `mods/AndroidFontMod/config.json`，一般由工具箱「自定义 → 字体」写入，也可通过模组配置编辑器修改。
 
 | 键 | 默认值 | 作用 |
 | --- | --- | --- |
 | `enabled` | `true` | 字体替换总开关。 |
-| `followSystemFont` | `true` | 清空手动目标后，使用手机主题字体。 |
+| `followSystemFont` | `true` | 未指定字库时使用手机主题字体。 |
 | `fontPath` | `""` | 手动字库路径，可写成 `/system/fonts/NotoSansCJK-Regular.ttc#2`。相对路径可放在模组或加载器目录中。 |
 | `fontFaceIndex` | `0` | 手动路径的 TTC 字面编号。路径末尾的 `#编号` 优先。 |
 | `fontFamily` | `""` | 手动系统字体族名。`fontPath` 优先。 |
@@ -33,4 +37,4 @@
 
 Android 12 及以上优先使用游戏进程实际可见的系统字体。部分 ROM 只会在特定应用中启用主题字体。Android 11 及以下使用配置中的可读路径。切换主题后，如果 ROM 没有刷新游戏进程的字体，请完全重启游戏。
 
-加载器的 `data/FontMod-android-status.json` 提供字体来源、实际字库路径、TTC 字面、回退列表和应用状态。`source` 为 `shaper`、`probe`、`manual` 或 `none`，其中 `none` 表示保持游戏默认字体。
+加载器的 `data/AndroidFontMod-status.json` 提供字体来源、实际字库路径、TTC 字面、回退列表和应用状态。`source` 为 `shaper`、`probe`、`manual` 或 `none`，其中 `none` 表示保持游戏默认字体。
