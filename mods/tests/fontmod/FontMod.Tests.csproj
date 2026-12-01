@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <Reference Remove="UnityEngine.CoreModule" />
+    <Reference Include="CesiumLoader.SDK"><HintPath>$(CesiumSdkDll)</HintPath></Reference>
+    <Compile Include="../../FontMod/AndroidFontCache.cs;../../FontMod/AndroidFontJava.cs;../../FontMod/AndroidFontsXml.cs;../../FontMod/AndroidTmpFont.cs;../../FontMod/FontFileResolver.cs;../../FontMod/FontNames.cs;../../FontMod/FontPathSpec.cs;../../FontMod/FontSettings.cs;../../FontMod/GameCharset.cs;../../FontMod/TtcFace.cs" />
+  </ItemGroup>
+</Project>
