@@ -19,8 +19,22 @@ try {
     ]);
     const runtime = await dotnet.withConfig(config).create();
     const exports = await runtime.getAssemblyExports(assembly);
-    output = exports.Cesium.CachePatcher.AssemblyPatch.Patch(new Uint8Array(input), options.package, options.reference);
-    globalThis.patchStatus = { size: output.length };
+    let target = '';
+    if (options.resource) {
+        const converter = exports.Cesium.CachePatcher.ResourceConversion;
+        const catalog = await fetch('./catalog-input');
+        if (!catalog.ok) throw Error('无法读取安卓资源目录');
+        const source = new Uint8Array(input);
+        const [hash, bundle, location] = converter.Resolve(source, new Uint8Array(await catalog.arrayBuffer())).split('|');
+        const query = new URLSearchParams({ hash, bundle, apk: location === 'apk' ? '1' : '0' });
+        const original = await fetch('./original-input?' + query);
+        if (!original.ok) throw Error('无法读取安卓原包 ' + hash);
+        output = converter.ConvertPack(source, new Uint8Array(await original.arrayBuffer()));
+        target = hash;
+    } else {
+        output = exports.Cesium.CachePatcher.AssemblyPatch.Patch(new Uint8Array(input), options.package, options.reference);
+    }
+    globalThis.patchStatus = { size: output.length, target };
 } catch (error) {
     const message = String(error.message || error);
     const unsupported = message.includes('CESIUM_UNSUPPORTED_RUNTIME: ');

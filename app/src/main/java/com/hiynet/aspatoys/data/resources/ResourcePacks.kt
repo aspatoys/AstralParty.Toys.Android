@@ -39,7 +39,13 @@ internal class ResourcePacks(private val context: Context, private val library: 
             } else {
                 val archive = File(stage, "import.zip")
                 resolver.openInputStream(uri)?.use { copyBounded(it, archive, MAX_PACK_BYTES) } ?: error("无法读取 ZIP")
-                val title = ZipFile(archive).use { unpack(it, stage, label.substringBeforeLast('.')) }
+                val zip = try {
+                    ZipFile(archive)
+                } catch (error: java.util.zip.ZipException) {
+                    // Older Windows archives can store Chinese folder names in code page 936.
+                    ZipFile(archive, charset("GBK"))
+                }
+                val title = zip.use { unpack(it, stage, label.substringBeforeLast('.')) }
                 check(archive.delete())
                 title
             }
@@ -78,7 +84,7 @@ internal class ResourcePacks(private val context: Context, private val library: 
                 target(hint?.toString() ?: file.substringAfterLast('/')) to entry
             }
         }
-        require(replacements.isNotEmpty()) { "ZIP 中没有安卓替换包" }
+        require(replacements.isNotEmpty()) { "ZIP 中没有可导入的资源替换包" }
         require(replacements.distinctBy { it.first }.size == replacements.size) { "同一 MOD 重复指定了目标包" }
         var remaining = MAX_PACK_BYTES
         for ((stem, entry) in replacements) {

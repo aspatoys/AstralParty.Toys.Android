@@ -52,7 +52,7 @@ private class ResourceModsController(context: Context, pkg: String, scope: Corou
         val selected = catalog ?: return
         operation("更新游戏资源目录", if (enable) "启用资源 MOD" else "禁用资源 MOD") {
             try {
-                io { store.setEnabled(selected, id, enable) }
+                io { store.setEnabled(selected, id, enable, ::step) }
                 notice = if (enable) "已启用，下次启动游戏时加载替换资源。" else "已禁用，下次启动游戏时加载原资源。"
             } finally { reload(selected) }
         }
@@ -95,7 +95,7 @@ internal fun ResourceModsScreen(pkg: String, tabs: @Composable () -> Unit, modif
             item {
                 CustomizePanel {
                     PanelTitle("资源 MOD", pkg)
-                    HintText("导入以原包 32 位哈希命名的 .bundle，或包含替换包的 ZIP。启用和禁用会关闭游戏，重新启动后生效。")
+                    HintText("导入 .bundle 或资源 MOD ZIP。首次启用 Windows 包时会匹配安卓原包并转换；请先在游戏内下载对应资源。启停后重新启动游戏生效。")
                     Button(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !controller.busy) { Text("导入资源 MOD") }
                     if (controller.catalogs.size > 1) {
                         PickerField("选择游戏当前使用的资源目录", controller.catalogs.map { it to it },

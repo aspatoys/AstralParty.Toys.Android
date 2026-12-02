@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="AssetsTools.NET" Version="3.0.5" /><PackageReference Include="AssetsTools.NET.Addressables" Version="3.0.2" /><PackageReference Include="AssetRipper.TextureDecoder" Version="1.3.0" />
     <PackageReference Include="Mono.Cecil" Version="0.11.6" />
   </ItemGroup>
 </Project>

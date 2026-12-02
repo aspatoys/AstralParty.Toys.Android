@@ -25,6 +25,7 @@ internal class GameResourceMods(context: Context, private val pkg: String) {
     init { require(AndroidPaths.isValidPackageName(pkg)) }
     private val local = File(context.noBackupFilesDir, "resource-mods/$pkg")
     private val library = ResourcePacks(context, File(local, "packs"))
+    private val converter = WindowsResourcePacks(context, pkg)
     private val io = ShizukuBundleIo(File(local, "journal"), pkg)
     private val directory = AndroidPaths.bundleCacheDir(pkg).parentFile!!.invariantSeparatorsPath
     private val storage = "$directory/aspatoys-resources"
@@ -69,7 +70,7 @@ internal class GameResourceMods(context: Context, private val pkg: String) {
         redirects(name, ids).values.mapTo(mutableSetOf()) { it.modId }
     }
 
-    fun setEnabled(name: String, modId: String, enable: Boolean): Unit = synchronized(lock) {
+    fun setEnabled(name: String, modId: String, enable: Boolean, progress: (String) -> Unit): Unit = synchronized(lock) {
         require(uuidPattern.matches(modId))
         val catalog = path(name)
         val current = io.read(catalog)
@@ -92,7 +93,8 @@ internal class GameResourceMods(context: Context, private val pkg: String) {
             val pack = library.list().single { it.id == modId }
             val occupied = active.values.mapTo(mutableSetOf()) { it.target }
             val positions = ids.indices.groupBy { targetOf(ids[it]) }
-            val matches = pack.bundles.associateWith { file ->
+            val bundles = converter.prepare(pack, originals.keys, base, baseHash, progress)
+            val matches = bundles.associateWith { file ->
                 val stem = file.nameWithoutExtension
                 check(stem !in occupied) { "$stem 已被其他资源 MOD 替换，请先禁用冲突项" }
                 val match = positions[stem]?.singleOrNull()
