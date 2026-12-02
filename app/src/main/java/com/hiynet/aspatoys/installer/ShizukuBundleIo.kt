@@ -38,6 +38,9 @@ class ShizukuBundleIo(
     override fun read(path: String): ByteArray { publisher.recover(path); return transport.read(path) }
     override fun hash(path: String): String { publisher.recover(path); return transport.hash(path) }
 
+    fun publishCatalog(path: String, bytes: ByteArray, previousHash: String) =
+        publisher.publishCatalog(path, bytes, previousHash)
+
     /**
      * 写回缓存包之后要把属主改回游戏。
      *

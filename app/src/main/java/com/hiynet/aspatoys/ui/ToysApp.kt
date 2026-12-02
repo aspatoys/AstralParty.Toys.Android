@@ -302,6 +302,7 @@ private fun DestinationContent(
                 Destination.MARKET -> MarketScreen(controller = market)
 
                 Destination.CUSTOMIZE -> CustomizeScreen(
+                    gamePackage = container.settings.gamePackage,
                     loaderRoot = container.settings.loaderRootPath,
                     cards = cards,
                     homeBackground = homeBackground,

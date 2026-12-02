@@ -15,7 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 
-/** 与 Win 版「游戏自定义」同一顺序（资源包除外）。 */
+/** 游戏自定义页签。 */
 enum class CustomizeTab(val label: String) {
     CARDS("卡牌"),
     AUDIO("音效"),
@@ -23,6 +23,7 @@ enum class CustomizeTab(val label: String) {
     HOME_BACKGROUND("主页背景"),
     SKIN_CHANCE("战损立绘"),
     CHARACTERS("角色"),
+    RESOURCES("资源 MOD"),
 }
 
 @Composable
@@ -33,6 +34,7 @@ fun CustomizeScreen(
     audio: AudioController,
     skinChance: SkinChanceController,
     characters: CharacterController,
+    gamePackage: String,
     loaderVersion: Int,
     onOpenMarketMod: (String) -> Unit,
     onOpenLoader: () -> Unit,
@@ -71,5 +73,6 @@ fun CustomizeScreen(
         )
         CustomizeTab.SKIN_CHANCE -> SkinChanceScreen(skinChance, loaderVersion, onOpenMarketMod, onOpenLoader, tabSelector, modifier)
         CustomizeTab.CHARACTERS -> CharacterScreen(characters, tabSelector, modifier)
+        CustomizeTab.RESOURCES -> ResourceModsScreen(gamePackage, tabSelector, modifier)
     }
 }
