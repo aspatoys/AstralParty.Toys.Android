@@ -35,9 +35,9 @@ internal class OfflineAssemblyPatcher(private val context: Context, private val 
     class ResourceInput(val source: File, val catalog: ByteArray, val output: File,
                         val original: (String, String, Boolean) -> InputStream)
 
-    fun convertResource(resources: ResourceInput): String {
+    fun convertResource(resourceInput: ResourceInput): String {
         check(Looper.myLooper() != Looper.getMainLooper())
-        return execute(Job(context, byteArrayOf(), gamePackage, false, resources), 900).toString(Charsets.US_ASCII)
+        return execute(Job(context, byteArrayOf(), gamePackage, false, resourceInput), 900).toString(Charsets.US_ASCII)
     }
 
     private fun execute(job: Job, timeout: Long): ByteArray {
@@ -57,11 +57,11 @@ internal class OfflineAssemblyPatcher(private val context: Context, private val 
     }
 
     private class Job(private val context: Context, private val input: ByteArray, gamePackage: String, reference: Boolean,
-                      private val resources: ResourceInput? = null) {
+                      private val resourceInput: ResourceInput? = null) {
         private var sink: OutputStream? = null
         private var target = ""
         private val options = JSONObject().put("package", gamePackage).put("reference", reference)
-            .put("resource", resources != null).toString().toByteArray()
+            .put("resource", resourceInput != null).toString().toByteArray()
         val result = CompletableFuture<ByteArray>()
         val handler = Handler(Looper.getMainLooper())
         private var web: WebView? = null
@@ -85,10 +85,10 @@ internal class OfflineAssemblyPatcher(private val context: Context, private val 
                                 request.method != "GET" || !ASSET_NAME.matches(name) || name == "." || name == ".."
                             ) return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), null)
                             val stream = when (name) {
-                                "runtime-input" -> resources?.source?.inputStream() ?: ByteArrayInputStream(input)
-                                "catalog-input" -> resources?.catalog?.inputStream()
+                                "runtime-input" -> resourceInput?.source?.inputStream() ?: ByteArrayInputStream(input)
+                                "catalog-input" -> resourceInput?.catalog?.inputStream()
                                 "original-input" -> try {
-                                    resources?.original?.invoke(url.getQueryParameter("hash").orEmpty(),
+                                    resourceInput?.original?.invoke(url.getQueryParameter("hash").orEmpty(),
                                         url.getQueryParameter("bundle").orEmpty(), url.getQueryParameter("apk") == "1")
                                 } catch (error: Exception) {
                                     result.completeExceptionally(error)
@@ -142,10 +142,10 @@ internal class OfflineAssemblyPatcher(private val context: Context, private val 
                             else fail(message)
                         } else {
                             val size = status.getInt("size")
-                            val limit = if (resources == null) MAX_ASSEMBLY_SIZE else 256 * 1024 * 1024
+                            val limit = if (resourceInput == null) MAX_ASSEMBLY_SIZE else 256 * 1024 * 1024
                             require(size in 1..limit) { "转换输出大小超出限制" }
                             target = status.optString("target")
-                            val out = resources?.output?.outputStream() ?: ByteArrayOutputStream(size)
+                            val out = resourceInput?.output?.outputStream() ?: ByteArrayOutputStream(size)
                             sink = out
                             collect(size, out, 0)
                         }
