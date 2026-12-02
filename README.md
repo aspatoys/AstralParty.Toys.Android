@@ -31,7 +31,7 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 从 [Releases](https://github.com/higashitaniyume/AstralParty.Toys.Android/releases/latest) 下载最新 APK。
 
 **系统要求**：
-- Android 10 或更新版本
+- Android 12 或更新版本
 - 设备已获取 ROOT 权限，**或** 已安装 [Shizuku](https://shizuku.rikka.app/) 并授予权限
 - 已安装 Astral Party 游戏 v3.3.0+（包名：`com.feimo.astralparty`）
 
