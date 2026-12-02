@@ -250,7 +250,10 @@ class LoaderInstaller(
         require(permissionGranted()) { "先给 Shizuku / Root 授权" }
         owner.reset()
         if (isChannel) checkNativeLoader()
-        transaction.install(resolveBundle(), log)
+        // 重新安装内置版本：继承每个模组原来的启用 / 停用状态与玩家配置。
+        com.hiynet.aspatoys.data.loader.ModStatePreserver(loaderFs).preserve(loaderRoot, log) {
+            transaction.install(resolveBundle(), log)
+        }
         return status()
     }
 

@@ -13,6 +13,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
+import com.hiynet.aspatoys.ui.components.ConfirmDialog
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.Alignment
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,6 +66,25 @@ private class ResourceModsController(context: Context, pkg: String, scope: Corou
         }
     }
 
+    fun rename(id: String, name: String) = operation("保存名称") {
+        io { store.renamePack(id, name) }
+        reload(catalog)
+        notice = "名称已保存。"
+    }
+
+    fun removeBundle(id: String, fileName: String) = operation("移除替换包") {
+        io { store.removeBundle(id, fileName) }
+        reload(catalog)
+        notice = "已移除 $fileName。"
+    }
+
+    fun delete(id: String, name: String) = operation("删除资源 MOD", "删除资源 MOD「$name」") {
+        try {
+            io { store.deletePack(id, ::step) }
+            notice = "已删除。启用过的资源目录已恢复原版，下次启动游戏生效。"
+        } finally { reload(catalog) }
+    }
+
     private suspend fun reload(preferred: String?) {
         packs = io { store.packs() }
         problem = null
@@ -87,6 +114,12 @@ internal fun ResourceModsScreen(pkg: String, tabs: @Composable () -> Unit, modif
     }
     val active = controller.active
     val known = controller.packs.map { it.id }.toSet()
+    var editing by remember { mutableStateOf<String?>(null) }
+    editing?.let { id ->
+        val pack = controller.packs.firstOrNull { it.id == id }
+        if (pack == null) editing = null
+        else ResourcePackEditor(pack, id in active, controller, onDismiss = { editing = null })
+    }
     Column(modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -105,7 +138,7 @@ internal fun ResourceModsScreen(pkg: String, tabs: @Composable () -> Unit, modif
                 }
             }
             items(controller.packs, key = { it.id }) { pack ->
-                ResourceModRow(pack.name, "${pack.bundles.size} 个替换包", pack.id, controller)
+                ResourceModRow(pack.name, "${pack.bundles.size} 个替换包", pack.id, controller, onEdit = { editing = pack.id })
             }
             // An enabled pack can still be disabled after the private import library has been cleared.
             items((active - known).sorted(), key = { it }) { id ->
@@ -117,7 +150,7 @@ internal fun ResourceModsScreen(pkg: String, tabs: @Composable () -> Unit, modif
 }
 
 @Composable
-private fun ResourceModRow(title: String, detail: String, id: String, controller: ResourceModsController) {
+private fun ResourceModRow(title: String, detail: String, id: String, controller: ResourceModsController, onEdit: (() -> Unit)? = null) {
     val enabled = id in controller.active
     val ready = controller.catalog != null && controller.problem == null
     CustomizePanel {
@@ -126,9 +159,62 @@ private fun ResourceModRow(title: String, detail: String, id: String, controller
                 PanelTitle(title, detail)
                 if (ready) HintText(if (enabled) "已启用" else "未启用")
             }
+            if (onEdit != null) TextButton(onClick = onEdit, enabled = !controller.busy) { Text("编辑") }
             OutlinedButton(onClick = { controller.toggle(id, !enabled) }, enabled = ready && !controller.busy) {
                 Text(if (enabled) "禁用" else "启用")
             }
         }
     }
+}
+
+/** 编辑已导入的资源 MOD：改名、移除单个替换包、删除整个 MOD。 */
+@Composable
+private fun ResourcePackEditor(pack: ResourcePack, enabledHere: Boolean, controller: ResourceModsController, onDismiss: () -> Unit) {
+    var name by remember(pack.id) { mutableStateOf(pack.name) }
+    var confirmDelete by remember(pack.id) { mutableStateOf(false) }
+    var removing by remember(pack.id) { mutableStateOf<String?>(null) }
+    AlertDialog(onDismissRequest = onDismiss, title = { Text("编辑资源 MOD") }, text = {
+        DialogColumn {
+            OutlinedTextField(name, { name = it }, label = { Text("名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            if (name.trim() != pack.name) TextButton(onClick = { controller.rename(pack.id, name) },
+                enabled = !controller.busy && name.isNotBlank()) { Text("保存名称") }
+            Text("替换包（${pack.bundles.size}）", style = MaterialTheme.typography.titleSmall)
+            if (enabledHere) HintText("正在当前资源目录中启用：要移除替换包，请先禁用。")
+            pack.bundles.forEach { file ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(file.name, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        HintText(formatSize(file.length()))
+                    }
+                    if (pack.bundles.size > 1) TextButton(onClick = { removing = file.name }, enabled = !controller.busy && !enabledHere) { Text("移除") }
+                }
+            }
+            OutlinedButton(onClick = { confirmDelete = true }, enabled = !controller.busy, modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("删除这个资源 MOD") }
+        }
+    }, confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } })
+    removing?.let { file ->
+        ConfirmDialog(
+            title = "移除 $file？",
+            lines = listOf("只从工具箱导入的副本里移除这个替换包，游戏资源不受影响。", "想恢复需要重新导入整个资源 MOD。"),
+            confirmLabel = "移除", danger = true,
+            onConfirm = { removing = null; controller.removeBundle(pack.id, file) }, onDismiss = { removing = null },
+        )
+    }
+    if (confirmDelete) ConfirmDialog(
+        title = "删除资源 MOD「${pack.name}」？",
+        lines = listOf(
+            "如果它在某个资源目录中启用，会先禁用、把游戏资源恢复成原版（会强制停止游戏）。",
+            "然后删除工具箱里导入的副本和转换缓存。删除后找不回来，想再用需要重新导入。",
+        ),
+        confirmLabel = "删除", danger = true,
+        onConfirm = { confirmDelete = false; onDismiss(); controller.delete(pack.id, pack.name) },
+        onDismiss = { confirmDelete = false },
+    )
+}
+
+private fun formatSize(bytes: Long): String = when {
+    bytes >= 1024L * 1024 -> "%.1f MB".format(bytes / 1024.0 / 1024.0)
+    bytes >= 1024 -> "%.0f KB".format(bytes / 1024.0)
+    else -> "$bytes B"
 }

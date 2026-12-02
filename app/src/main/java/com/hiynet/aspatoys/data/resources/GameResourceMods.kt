@@ -21,7 +21,7 @@ import java.util.UUID
 internal data class CatalogSelection(val names: List<String>, val selected: String?)
 
 /** Enablement is read from Unity's catalog rather than mirrored in a preference. */
-internal class GameResourceMods(context: Context, private val pkg: String) {
+internal class GameResourceMods(private val context: Context, private val pkg: String) {
     init { require(AndroidPaths.isValidPackageName(pkg)) }
     private val local = File(context.noBackupFilesDir, "resource-mods/$pkg")
     private val library = ResourcePacks(context, File(local, "packs"))
@@ -34,6 +34,38 @@ internal class GameResourceMods(context: Context, private val pkg: String) {
 
     fun packs() = synchronized(lock) { library.list() }
     fun importPack(uri: Uri) = synchronized(lock) { library.importPack(uri) }
+
+    fun renamePack(id: String, name: String) = synchronized(lock) { library.rename(id, name) }
+
+    /** 资源目录里启用了这个 MOD 的目录名（可能有多份目录）。 */
+    fun enabledIn(modId: String): List<String> = synchronized(lock) {
+        catalogs(null).names.filter { modId in active(it) }
+    }
+
+    /** 移除一个替换包。启用中的 MOD 先禁用，避免游戏里的替换与库里的内容对不上。 */
+    fun removeBundle(id: String, fileName: String) = synchronized(lock) {
+        val using = enabledIn(id)
+        check(using.isEmpty()) { "这个资源 MOD 正在 ${using.joinToString("、")} 中启用，请先禁用再移除替换包" }
+        library.removeBundle(id, fileName)
+        dropConversions(id)
+    }
+
+    /** 删除资源 MOD：先在所有启用它的资源目录里禁用（恢复原版资源），再删掉导入副本与转换缓存。 */
+    fun deletePack(id: String, progress: (String) -> Unit) = synchronized(lock) {
+        for (name in enabledIn(id)) {
+            progress("正在 $name 中禁用")
+            setEnabled(name, id, false, progress)
+        }
+        library.delete(id)
+        dropConversions(id)
+    }
+
+    private fun dropConversions(id: String) {
+        File(context.cacheDir, "resource-conversions/$pkg").listFiles().orEmpty().forEach { revision ->
+            File(revision, id).deleteRecursively()
+            File(revision, ".$id").deleteRecursively()
+        }
+    }
 
     fun catalogs(preferred: String?): CatalogSelection {
         val names = ShizukuShell.exec("for f in ${q(directory)}/catalog_*.json; do [ -f \"\$f\" ] && basename \"\$f\"; done; true")

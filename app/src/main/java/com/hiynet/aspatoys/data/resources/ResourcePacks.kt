@@ -23,6 +23,34 @@ internal class ResourcePacks(private val context: Context, private val library: 
             dir.listFiles().orEmpty().filter { it.extension == "bundle" }.sortedBy { it.name }) }
         .sortedBy { it.name }
 
+    private fun dir(id: String): File {
+        require(Regex("[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}").matches(id)) { "资源 MOD 标识无效" }
+        return File(library, id).also { require(File(it, "name.txt").isFile) { "资源 MOD 不存在，请刷新" } }
+    }
+
+    fun rename(id: String, name: String) {
+        val clean = name.trim()
+        require(clean.isNotEmpty() && clean.length <= 100 && clean.none { it < ' ' }) { "名称需为 1～100 个字符" }
+        AtomicFiles.writeText(File(dir(id), "name.txt"), clean)
+    }
+
+    /** 从资源 MOD 里移除一个替换包；至少要留一个（全部不要时请删除整个 MOD）。 */
+    fun removeBundle(id: String, fileName: String) {
+        val folder = dir(id)
+        require(bundleStem.matches(fileName.removeSuffix(".bundle")) && fileName.endsWith(".bundle")) { "替换包文件名无效" }
+        val bundles = folder.listFiles().orEmpty().filter { it.extension == "bundle" }
+        val target = bundles.firstOrNull { it.name == fileName } ?: error("替换包不存在，请刷新")
+        require(bundles.size > 1) { "这是最后一个替换包，请直接删除整个资源 MOD" }
+        check(target.delete()) { "无法删除 $fileName" }
+    }
+
+    fun delete(id: String) {
+        val folder = dir(id)
+        val trash = File(library, ".delete-$id")
+        AtomicFiles.move(folder, trash)
+        trash.deleteRecursively()
+    }
+
     fun importPack(uri: Uri) {
         val resolver = context.contentResolver
         val label = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {

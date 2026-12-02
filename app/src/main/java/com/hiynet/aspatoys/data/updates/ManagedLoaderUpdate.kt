@@ -117,6 +117,16 @@ class ManagedLoaderUpdate(private val fs: LoaderFs) {
         source: String = "https://github.com/${GitHubUpdates.LOADER_REPO}",
         bootstrap: File? = null,
         progress: (String) -> Unit = {},
+    ): InstallResult = com.hiynet.aspatoys.data.loader.ModStatePreserver(fs).preserve(root, progress) {
+        installPackage(root, pkg, source, bootstrap, progress)
+    }
+
+    private fun installPackage(
+        root: String,
+        pkg: Package,
+        source: String,
+        bootstrap: File?,
+        progress: (String) -> Unit,
     ): InstallResult {
         require(pkg.files.keys.all { relative ->
             require(safePath(relative) == relative) { "部署路径必须使用标准分隔符。" }
