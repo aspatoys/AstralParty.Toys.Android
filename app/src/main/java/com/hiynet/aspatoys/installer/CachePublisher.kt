@@ -20,6 +20,7 @@ class CachePublisher(private val transport: CacheTransport, private val journalD
     private fun digest(bytes: ByteArray) = LoaderBundleTransaction.sha256(bytes)
     private fun journal(path: String) = File(journalDir, digest(path.toByteArray()) + ".properties")
     private fun area(path: String): String {
+        if (catalogPath.matches(path)) return path.substringBeforeLast('/') + "/aspatoys-resources/recovery"
         require(Regex("/sdcard/Android/data/[a-zA-Z0-9_.]+/files/com\\.unity\\.addressables/AssetBundles/[a-f0-9]{32}/[a-f0-9]{32}/__data").matches(path)) {
             "缓存路径无效：$path"
         }
@@ -79,6 +80,19 @@ class CachePublisher(private val transport: CacheTransport, private val journalD
             if (!listOf("permission denied", "operation not permitted", "eacces", "eperm").any { it in messages }) throw error
         } finally { runCatching { transport.delete(temporary) } }
 
+        publishInPlace(path, bytes, initialHash, expected)
+    }
+
+    // Keep the game's writable catalog inode even when Shizuku cannot set its owner.
+    fun publishCatalog(path: String, bytes: ByteArray, previousHash: String) {
+        require(catalogPath.matches(path)) { "游戏资源目录文件名无效" }
+        recover(path)
+        publishInPlace(path, bytes, previousHash, digest(bytes))
+    }
+
+    private val catalogPath = Regex("""/sdcard/Android/data/[A-Za-z0-9_.]+/files/com\.unity\.addressables/catalog_[A-Za-z0-9_.-]+\.json""")
+
+    private fun publishInPlace(path: String, bytes: ByteArray, initialHash: String, expected: String) {
         // Some systems allow writes to __data but prohibit creating/renaming its siblings.
         // Transfer and verify BOTH complete copies before opening the existing inode for writing.
         val directory = area(path)

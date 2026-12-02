@@ -58,9 +58,10 @@ with tempfile.TemporaryDirectory() as temporary:
         for name in ("LICENSE.TXT", "THIRD-PARTY-NOTICES.TXT"):
             take("dotnet-" + name, runtime.read(name))
 
-    for name in ("CacheAssemblyPatcher.dll", "Mono.Cecil.dll"):
+    for name in ("CacheAssemblyPatcher.dll", "Mono.Cecil.dll", "AssetsTools.NET.dll",
+                 "AddressablesTools.dll", "AssetRipper.TextureDecoder.dll"):
         assemblies[name] = take(name, (build / name).read_bytes())
-    for name in ("index.html", "worker.mjs", "Mono.Cecil-LICENSE.txt"):
+    for name in ("index.html", "worker.mjs", "Mono.Cecil-LICENSE.txt", "ResourceConversion-LICENSE.txt"):
         shutil.copyfile(PROJECT / name, output / name)
     resources = {
         "assembly": assemblies,

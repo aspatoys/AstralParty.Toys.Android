@@ -70,7 +70,10 @@ import com.hiynet.aspatoys.ui.market.MarketController
 import com.hiynet.aspatoys.ui.market.MarketScreen
 import com.hiynet.aspatoys.ui.mods.ModsController
 import com.hiynet.aspatoys.ui.mods.ModsScreen
+import com.hiynet.aspatoys.ui.customize.AudioController
 import com.hiynet.aspatoys.ui.customize.CardCustomizationController
+import com.hiynet.aspatoys.ui.customize.CharacterController
+import com.hiynet.aspatoys.ui.customize.SkinChanceController
 import com.hiynet.aspatoys.ui.customize.CustomizeScreen
 import com.hiynet.aspatoys.ui.customize.HomeBackgroundController
 import androidx.compose.foundation.rememberScrollState
@@ -108,6 +111,9 @@ fun ToysApp() {
     val mods = remember { ModsController(container, scope, appContext) }
     val cards = remember { CardCustomizationController(container, scope, appContext) }
     val homeBackground = remember { HomeBackgroundController(container, scope, appContext) }
+    val audio = remember { AudioController(container, scope, appContext) }
+    val skinChance = remember { SkinChanceController(container, scope, appContext) }
+    val characters = remember { CharacterController(container, scope, appContext) }
     com.hiynet.aspatoys.ui.settings.UpdateAutomation()
     OverlayAppearanceSync(container.settings)
 
@@ -186,6 +192,9 @@ fun ToysApp() {
                                     mods = mods,
                                     cards = cards,
                                     homeBackground = homeBackground,
+                                    audio = audio,
+                                    skinChance = skinChance,
+                                    characters = characters,
                                     container = container,
                                     onOpenSettings = { destination = Destination.SETTINGS },
                                     onOpenLoader = { destination = Destination.LOADER },
@@ -215,6 +224,9 @@ fun ToysApp() {
                                 mods = mods,
                                 cards = cards,
                                 homeBackground = homeBackground,
+                                audio = audio,
+                                skinChance = skinChance,
+                                characters = characters,
                                 container = container,
                                 onOpenSettings = { destination = Destination.SETTINGS },
                                 onOpenLoader = { destination = Destination.LOADER },
@@ -258,6 +270,9 @@ private fun DestinationContent(
     mods: ModsController,
     cards: CardCustomizationController,
     homeBackground: HomeBackgroundController,
+    audio: AudioController,
+    skinChance: SkinChanceController,
+    characters: CharacterController,
     container: AppContainer,
     onOpenSettings: () -> Unit,
     modifier: Modifier,
@@ -287,9 +302,13 @@ private fun DestinationContent(
                 Destination.MARKET -> MarketScreen(controller = market)
 
                 Destination.CUSTOMIZE -> CustomizeScreen(
+                    gamePackage = container.settings.gamePackage,
                     loaderRoot = container.settings.loaderRootPath,
                     cards = cards,
                     homeBackground = homeBackground,
+                    audio = audio,
+                    skinChance = skinChance,
+                    characters = characters,
                     loaderVersion = container.loader.version,
                     onOpenMarketMod = onOpenMarketMod,
                     onOpenLoader = onOpenLoader,

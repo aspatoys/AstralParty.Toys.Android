@@ -119,8 +119,7 @@ fun HomeBackgroundScreen(
             item { ToysPageHeading("自定义", "替换游戏主页的背景图片或视频。") }
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    if (tabSelector != null) tabSelector()
-                    Spacer(Modifier.weight(1f))
+                    Box(Modifier.weight(1f)) { tabSelector?.invoke() }
                     TextButton(onClick = { controller.refresh() }, enabled = !controller.busy) { Text("刷新") }
                 }
             }

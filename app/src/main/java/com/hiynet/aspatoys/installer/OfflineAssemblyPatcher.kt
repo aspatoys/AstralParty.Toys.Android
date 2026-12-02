@@ -14,6 +14,9 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -26,10 +29,21 @@ internal class OfflineAssemblyPatcher(private val context: Context, private val 
     private fun edit(input: ByteArray, reference: Boolean): ByteArray {
         check(Looper.myLooper() != Looper.getMainLooper())
         require(input.size in 1..MAX_ASSEMBLY_SIZE) { "游戏程序集大小超出编辑范围" }
-        val job = Job(context, input, gamePackage, reference)
+        return execute(Job(context, input, gamePackage, reference), 120)
+    }
+
+    class ResourceInput(val source: File, val catalog: ByteArray, val output: File,
+                        val original: (String, String, Boolean) -> InputStream)
+
+    fun convertResource(resourceInput: ResourceInput): String {
+        check(Looper.myLooper() != Looper.getMainLooper())
+        return execute(Job(context, byteArrayOf(), gamePackage, false, resourceInput), 900).toString(Charsets.US_ASCII)
+    }
+
+    private fun execute(job: Job, timeout: Long): ByteArray {
         job.handler.post { job.start() }
         try {
-            return job.result.get(120, TimeUnit.SECONDS)
+            return job.result.get(timeout, TimeUnit.SECONDS)
         } catch (error: java.util.concurrent.TimeoutException) {
             throw IllegalStateException("本地程序集编辑超时。请检查系统 Android System WebView 是否可用。", error)
         } catch (error: java.util.concurrent.ExecutionException) {
@@ -42,8 +56,12 @@ internal class OfflineAssemblyPatcher(private val context: Context, private val 
         }
     }
 
-    private class Job(private val context: Context, private val input: ByteArray, gamePackage: String, reference: Boolean) {
-        private val options = JSONObject().put("package", gamePackage).put("reference", reference).toString().toByteArray()
+    private class Job(private val context: Context, private val input: ByteArray, gamePackage: String, reference: Boolean,
+                      private val resourceInput: ResourceInput? = null) {
+        private var sink: OutputStream? = null
+        private var target = ""
+        private val options = JSONObject().put("package", gamePackage).put("reference", reference)
+            .put("resource", resourceInput != null).toString().toByteArray()
         val result = CompletableFuture<ByteArray>()
         val handler = Handler(Looper.getMainLooper())
         private var web: WebView? = null
@@ -67,7 +85,15 @@ internal class OfflineAssemblyPatcher(private val context: Context, private val 
                                 request.method != "GET" || !ASSET_NAME.matches(name) || name == "." || name == ".."
                             ) return WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), null)
                             val stream = when (name) {
-                                "runtime-input" -> ByteArrayInputStream(input)
+                                "runtime-input" -> resourceInput?.source?.inputStream() ?: ByteArrayInputStream(input)
+                                "catalog-input" -> resourceInput?.catalog?.inputStream()
+                                "original-input" -> try {
+                                    resourceInput?.original?.invoke(url.getQueryParameter("hash").orEmpty(),
+                                        url.getQueryParameter("bundle").orEmpty(), url.getQueryParameter("apk") == "1")
+                                } catch (error: Exception) {
+                                    result.completeExceptionally(error)
+                                    null
+                                }
                                 "runtime-options.json" -> ByteArrayInputStream(options)
                                 else -> runCatching { context.assets.open("cesium/patcher/$name") }.getOrNull()
                             }
@@ -116,8 +142,12 @@ internal class OfflineAssemblyPatcher(private val context: Context, private val 
                             else fail(message)
                         } else {
                             val size = status.getInt("size")
-                            require(size in 1..MAX_ASSEMBLY_SIZE) { "编辑后的程序集大小无效" }
-                            collect(size, ByteArrayOutputStream(size))
+                            val limit = if (resourceInput == null) MAX_ASSEMBLY_SIZE else 256 * 1024 * 1024
+                            require(size in 1..limit) { "转换输出大小超出限制" }
+                            target = status.optString("target")
+                            val out = resourceInput?.output?.outputStream() ?: ByteArrayOutputStream(size)
+                            sink = out
+                            collect(size, out, 0)
                         }
                     }
                 } catch (error: Exception) {
@@ -126,9 +156,8 @@ internal class OfflineAssemblyPatcher(private val context: Context, private val 
             }
         }
 
-        private fun collect(size: Int, output: ByteArrayOutputStream) {
+        private fun collect(size: Int, output: OutputStream, offset: Int) {
             if (result.isDone) return
-            val offset = output.size()
             val length = minOf(size - offset, 192 * 1024)
             web?.evaluateJavascript("globalThis.patchChunk($offset,$length)") { value ->
                 if (result.isDone) return@evaluateJavascript
@@ -136,7 +165,11 @@ internal class OfflineAssemblyPatcher(private val context: Context, private val 
                     val bytes = Base64.getDecoder().decode(JSONTokener(value).nextValue() as String)
                     require(bytes.size == length) { "程序集回读长度不符" }
                     output.write(bytes)
-                    if (output.size() == size) result.complete(output.toByteArray()) else collect(size, output)
+                    if (offset + length == size) {
+                        output.close()
+                        sink = null
+                        result.complete(if (output is ByteArrayOutputStream) output.toByteArray() else target.toByteArray())
+                    } else collect(size, output, offset + length)
                 } catch (error: Exception) {
                     fail(error.message ?: "读取编辑后程序集失败")
                 }
@@ -146,6 +179,8 @@ internal class OfflineAssemblyPatcher(private val context: Context, private val 
         private fun fail(message: String) = result.completeExceptionally(IllegalStateException(message))
 
         fun close() {
+            sink?.close()
+            sink = null
             web?.destroy()
             web = null
         }

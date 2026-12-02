@@ -13,8 +13,8 @@ android {
     }
 
     // 版本号由 CI 传入（tag 发布时取 tag 名），本地构建用默认值。
-    val appVersionName = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.7.1"
-    val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 10701
+    val appVersionName = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.8.2"
+    val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 10802
 
     defaultConfig {
         applicationId = "com.hiynet.aspatoys"
@@ -211,7 +211,8 @@ val syncLoaderAssets = tasks.register("syncLoaderAssets") {
             "离线恢复原包指纹不符，拒绝打包"
         }
         require(listOf("index.html", "worker.mjs", "mono-config.json", "dotnet.native.wasm", "CacheAssemblyPatcher.dll",
-            "Mono.Cecil.dll").all { File(assetsCesium, "patcher/$it").isFile }) {
+            "Mono.Cecil.dll", "AssetsTools.NET.dll", "AddressablesTools.dll",
+            "AssetRipper.TextureDecoder.dll").all { File(assetsCesium, "patcher/$it").isFile }) {
             "缺少本地缓存编辑器：运行 python loader/tools/CacheAssemblyPatcher/build-assets.py --output app/src/main/assets/cesium/patcher"
         }
         val channel = File(assetsCesium, "channel")

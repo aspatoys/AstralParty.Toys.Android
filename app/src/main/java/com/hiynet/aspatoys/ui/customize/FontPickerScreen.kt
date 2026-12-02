@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hiynet.aspatoys.ui.theme.ToysPageHeading
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -35,11 +36,13 @@ internal fun FontPickerScreen(
     var message by remember(root) { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
-    LaunchedEffect(root) {
+    var refresh by remember { mutableIntStateOf(0) }
+    LaunchedEffect(root, refresh) {
         withContext(Dispatchers.IO) { runCatching { game.current(root) } }
             .onSuccess { selection = it; titles = it.titles }.onFailure { message = it.message.orEmpty() }
     }
-    LaunchedEffect(catalog) {
+    LaunchedEffect(catalog, refresh) {
+        loading = true
         withContext(Dispatchers.IO) { runCatching { catalog.catalog() } }
             .onSuccess { faces = it }.onFailure { message = "读取字体失败：${it.message}" }
         loading = false
@@ -80,8 +83,9 @@ internal fun FontPickerScreen(
     val visible = remember(faces, query, chinese) {
         faces.filter { (!chinese || it.chinese) && (it.aliases.contains(query.trim(), true) || it.name.contains(query.trim(), true)) }
     }
-    Column(modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        tabs()
+    Column(modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ToysPageHeading("自定义", "选择游戏字体，或导入手机上的字体文件。")
+        CustomizeTabRow(tabs, busy || loading) { refresh++ }
         LazyVerticalGrid(GridCells.Adaptive(152.dp), Modifier.weight(1f),
             contentPadding = PaddingValues(bottom = 88.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
