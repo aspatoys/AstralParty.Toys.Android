@@ -1,7 +1,9 @@
 package com.hiynet.aspatoys.ui.customize
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -13,10 +15,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 
+/** 与 Win 版「游戏自定义」同一顺序（资源包除外）。 */
 enum class CustomizeTab(val label: String) {
     CARDS("卡牌"),
+    AUDIO("音效"),
     FONTS("字体"),
     HOME_BACKGROUND("主页背景"),
+    SKIN_CHANCE("战损立绘"),
+    CHARACTERS("角色"),
 }
 
 @Composable
@@ -24,6 +30,9 @@ fun CustomizeScreen(
     cards: CardCustomizationController,
     loaderRoot: String,
     homeBackground: HomeBackgroundController,
+    audio: AudioController,
+    skinChance: SkinChanceController,
+    characters: CharacterController,
     loaderVersion: Int,
     onOpenMarketMod: (String) -> Unit,
     onOpenLoader: () -> Unit,
@@ -32,7 +41,7 @@ fun CustomizeScreen(
     var tab by rememberSaveable { mutableStateOf(CustomizeTab.CARDS) }
 
     val tabSelector: @Composable () -> Unit = {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CustomizeTab.entries.forEach { item ->
                 FilterChip(
                     selected = tab == item,
@@ -51,6 +60,7 @@ fun CustomizeScreen(
             tabSelector = tabSelector,
             modifier = modifier,
         )
+        CustomizeTab.AUDIO -> AudioScreen(audio, tabSelector, modifier)
         CustomizeTab.HOME_BACKGROUND -> HomeBackgroundScreen(
             controller = homeBackground,
             loaderVersion = loaderVersion,
@@ -59,5 +69,7 @@ fun CustomizeScreen(
             tabSelector = tabSelector,
             modifier = modifier,
         )
+        CustomizeTab.SKIN_CHANCE -> SkinChanceScreen(skinChance, loaderVersion, onOpenMarketMod, onOpenLoader, tabSelector, modifier)
+        CustomizeTab.CHARACTERS -> CharacterScreen(characters, tabSelector, modifier)
     }
 }

@@ -82,8 +82,7 @@ fun CardCustomizationScreen(
                 item { ToysPageHeading("自定义", "导入 Win 版卡牌方案，或为卡牌换一张图。") }
                 item {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        if (tabSelector != null) tabSelector() else FilterChip(selected = true, onClick = {}, label = { Text("卡牌") })
-                        Spacer(Modifier.weight(1f))
+                        Box(Modifier.weight(1f)) { if (tabSelector != null) tabSelector() else FilterChip(selected = true, onClick = {}, label = { Text("卡牌") }) }
                         TextButton(onClick = controller::refresh, enabled = !controller.busy) { Text("刷新") }
                     }
                 }

@@ -72,6 +72,9 @@ if args.tools:
         card = compile_mod('CardSkinMod', [sdk] + [args.refs / name for name in (
             'UnityEngine.CoreModule.dll', 'AstralParty.Runtime.dll', 'UniTask.dll',
             'Google.Protobuf.Runtime.dll')])
+        character = compile_mod('CharacterSkinMod', [sdk] + [args.refs / name for name in (
+            'UnityEngine.CoreModule.dll', 'AstralParty.Runtime.dll', 'UniTask.dll',
+            'Google.Protobuf.Runtime.dll', 'Unity.Addressables.dll', 'Unity.ResourceManager.dll')])
 else:
     project = 'CesiumOverlayMod' if ui_only else 'SpeedHackMod'
     subprocess.run(['dotnet', 'build', str(ROOT / project), '-c', 'Release', '--nologo',
@@ -84,6 +87,8 @@ else:
         camera = ROOT / 'FreeCameraMod/bin/Release/netstandard2.0/FreeCameraMod.dll'
         subprocess.run(['dotnet', 'build', str(ROOT / 'CardSkinMod'), '-c', 'Release', '--nologo', '-p:GameRefs=' + str(args.refs.resolve()), '-p:CesiumSdkDll=' + str(sdk.resolve())], check=True)
         card = ROOT / 'CardSkinMod/bin/Release/netstandard2.0/CardSkinMod.dll'
+        subprocess.run(['dotnet', 'build', str(ROOT / 'CharacterSkinMod'), '-c', 'Release', '--nologo', '-p:GameRefs=' + str(args.refs.resolve()), '-p:CesiumSdkDll=' + str(sdk.resolve())], check=True)
+        character = ROOT / 'CharacterSkinMod/bin/Release/netstandard2.0/CharacterSkinMod.dll'
 
 staged = out / 'assets'
 target = staged / 'mods/CesiumOverlayMod'
@@ -137,4 +142,14 @@ if not ui_only:
     shutil.copy2(card, card_target / 'CardSkinMod.dll')
     shutil.copy2(ROOT / 'CardSkinMod/CardSkinMod.json', card_target / 'CardSkinMod.json')
 shutil.copytree(staged, assets, dirs_exist_ok=True)
+if not ui_only:
+    # 角色皮肤不随加载器自动部署（不进 staged，也就不进手机端托管载荷），
+    # 只在「自定义 → 角色」启用方案或手动安装时由工具箱写入游戏。
+    optional = assets / 'optional/CharacterSkinMod'
+    if optional.exists():
+        shutil.rmtree(optional)
+    optional.mkdir(parents=True)
+    shutil.copy2(character, optional / 'CharacterSkinMod.dll')
+    for name in ('CharacterSkinMod.json', 'config.json', 'README.md'):
+        shutil.copy2(ROOT / 'CharacterSkinMod' / name, optional / name)
 print('Bundled overlay and Android API (existing speed, camera and card adapters retained).' if args.overlay_and_api_only else 'Bundled overlay only (existing API, speed adapter and camera retained).' if args.overlay_only else 'Bundled AndroidApi, overlay and panel-only speed adapter (official SDK retained).')

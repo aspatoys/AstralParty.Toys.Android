@@ -40,7 +40,21 @@ interface LoaderFs {
 
     /** 最近一次失败原因；成功时为空。界面用它说明「为什么读不到」。 */
     val lastError: String?
+
+    /**
+     * 一次读出 [dir] 下每个子目录的文件名与其中 [fileName] 的内容（没有该文件时为 null）。
+     *
+     * 默认实现逐个调用；Shizuku 实现合并成一条 shell，几百个皮肤目录也只走一次提权通道。
+     */
+    fun scanSubdirectories(dir: String, fileName: String): List<SubdirectoryScan> =
+        listDirectories(dir).filterNot { it.startsWith('.') }.map { name ->
+            val files = listFiles("$dir/$name")
+            SubdirectoryScan(name, files, if (fileName in files) readText("$dir/$name/$fileName") else null)
+        }
 }
+
+/** [LoaderFs.scanSubdirectories] 的一项：子目录名、顶层文件名、指定文件的内容。 */
+data class SubdirectoryScan(val name: String, val files: List<String>, val content: String?)
 
 /** 经 Shizuku 执行 shell 的实现；所有路径都按单引号字面量转义。 */
 class ShizukuLoaderFs(
@@ -90,6 +104,30 @@ class ShizukuLoaderFs(
     /** 文件字节数；读不到时返回 0（不猜）。 */
     override fun fileSize(path: String): Long =
         run("stat -c %s " + q(path) + " 2>/dev/null; true")?.trim()?.toLongOrNull() ?: 0L
+
+    override fun scanSubdirectories(dir: String, fileName: String): List<SubdirectoryScan> {
+        // \u001E 作记录分隔：D=目录名，F=文件名，C=其后直到下一个分隔符的是文件内容。
+        val script = "cd " + q(dir) + " 2>/dev/null || exit 0; for d in */; do d=\${d%/}; [ -d \"\$d\" ] || continue; " +
+            "case \"\$d\" in .*) continue;; esac; printf '\\036D%s\\n' \"\$d\"; " +
+            "for f in \"\$d\"/*; do [ -f \"\$f\" ] && printf '\\036F%s\\n' \"\${f##*/}\"; done; " +
+            "if [ -f \"\$d/\"" + ShizukuShell.quote(fileName) + " ]; then printf '\\036C'; cat \"\$d/\"" + ShizukuShell.quote(fileName) + "; printf '\\n'; fi; done; true"
+        val output = run(script) ?: return emptyList()
+        val result = mutableListOf<SubdirectoryScan>()
+        var name: String? = null
+        var files = mutableListOf<String>()
+        var content: String? = null
+        fun flush() { name?.let { result += SubdirectoryScan(it, files, content) } }
+        for (record in output.split('\u001E')) {
+            if (record.isEmpty()) continue
+            when (record[0]) {
+                'D' -> { flush(); name = record.substring(1).trimEnd('\n'); files = mutableListOf(); content = null }
+                'F' -> files += record.substring(1).trimEnd('\n')
+                'C' -> content = record.substring(1).removeSuffix("\n")
+            }
+        }
+        flush()
+        return result
+    }
 
     override fun copyIn(localFile: java.io.File, remotePath: String) {
         // 同上：字节从本进程的标准输入推过去，不依赖 shell 能不能读到本地文件。
