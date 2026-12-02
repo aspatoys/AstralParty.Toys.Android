@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -70,6 +71,7 @@ import kotlinx.coroutines.withContext
 
 /** 「导入发布包」也先走确认弹窗，确认后才打开文件选择。 */
 private const val ImportReleaseAction = "导入加载器发布包"
+private const val ForceUninstallAction = "强制卸载加载器"
 
 /**
  * 加载器页：加载器目录的状态（原来在模组页顶部的「模组工作区」）+ 装 / 还原。
@@ -287,7 +289,7 @@ fun LoaderScreen(
             enabled = !busy,
             onUpdated = { refresh(); onLoaderChanged(); mods.reloadWorkspace() },
         ) {
-            Text("操作前请完全退出游戏。禁用会保留文件；卸载会删除模组、配置和预设。",
+            Text("操作前请完全退出游戏。禁用会保留文件；强制卸载会把游戏恢复成官方原样，并删除模组、配置和预设。",
                 style = MaterialTheme.typography.bodySmall)
             // 授权了、但还没装加载器时，安装才是主按钮；装好之后退成线框（重装 / 覆盖不是常用操作）。
             EmphasisButton(primary = status?.shizukuGranted == true && status?.loaderPayload != true,
@@ -305,9 +307,10 @@ fun LoaderScreen(
             OutlinedButton(modifier = Modifier.fillMaxWidth(),
                 enabled = !operationBusy && canToggle,
                 onClick = { pendingAction = toggleLabel }) { Text(toggleLabel) }
+            // 强制卸载常亮：不看状态、不要求备份，任何情况下都能把游戏恢复成官方原样（进行中的操作结束后才会执行）。
             OutlinedButton(modifier = Modifier.fillMaxWidth(),
-                enabled = !operationBusy && status?.hasBackup == true,
-                onClick = { pendingAction = "卸载加载器" }) { Text("卸载加载器") }
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                onClick = { pendingAction = ForceUninstallAction }) { Text(ForceUninstallAction) }
         }
 
         Column(Modifier.fillMaxWidth().toysPanel().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -391,10 +394,10 @@ fun LoaderScreen(
     pendingAction?.let { action ->
         // 每条分别写：会做什么 / 什么会保留 / 能不能找回（照 Win 版确认弹窗的写法）。
         val lines = when (action) {
-            "卸载加载器" -> listOf(
-                "先恢复并校验游戏原包，再永久删除加载器、全部模组、配置、皮肤、预设、日志和安装备份。",
-                "游戏本体保留，卸载后按原版运行。",
-                "删除的内容找不回来。只想暂时不用，可以改用「禁用加载器」，所有文件都会保留。",
+            ForceUninstallAction -> listOf(
+                "不论加载器当前是什么状态，都会先强制停止游戏，把每一个热更缓存恢复成官方原样：有校验过的原包就写回；找不到对应原包的已注入或损坏缓存会被清除，下次启动游戏时重新下载官方资源（需要联网）。",
+                "然后永久删除整个 CesiumLoader 文件夹：加载器、全部模组、配置、皮肤、预设和日志。",
+                "游戏本体保留，卸载后按原版运行。删除的内容找不回来；只想暂时不用，可以改用「禁用加载器」。",
             )
             "禁用加载器" -> listOf(
                 "暂停游戏内加载，下次启动游戏生效。",
@@ -418,11 +421,11 @@ fun LoaderScreen(
             // 唯一会直接改游戏缓存的操作：目标写在最前面，免得切了渠道还照旧点下去。
             lines = listOf("目标游戏：$targetLabel（$gamePackage）") + lines,
             confirmLabel = when (action) {
-                "卸载加载器" -> "永久卸载"
+                ForceUninstallAction -> "强制卸载"
                 ImportReleaseAction -> "已退出游戏，选择发布包"
                 else -> "已退出游戏，继续"
             },
-            danger = action == "卸载加载器",
+            danger = action == ForceUninstallAction,
             onConfirm = {
                 pendingAction = null
                 if (operationBusy) return@ConfirmDialog
@@ -431,7 +434,7 @@ fun LoaderScreen(
                     return@ConfirmDialog
                 }
                 run(action) { log -> when (action) {
-                    "卸载加载器" -> installer.uninstall(log)
+                    ForceUninstallAction -> installer.forceUninstall(log)
                     "禁用加载器" -> installer.setEnabled(false, log)
                     "启用加载器" -> installer.setEnabled(true, log)
                     else -> installer.install(log)

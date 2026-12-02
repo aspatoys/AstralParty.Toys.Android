@@ -233,6 +233,57 @@ class LoaderInstallerRecoveryTest {
         assertEquals(0, io.publishCount)
     }
 
+    @Test
+    fun hookDetectionDistinguishesOfficialInjectedAndUnreadableBundles() {
+        assertEquals(false, LoaderInstaller.hookState(originalBytes))
+        assertEquals(true, LoaderInstaller.hookState(patchedBytes))
+        assertEquals(null, LoaderInstaller.hookState(ByteArray(64) { 7 }))
+    }
+
+    @Test
+    fun forceUninstallRestoresEveryCacheWhateverItsStateAndDeletesTheLoader() {
+        fun cache(name: String) = "/sdcard/Android/data/${LoaderInstaller.GAME_PACKAGE}/files/com.unity.addressables/" +
+            "AssetBundles/${LoaderInstaller.BUNDLE_KEY}/$name/__data"
+        val installed = cache("1".repeat(32))      // 已注入，靠内置原包还原
+        val orphan = cache("2".repeat(32))         // 未知指纹但带加载器入口，没有原包 → 清除
+        val cleanUnknown = cache("3".repeat(32))   // 未知指纹、没有入口（官方新版）→ 保留
+        val original = cache("4".repeat(32))       // 已是原版 → 保留
+        io.files[installed] = patchedBytes; io.hashes[installed] = LoaderInstaller.PATCHED_SHA256
+        io.files[orphan] = patchedBytes; io.hashes[orphan] = "ee".repeat(32)
+        io.files[cleanUnknown] = originalBytes; io.hashes[cleanUnknown] = "ff".repeat(32)
+        io.files[original] = originalBytes; io.hashes[original] = LoaderInstaller.ORIGINAL_SHA256
+        val fs = FakeLoaderFs().apply {
+            files["${LoaderInstaller.LOADER_ROOT}/sdk/CesiumLoader.SDK.dll"] = byteArrayOf(1)
+            files["${LoaderInstaller.LOADER_ROOT}/mods/AudioSkinMod/config.json"] = "{}".toByteArray()
+        }
+        val evicted = mutableListOf<String>()
+        val installer = LoaderInstaller(
+            context = FakeContext(root), bundleIo = io, originalSource = { originalBytes },
+            candidatePaths = { listOf(installed, orphan, cleanUnknown, original, "/sdcard/evil/__data") },
+            serviceAvailable = { true }, permissionGranted = { true }, loaderFs = fs,
+            evictCacheDir = { dir -> evicted += dir; io.files.remove("$dir/__data"); io.hashes.remove("$dir/__data") },
+        )
+
+        installer.forceUninstall { }
+
+        assertEquals(LoaderInstaller.ORIGINAL_SHA256, io.hashes[installed])
+        assertEquals(listOf(orphan.removeSuffix("/__data")), evicted)
+        assertEquals("ff".repeat(32), io.hashes[cleanUnknown])
+        assertEquals(LoaderInstaller.ORIGINAL_SHA256, io.hashes[original])
+        assertTrue("the whole loader directory is removed", fs.files.keys.none { it.startsWith(LoaderInstaller.LOADER_ROOT) })
+        assertTrue(io.stopCount >= 1)
+    }
+
+    @Test
+    fun forceUninstallStillDeletesTheLoaderWhenNoCacheExists() {
+        val fs = FakeLoaderFs().apply { files["${LoaderInstaller.LOADER_ROOT}/sdk/CesiumLoader.SDK.dll"] = byteArrayOf(1) }
+        LoaderInstaller(
+            context = FakeContext(root), bundleIo = io, originalSource = { originalBytes }, candidatePaths = { emptyList() },
+            serviceAvailable = { true }, permissionGranted = { true }, loaderFs = fs,
+        ).forceUninstall { }
+        assertTrue(fs.files.isEmpty())
+    }
+
     private class FakeLoaderFs : LoaderFs {
         val files = linkedMapOf<String, ByteArray>()
         val directories = linkedSetOf<String>()

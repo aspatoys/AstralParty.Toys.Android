@@ -34,6 +34,11 @@ class LoaderInstaller(
     private val loaderFs: LoaderFs = ShizukuLoaderFs(),
     private val editAssembly: (ByteArray) -> ByteArray = OfflineAssemblyPatcher(context, gamePackage)::patch,
     private val checkNativeLoader: () -> Unit = { rejectNativeLoader(gamePackage) },
+    /** 删除一个热更缓存版本目录，让游戏下次启动重新下载官方资源（强制卸载的最后手段）。 */
+    private val evictCacheDir: (String) -> Unit = { dir ->
+        ShizukuShell.exec("rm -rf " + ShizukuShell.quote(dir))
+        check(ShizukuShell.exec("test -e " + ShizukuShell.quote(dir) + " && echo yes; true").trim() != "yes") { "缓存目录删除失败：$dir" }
+    },
 ) {
 
     companion object {
@@ -96,6 +101,32 @@ class LoaderInstaller(
             val single = installed.singleOrNull()
             if (single != null) return single.takeIf { it != current }
             return if (current in installed) null else installed.first()
+        }
+
+        private val HookAscii = "CesiumLoader".toByteArray(Charsets.US_ASCII)
+        private val HookUtf16 = "CesiumLoader".toByteArray(Charsets.UTF_16LE)
+
+        /**
+         * 缓存包里的热更程序集是否带加载器入口：true = 带，false = 干净，null = 包读不懂。
+         * 官方程序集不会出现 "CesiumLoader"；注入版在元数据名（ASCII）或字符串常量（UTF-16）里都有。
+         */
+        internal fun hookState(bundle: ByteArray): Boolean? = runCatching {
+            val container = UnityFs.parse(bundle)
+            container.nodes.any { node ->
+                val data = container.readNode(node)
+                indexOf(data, HookAscii) >= 0 || indexOf(data, HookUtf16) >= 0
+            }
+        }.getOrNull()
+
+        private fun indexOf(data: ByteArray, needle: ByteArray): Int {
+            if (needle.isEmpty() || data.size < needle.size) return -1
+            val first = needle[0]
+            outer@ for (i in 0..data.size - needle.size) {
+                if (data[i] != first) continue
+                for (j in 1 until needle.size) if (data[i + j] != needle[j]) continue@outer
+                return i
+            }
+            return -1
         }
 
         private fun discoverBundlePaths(gamePackage: String): List<String> {
@@ -272,6 +303,82 @@ class LoaderInstaller(
             }, gamePackage = gamePackage)
         log("加载器、模组、配置、预设和安装备份已删除，游戏原包已恢复")
         return status()
+    }
+
+    /**
+     * 强制卸载：不看当前状态、不要求有备份，先把**每一个**热更缓存恢复成官方原样，再删掉整个加载器目录。
+     *
+     * 每个缓存版本按顺序处理：
+     * 1. 已是原版 → 不动；
+     * 2. 已注入且有校验过的原包（备份 / 恢复记录 / 内置原包）→ 写回并校验；
+     * 3. 未知版本但程序集里找不到加载器入口（例如游戏更新后的官方包）→ 不动；
+     * 4. 其余（含加载器入口却没有对应原包、写回失败、包已损坏读不懂）→ 删除该缓存版本目录，
+     *    游戏下次启动会重新下载官方资源。
+     * 某一步失败不会中断后面的步骤；加载器目录无论如何都会删除，最后汇总报告。
+     */
+    fun forceUninstall(log: (String) -> Unit): Status {
+        check(serviceAvailable() && permissionGranted()) { "请先连接 Shizuku / Root 并授权" }
+        owner.reset()
+        val problems = mutableListOf<String>()
+        runCatching { bundleIo.stopGame() }.onSuccess { log("已强制停止游戏") }
+        val base = File(AndroidPaths.bundleCacheDir(gamePackage), BUNDLE_KEY).invariantSeparatorsPath
+        val valid = Regex(Regex.escape(base) + "/[a-f0-9]{32}/__data")
+        val paths = runCatching { candidatePaths().distinct() }.getOrElse { problems += "读取缓存列表失败：${it.message}"; emptyList() }
+        if (paths.isEmpty()) log("没有找到游戏热更缓存，跳过恢复")
+        var evicted = 0
+        for (path in paths) {
+            if (!valid.matches(path)) { log("跳过异常缓存路径：$path"); continue }
+            runCatching { if (forceRestoreBundle(path, log)) evicted++ }
+                .onFailure { problems += "${path.substringBeforeLast('/').substringAfterLast('/')}：${it.message}" }
+        }
+        log("正在删除加载器目录：$loaderRoot")
+        runCatching { LoaderRemoval.remove(loaderFs, loaderRoot, restoreOriginal = {}, cleanupLocal = {}, gamePackage = gamePackage) }
+            .onSuccess { log("加载器、模组、配置、皮肤、预设和日志已删除") }
+            .onFailure { problems += it.message ?: "加载器目录删除失败" }
+        if (problems.isEmpty()) {
+            // 所有缓存都已是官方原样，本地备份与恢复记录不再有用。
+            runCatching { workDir.deleteRecursively() }
+            runCatching {
+                val updateCache = File(context.cacheDir, "updates")
+                File(updateCache, "loader.zip").delete()
+                updateCache.listFiles()?.filter { it.name.startsWith("loader-stage-") }?.forEach { it.deleteRecursively() }
+            }
+        }
+        check(problems.isEmpty()) { "强制卸载未完全完成（本地原包备份已保留）：\n" + problems.joinToString("\n") }
+        log(if (evicted > 0) "完成。已清除 $evicted 个无法还原的缓存，下次启动游戏会重新下载官方资源（需要联网）" else "完成。游戏资源已是官方原样")
+        return status()
+    }
+
+    /** 返回 true 表示该缓存被删除、需要游戏重新下载。 */
+    private fun forceRestoreBundle(path: String, log: (String) -> Unit): Boolean {
+        val version = path.substringBeforeLast('/').substringAfterLast('/')
+        val sha = runCatching { bundleIo.hash(path) }.getOrNull()
+        when (transaction.classify(sha, path)) {
+            LoaderBundleTransaction.State.ORIGINAL -> {
+                log("缓存 $version 已是原版")
+                return false
+            }
+            LoaderBundleTransaction.State.INSTALLED -> {
+                val restored = runCatching { transaction.restore(path, log) }
+                if (restored.isSuccess && runCatching { bundleIo.hash(path) }.getOrNull() == restored.getOrNull()) {
+                    log("缓存 $version 已还原为原包")
+                    return false
+                }
+                log("缓存 $version 无法按原包还原（${restored.exceptionOrNull()?.message ?: "校验失败"}）")
+            }
+            LoaderBundleTransaction.State.UNKNOWN -> {
+                val bytes = runCatching { bundleIo.read(path) }.getOrNull()
+                if (bytes != null && bytes.isNotEmpty() && hookState(bytes) == false) {
+                    log("缓存 $version 是未知版本，但没有加载器入口，保留")
+                    return false
+                }
+                log("缓存 $version 含加载器入口或无法识别，且没有对应原包")
+            }
+        }
+        val dir = path.substringBeforeLast('/')
+        evictCacheDir(dir)
+        log("已清除缓存 $version，游戏下次启动会重新下载官方资源")
+        return true
     }
 
     // ---------------------------------------------------------------- 内部
