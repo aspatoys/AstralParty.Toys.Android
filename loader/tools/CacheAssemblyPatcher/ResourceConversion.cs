@@ -123,20 +123,8 @@ public static partial class ResourceConversion
         if (jobs.Count == 0) throw new InvalidDataException("包内没有可转换对象");
         foreach (var (from,to) in jobs)
         {
-            if (from.TypeId == 114)
-            {
-                // The standalone skill asset contains a managed-reference registry. Preserve its
-                // serialized bytes, only when both platform schemas and script slots agree.
-                var s = src.Field(from); var t = dst.Field(to);
-                if (s["m_Script"]["m_PathID"].AsLong != t["m_Script"]["m_PathID"].AsLong ||
-                    s["m_Script"]["m_FileID"].AsInt != t["m_Script"]["m_FileID"].AsInt ||
-                    src.Assets.file.Metadata.Externals.Count != 1 || dst.Assets.file.Metadata.Externals.Count != 1 ||
-                    from.TypeId != to.TypeId || keyName(s) != "VSkill_Hero115")
-                    throw new InvalidDataException("此脚本资源的安卓结构尚未适配");
-                var reader = src.Assets.file.Reader;
-                reader.Position = from.GetAbsoluteByteOffset(src.Assets.file);
-                to.SetNewData(reader.ReadBytes(checked((int)from.ByteSize)));
-            }
+            if (from.TypeId == 114) SkillConversion.Replace(src.Assets.file, dst.Assets.file, from, to,
+                src.Field(from), dst.Field(to), map);
             else if (from.TypeId == 28) ConvertTexture(src, dst, from, to, pixels, stream);
             else
             {
@@ -159,7 +147,6 @@ public static partial class ResourceConversion
         if (pixels.Length > 0) nodes.Add((stream,0,pixels));
         return BundleBlocks.Build(nodes,dst.Assets.file.Metadata.UnityVersion);
     }
-    private static string keyName(AssetTypeValueField field) => field["m_Name"].AsString;
     private static void ExtendPreloads(Bundle dst, IEnumerable<long> objects)
     {
         var info = dst.Assets.file.GetAssetsOfType(AssetClassID.AssetBundle).Single();
