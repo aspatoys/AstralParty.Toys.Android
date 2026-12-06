@@ -9,14 +9,21 @@ import com.hiynet.aspatoys.core.HttpCancellation
 import com.hiynet.aspatoys.core.HttpCancelledException
 import com.hiynet.aspatoys.data.AppContainer
 import com.hiynet.aspatoys.data.market.DownloadProgress
+import com.hiynet.aspatoys.data.market.MarketClient
 import com.hiynet.aspatoys.data.market.MarketException
 import com.hiynet.aspatoys.data.market.MarketListItem
 import com.hiynet.aspatoys.data.market.MarketModDetail
 import com.hiynet.aspatoys.data.market.MarketModSummary
 import com.hiynet.aspatoys.data.market.MarketModVersion
 import com.hiynet.aspatoys.data.market.PackageCheckReport
+import com.hiynet.aspatoys.data.market.ResourceDetail
+import com.hiynet.aspatoys.data.market.ResourceListItem
+import com.hiynet.aspatoys.data.market.ResourceSummary
+import com.hiynet.aspatoys.data.market.ResourceTypeItem
+import com.hiynet.aspatoys.data.market.ResourceVersion
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.format.Formats
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -34,6 +41,14 @@ class MarketController(
     private val settings = container.settings
     private val client = container.client
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    enum class Mode(val label: String) {
+        MODS("模组市场"),
+        RESOURCES("资源市场"),
+    }
+
+    var mode by mutableStateOf(Mode.MODS)
+        private set
 
     var consentGranted by mutableStateOf(settings.marketConsentGranted)
         private set
@@ -53,6 +68,27 @@ class MarketController(
 
     var tag by mutableStateOf("")
         private set
+
+    // --- 资源市场状态 ---
+    var resourceType by mutableStateOf("")
+        private set
+    var resourceTypes by mutableStateOf<List<ResourceTypeItem>>(emptyList())
+        private set
+    var resourceItems by mutableStateOf<List<ResourceListItem>>(emptyList())
+        private set
+    var resourceTags by mutableStateOf<List<String>>(emptyList())
+        private set
+    var resourceTotal by mutableStateOf(0)
+        private set
+    var resourcePage by mutableStateOf(1)
+        private set
+    var resourceDetail by mutableStateOf<ResourceDetail?>(null)
+        private set
+    var resourceDetailLoading by mutableStateOf(false)
+        private set
+    var resourceDetailError by mutableStateOf<String?>(null)
+        private set
+    val resourcePageCount: Int get() = if (resourceTotal <= 0) 1 else (resourceTotal + PageSize - 1) / PageSize
 
     var items by mutableStateOf<List<MarketListItem>>(emptyList())
         private set
@@ -193,27 +229,241 @@ class MarketController(
         }
     }
 
+    fun switchMode(next: Mode) {
+        if (mode == next) return
+        mode = next
+        tag = ""
+        error = null
+        if (next == Mode.RESOURCES) {
+            if (resourceItems.isEmpty() && consentGranted) refreshResources()
+        } else {
+            if (items.isEmpty() && consentGranted) refresh()
+        }
+    }
+
+    fun updateResourceType(value: String) {
+        if (resourceType == value) return
+        resourceType = value
+        refreshResources()
+    }
+
+    fun refreshCurrent() {
+        if (mode == Mode.RESOURCES) refreshResources() else refresh()
+    }
+
+    fun refreshResources(targetPage: Int = 1) {
+        if (loading) return
+        if (!requireConsent()) return
+        loading = true
+        error = null
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    client.listResources(
+                        baseUrl = baseUrl,
+                        language = settings.language(),
+                        type = resourceType.ifBlank { null },
+                        query = query.ifBlank { null },
+                        tag = tag.ifBlank { null },
+                        sort = sort,
+                        page = targetPage.coerceAtLeast(1),
+                        pageSize = PageSize,
+                    )
+                }
+                val installed = withContext(Dispatchers.IO) {
+                    runCatching { container.resourceInstaller.loadInstalled(settings.loaderRootPath) }.getOrDefault(emptyMap())
+                }
+                resourceItems = result.items.map { s ->
+                    ResourceListItem(
+                        summary = s,
+                        installedVersion = installed[s.id.lowercase()]?.version.orEmpty(),
+                    )
+                }
+                if (result.types.isNotEmpty()) resourceTypes = result.types.filter { it.enabled }
+                resourceTags = result.tags
+                resourceTotal = result.total
+                resourcePage = result.page
+                loadResourceCovers(result.items)
+            } catch (cancelled: HttpCancelledException) {
+                message = "已取消。"
+            } catch (failure: MarketException) {
+                error = failure.message
+            } catch (failure: Exception) {
+                error = "读取资源市场目录失败：${failure.message}"
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    fun openResourceDetail(id: String) {
+        if (!requireConsent()) return
+        resourceDetailLoading = true
+        resourceDetailError = null
+        resourceDetail = null
+        scope.launch {
+            try {
+                val loaded = withContext(Dispatchers.IO) {
+                    client.resourceDetail(baseUrl, id, settings.language())
+                }
+                resourceDetail = loaded
+                ensureCover("res:${loaded.id}", loaded.coverUrl)
+            } catch (failure: MarketException) {
+                resourceDetailError = failure.message
+            } catch (failure: Exception) {
+                resourceDetailError = "读取资源详情失败：${failure.message}"
+            } finally {
+                resourceDetailLoading = false
+            }
+        }
+    }
+
+    fun closeResourceDetail() {
+        resourceDetail = null
+        resourceDetailError = null
+    }
+
+    fun downloadResourceVersion(version: ResourceVersion) {
+        val target = resourceDetail ?: return
+        if (download != null) return
+        if (!requireConsent()) return
+
+        val name = target.name.ifBlank { target.id }
+        val operation = Operations.start("安装资源「$name」v${version.version}", onCancel = ::cancelDownload) ?: return
+        activeOperation = operation
+        operation.status("正在准备多线程下载…")
+
+        val handle = HttpCancellation()
+        cancellation = handle
+        lastProgressBucket = -1
+        download = DownloadState(
+            modId = target.id,
+            modName = name,
+            version = version.version,
+            phase = DownloadState.Phase.PREPARE,
+            received = 0,
+            total = version.sizeBytes.takeIf { it > 0 },
+            percent = null,
+        )
+
+        scope.launch {
+            try {
+                val zipFile = withContext(Dispatchers.IO) {
+                    val dir = File(settings.downloadsDir, "resources").apply { mkdirs() }
+                    val safeId = target.id.replace(Regex("[^A-Za-z0-9._-]"), "_").take(64).ifBlank { "resource" }
+                    val safeVer = version.version.replace(Regex("[^A-Za-z0-9._-]"), "_").take(32).ifBlank { "latest" }
+                    val out = File(dir, "$safeId-$safeVer.zip")
+                    val dl = client.downloadPackage(
+                        url = MarketClient.resolveUrl(baseUrl, version.downloadUrl),
+                        target = out,
+                        expectedSha256 = version.sha256,
+                        onProgress = ::onProgress,
+                        cancellation = handle,
+                        maxPackageBytes = MarketClient.MaxResourcePackageBytes,
+                        maxThreads = settings.downloadThreads,
+                        resumeCacheDir = File(dir, ".resume"),
+                    )
+                    if (dl.sha256Matches == false) {
+                        out.delete()
+                        throw MarketException("下载到的文件与市场登记的 SHA-256 不一致，已拒绝安装。")
+                    }
+                    out
+                }
+
+                mainHandler.post { download = download?.copy(phase = DownloadState.Phase.INSTALL) }
+                operation.allowCancel(false)
+                operation.status("正在安装资源…")
+
+                val outcome = withContext(Dispatchers.IO) {
+                    container.resourceInstaller.install(
+                        root = settings.loaderRootPath,
+                        gamePackage = settings.gamePackage,
+                        detail = target,
+                        version = version,
+                        zipFile = zipFile,
+                        progress = { line -> operation.log(line) },
+                    )
+                }
+                operation.succeed(
+                    outcome.message + if (outcome.requiresRestart) " 请完全重启游戏生效。" else "",
+                )
+                refreshResourceInstalledBadges()
+            } catch (cancelled: HttpCancelledException) {
+                operation.cancelled("已取消下载，断点已保留。")
+            } catch (failure: MarketException) {
+                operation.fail(failure.message ?: "下载失败。")
+            } catch (failure: Exception) {
+                operation.fail("安装失败：${failure.message}")
+            } finally {
+                download = null
+                cancellation = null
+                activeOperation = null
+            }
+        }
+    }
+
+    private suspend fun refreshResourceInstalledBadges() {
+        val installed = withContext(Dispatchers.IO) {
+            runCatching { container.resourceInstaller.loadInstalled(settings.loaderRootPath) }.getOrDefault(emptyMap())
+        }
+        resourceItems = resourceItems.map { item ->
+            item.copy(installedVersion = installed[item.summary.id.lowercase()]?.version.orEmpty())
+        }
+    }
+
+    private fun loadResourceCovers(summaries: List<ResourceSummary>) {
+        val withCover = summaries.filter { !it.coverUrl.isNullOrBlank() }
+        if (withCover.isEmpty()) return
+        val known = covers.toMutableMap()
+        val pending = mutableListOf<ResourceSummary>()
+        for (s in withCover) {
+            val key = "res:${s.id}"
+            val cached = container.coverStore.cached(key, s.coverUrl)
+            if (cached != null) known[key] = cached.path else pending += s
+        }
+        covers = known
+        if (pending.isEmpty()) return
+        scope.launch {
+            val gate = Semaphore(6)
+            val results = pending.map { s ->
+                async(Dispatchers.IO) {
+                    gate.withPermit {
+                        val key = "res:${s.id}"
+                        val file = container.coverStore.ensure(client, baseUrl, key, s.coverUrl)
+                        key to file?.path
+                    }
+                }
+            }.awaitAll()
+            val updated = covers.toMutableMap()
+            var changed = false
+            for ((k, p) in results) {
+                if (p != null) { updated[k] = p; changed = true }
+            }
+            if (changed) covers = updated
+        }
+    }
+
     fun updateQuery(value: String) {
         query = value
     }
 
     fun updateTag(value: String) {
         tag = value
-        refresh()
+        refreshCurrent()
     }
 
     fun updateSort(value: String) {
         if (sort == value) return
         sort = value
-        refresh()
+        refreshCurrent()
     }
 
-    fun submitSearch() = refresh()
+    fun submitSearch() = refreshCurrent()
 
     fun clearSearch() {
         if (query.isEmpty()) return
         query = ""
-        refresh()
+        refreshCurrent()
     }
 
     // ============================== 同意 ==============================
@@ -447,7 +697,10 @@ class MarketController(
         if (bucket == lastProgressBucket) return
         lastProgressBucket = bucket
         activeOperation?.let { operation ->
-            operation.status("正在下载…")
+            val speedText = if (progress.speedBytesPerSec > 0) " · ${Formats.bytes(progress.speedBytesPerSec)}/s" else ""
+            val threadText = if (progress.activeThreads > 1) " · ${progress.activeThreads} 线程" else ""
+            val resumeText = if (progress.resumed) "（断点续传）" else ""
+            operation.status("正在下载$resumeText$threadText$speedText")
             operation.progress(
                 progress.percent?.let { it / 100f },
                 Formats.progressText(progress.receivedBytes, progress.totalBytes, progress.percent),
