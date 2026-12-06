@@ -51,6 +51,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import android.net.Uri
 import com.hiynet.aspatoys.data.apps.InstalledAppRepository
+import com.hiynet.aspatoys.data.loader.BuiltinOverlay
 import com.hiynet.aspatoys.data.loader.ShizukuLoaderFs
 import com.hiynet.aspatoys.data.settings.AppSettings
 import com.hiynet.aspatoys.installer.FolderPackageResolver
@@ -320,10 +321,49 @@ fun LoaderScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            OutlinedButton(
-                onClick = { run("安装 / 更新悬浮窗") { log -> installer.installOverlay(log) } },
-                enabled = !operationBusy && (status?.shizukuGranted == true),
-            ) { Text("安装 / 更新悬浮窗") }
+            when (status?.overlayState) {
+                BuiltinOverlay.State.DISABLED -> Text(
+                    "当前状态：已停用（位于 disabled_mods），游戏内不会显示悬浮窗。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                BuiltinOverlay.State.MISSING -> if (status?.loaderPayload == true) {
+                    Text(
+                        "当前状态：未安装（缺失 CesiumOverlayMod），请点击下方按钮安装。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                BuiltinOverlay.State.ENABLED -> Text(
+                    "当前状态：已启用",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                null -> Unit
+            }
+            if (status?.legacyBootstrapFound == true) {
+                Text(
+                    "检测到旧版引导残留（CesiumLoader.Android.Bootstrap.dll），如悬浮窗或模组未生效，请先点一次「安装内置加载器」更新缓存入口。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (status?.overlayState == BuiltinOverlay.State.DISABLED) {
+                    EmphasisButton(
+                        primary = true,
+                        onClick = { run("启用悬浮窗") { log -> installer.enableOverlay(log) } },
+                        enabled = !operationBusy && (status?.shizukuGranted == true),
+                    ) { Text("启用悬浮窗") }
+                }
+                OutlinedButton(
+                    onClick = { run("安装 / 更新悬浮窗") { log -> installer.installOverlay(log) } },
+                    enabled = !operationBusy && (status?.shizukuGranted == true),
+                ) { Text("安装 / 更新悬浮窗") }
+            }
         }
 
         ToysSection("运行状态") {

@@ -113,7 +113,7 @@ fun LoaderUpdateCard(onUpdated: () -> Unit, enabled: Boolean = true, actions: @C
                 TextButton(onClick = { uri.openUri("https://github.com/${GitHubUpdates.LOADER_REPO}/releases/latest") }) { Text("GitHub") }
                 if (updates.loaderBusy) TextButton(onClick = { updates.cancelLoader() }) { Text("取消下载") }
             }
-            Text("保留安卓悬浮窗、变速和自由相机；官方包中的同名模组不会覆盖它们。", style = MaterialTheme.typography.bodySmall)
+            Text("更新时自动同步安卓悬浮窗、变速和自由相机；官方包中的同名模组不会覆盖它们。", style = MaterialTheme.typography.bodySmall)
             actions()
         }
     }

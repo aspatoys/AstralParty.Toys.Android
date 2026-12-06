@@ -38,7 +38,7 @@ namespace CesiumLoader.Mobile.Bootstrap
         private static readonly string[] Directories =
         {
             "mods", "disabled_mods", "logs", "data",
-            "skins", "audio", "audio-schemes", "sdk", "bootstrap", "speed", "window",
+            "skins", "content-packs", "audio", "audio-schemes", "sdk", "bootstrap", "speed", "window",
         };
 
         private static readonly object Gate = new object();

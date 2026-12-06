@@ -14,6 +14,28 @@ class BuiltinOverlay(
         { context.assets.open(it).use { input -> input.readBytes() } },
     )
 
+    enum class State { ENABLED, DISABLED, MISSING }
+
+    data class Outcome(
+        val overlayDisabled: Boolean,
+        val cleanedLegacyApi: Boolean,
+    )
+
+    /** Inspect whether [ID] is currently enabled, disabled, or absent on disk. */
+    fun state(root: String): State {
+        if (!fs.isAvailable()) return State.MISSING
+        val enabled = fs.exists("$root/mods/$ID/$ID.dll") || fs.exists("$root/mods/$ID.dll")
+        if (enabled) return State.ENABLED
+        val disabled = fs.exists("$root/disabled_mods/$ID/$ID.dll") || fs.exists("$root/disabled_mods/$ID.dll")
+        return if (disabled) State.DISABLED else State.MISSING
+    }
+
+    /** Explicitly enable [ID] when the user chooses to restore a disabled overlay. */
+    fun enableOverlay(root: String, log: (String) -> Unit = {}) {
+        check(fs.isAvailable()) { "请先在加载器页连接 Shizuku 或 Root" }
+        ModStateStore(fs).setEnabled(root, ID, ID, enabled = true, log = log)
+    }
+
     /**
      * [tokens] supplies optional `name=#AARRGGBB` lines for the overlay's Material 3 roles, so the
      * in-game UI can follow the phone's dynamic colour instead of a hand-tuned baseline. Defaults to
@@ -25,7 +47,7 @@ class BuiltinOverlay(
         systemDark: Boolean,
         log: (String) -> Unit = {},
         tokens: () -> String = { "" },
-    ) {
+    ): Outcome {
         check(fs.isAvailable()) { "请先在加载器页连接 Shizuku 或 Root" }
         check(fs.exists("$root/sdk/CesiumLoader.SDK.dll") || fs.exists("$root/CesiumLoader.SDK.dll")) {
             "当前目录没有加载器 SDK，请先安装加载器或在设置中选择正确目录"
@@ -48,15 +70,29 @@ class BuiltinOverlay(
             }
         }
         writeAsset("cesium/CesiumLoader.Mobile.API.dll", "$root/CesiumLoader.Mobile.API.dll")
+        var cleanedLegacyApi = false
+        val legacyApi = "$root/$LEGACY_API_DLL"
+        if (fs.exists(legacyApi)) {
+            runCatching { fs.delete(legacyApi) }
+                .onSuccess {
+                    cleanedLegacyApi = true
+                    log("已清理旧版接口残留 $LEGACY_API_DLL")
+                }
+                .onFailure { log("清理旧版接口 $LEGACY_API_DLL 失败（已忽略）：${it.message}") }
+        }
+        var overlayDisabled = false
         for (id in listOf(ID, SPEED_ID, CAMERA_ID)) {
             val placement = store.place(
                 root = root,
                 modId = id,
                 folderName = id,
-                preferDisabledOnConflict = true,
+                // 悬浮窗是安卓端核心入口：仅当明确只存在于 disabled_mods 时保持停用；
+                // 历史升级在 mods/ 与 disabled_mods/ 同时留下双副本时优先保留启用侧，避免更新后静默消失。
+                preferDisabledOnConflict = (id != ID),
                 migrateFlatToNested = true,
                 log = log,
             )
+            if (id == ID) overlayDisabled = placement.disabled
             val targetDll = "$root/${placement.rootName}/$id/$id.dll"
             // Preserve the previous speed implementation once; player configs remain untouched.
             if ((id == SPEED_ID || id == CAMERA_ID) && fs.exists(targetDll) && !fs.exists("$targetDll.pre-panel")) {
@@ -69,6 +105,7 @@ class BuiltinOverlay(
         }
         writeAppearance(root, mode, systemDark, tokens)
         log("启动默认 1 倍，仅悬浮窗控制变速；完全重启游戏后生效")
+        return Outcome(overlayDisabled = overlayDisabled, cleanedLegacyApi = cleanedLegacyApi)
     }
 
     fun syncAppearance(root: String, mode: ThemeMode, systemDark: Boolean, tokens: () -> String = { "" }) {
@@ -111,5 +148,6 @@ class BuiltinOverlay(
         const val ID = "CesiumOverlayMod"
         const val SPEED_ID = "SpeedHackMod"
         const val CAMERA_ID = "FreeCameraMod"
+        const val LEGACY_API_DLL = "CesiumAndroidApi.dll"
     }
 }

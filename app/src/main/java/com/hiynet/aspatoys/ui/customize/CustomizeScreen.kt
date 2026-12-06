@@ -15,19 +15,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 
-/** 游戏自定义页签。 */
+/** 游戏自定义页签（优先 Content Patcher，同时保留旧版皮肤包独立操作入口）。 */
 enum class CustomizeTab(val label: String) {
-    CARDS("卡牌"),
-    AUDIO("音效"),
-    FONTS("字体"),
+    CONTENT_PATCHER("Content Patcher"),
     HOME_BACKGROUND("主页背景"),
+    FONTS("字体"),
     SKIN_CHANCE("战损立绘"),
-    CHARACTERS("角色"),
     RESOURCES("资源 MOD"),
+    CARDS("旧版卡牌"),
+    AUDIO("旧版音效"),
+    CHARACTERS("旧版角色"),
 }
 
 @Composable
 fun CustomizeScreen(
+    contentPatcher: ContentPatcherController,
     cards: CardCustomizationController,
     loaderRoot: String,
     homeBackground: HomeBackgroundController,
@@ -40,7 +42,7 @@ fun CustomizeScreen(
     onOpenLoader: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var tab by rememberSaveable { mutableStateOf(CustomizeTab.CARDS) }
+    var tab by rememberSaveable { mutableStateOf(CustomizeTab.CONTENT_PATCHER) }
 
     val tabSelector: @Composable () -> Unit = {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -56,6 +58,12 @@ fun CustomizeScreen(
     }
 
     when (tab) {
+        CustomizeTab.CONTENT_PATCHER -> ContentPatcherScreen(
+            controller = contentPatcher,
+            onOpenLoader = onOpenLoader,
+            tabSelector = tabSelector,
+            modifier = modifier,
+        )
         CustomizeTab.FONTS -> FontPickerScreen(loaderRoot, onOpenMarketMod, tabSelector, modifier)
         CustomizeTab.CARDS -> CardCustomizationScreen(
             controller = cards,

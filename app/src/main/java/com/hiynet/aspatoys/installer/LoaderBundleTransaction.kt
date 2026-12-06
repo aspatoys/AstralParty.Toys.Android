@@ -25,6 +25,8 @@ class LoaderBundleTransaction(
     val patchedSha256: String,
     private val adaptivePatch: ((ByteArray, (String) -> Unit) -> ByteArray)? = null,
     private val useLegacyProfile: Boolean = true,
+    private val needsBundleUpgrade: (ByteArray) -> Boolean = { false },
+    private val allowInPlaceUpgrade: (ByteArray) -> Boolean = { false },
 ) {
     enum class State { ORIGINAL, INSTALLED, UNKNOWN }
 
@@ -74,7 +76,32 @@ class LoaderBundleTransaction(
             // In particular, never save the installed bundle as __data.orig on a repeated install.
             val expected = if (useLegacyProfile && currentSha == patchedSha256) originalSha256 else
                 checkNotNull(recordedOriginal(remote, currentSha)) { "缺少对应版本恢复记录" }
-            preserveBackup(recoverySource(expected), log, expected)
+            val original = recoverySource(expected)
+            preserveBackup(original, log, expected)
+            if (updatePayload && adaptivePatch != null && needsBundleUpgrade(current)) {
+                log("检测到旧版加载器入口缺少资源钩子（__CesiumAssetHooks），正在从原版备份重新注入")
+                val upgraded = adaptivePatch.invoke(original, log)
+                val outputSha = sha256(upgraded)
+                require(outputSha != currentSha && outputSha != expected) { "升级后的注入产物指纹无效，未修改游戏缓存" }
+                io.stopGame()
+                require(io.hash(remote) == currentSha) { "缓存包在操作期间发生变化，未修改游戏缓存" }
+                AtomicFiles.writeText(recordFile(remote, "original", expected), expected)
+                AtomicFiles.writeText(recordFile(remote, "patched", outputSha), expected)
+                io.ensureAccessible(remote)
+                deploy(log)
+                require(io.hash(remote) == currentSha) { "部署期间缓存包发生变化，未修改游戏缓存" }
+                try {
+                    io.publish(remote, upgraded, outputSha)
+                    require(io.hash(remote) == outputSha) { "写回校验失败" }
+                } catch (error: Exception) {
+                    if (runCatching { io.hash(remote) }.getOrNull() == outputSha) {
+                        runCatching { io.publish(remote, current, currentSha) }
+                    }
+                    throw error
+                }
+                log("缓存包已升级为含资源钩子的版本，原版备份已保留")
+                return
+            }
             io.stopGame()
             require(io.hash(remote) == currentSha) { "缓存包在操作期间发生变化，未修改游戏缓存" }
             io.ensureAccessible(remote)
@@ -83,14 +110,41 @@ class LoaderBundleTransaction(
             return
         }
 
+        val inPlaceUpgrade = state == State.UNKNOWN && updatePayload && adaptivePatch != null && allowInPlaceUpgrade(current)
+        if (inPlaceUpgrade) {
+            log("检测到已注入的旧缓存包缺少资源钩子（__CesiumAssetHooks），正在原地补织资源钩子")
+            val upgraded = adaptivePatch!!.invoke(current, log)
+            val outputSha = sha256(upgraded)
+            require(outputSha != currentSha && outputSha != originalSha256 && outputSha != patchedSha256) {
+                "补织产物指纹无效，未修改游戏缓存"
+            }
+            io.stopGame()
+            require(io.hash(remote) == currentSha) { "缓存包在操作期间发生变化，未修改游戏缓存" }
+            io.ensureAccessible(remote)
+            deploy(log)
+            require(io.hash(remote) == currentSha) { "部署期间缓存包发生变化，未修改游戏缓存" }
+            try {
+                io.publish(remote, upgraded, outputSha)
+                require(io.hash(remote) == outputSha) { "写回校验失败" }
+            } catch (error: Exception) {
+                if (runCatching { io.hash(remote) }.getOrNull() == outputSha) {
+                    runCatching { io.publish(remote, current, currentSha) }
+                }
+                throw error
+            }
+            log("已完成资源钩子补织及写回校验")
+            return
+        }
+
         val legacy = useLegacyProfile && currentSha == originalSha256
-        val patcher = if (legacy) patch else adaptivePatch
+        val useAdaptiveForLegacy = legacy && updatePayload && adaptivePatch != null && needsBundleUpgrade(current)
+        val patcher = if (legacy && !useAdaptiveForLegacy) patch else adaptivePatch
         requireNotNull(patcher) {
             "缓存包版本未适配（$currentSha），未修改游戏缓存或原版备份；请勿用旧备份覆盖更新后的游戏"
         }
         val patched = patcher(current, log)
         val outputSha = sha256(patched)
-        require(if (legacy) outputSha == patchedSha256 else outputSha != currentSha &&
+        require(if (legacy && !useAdaptiveForLegacy) outputSha == patchedSha256 else outputSha != currentSha &&
             outputSha != originalSha256 && outputSha != patchedSha256) {
             "注入产物指纹无效，未修改游戏缓存"
         }
@@ -98,7 +152,7 @@ class LoaderBundleTransaction(
         io.stopGame()
         require(io.hash(remote) == currentSha) { "缓存包在操作期间发生变化，未修改游戏缓存" }
         // Keep the recovery identity even if the process is killed just after publication.
-        if (!legacy) {
+        if (!legacy || useAdaptiveForLegacy) {
             AtomicFiles.writeText(recordFile(remote, "original", currentSha), currentSha)
             AtomicFiles.writeText(recordFile(remote, "patched", outputSha), currentSha)
         }

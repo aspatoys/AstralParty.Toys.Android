@@ -66,6 +66,7 @@ class ModPackageService(
      * 所以由外面注入；读不到返回 null，此时跳过 SDK 门槛而不是猜一个版本。
      */
     private val installedSdkVersion: () -> String? = { layout.installedSdkVersion() },
+    private val maxThreads: Int = RangeDownloader.DefaultThreads,
 ) {
     /** 下载并检查市场里的某个版本。 */
     fun downloadAndCheck(
@@ -77,28 +78,19 @@ class ModPackageService(
         cancellation: HttpCancellation? = null,
     ): PackageCheckReport {
         val target = File(downloadsDir, "${sanitize(detail.id)}-${sanitize(version.version)}.zip")
-        val part = File(target.path + ".part")
+        val resumeDir = File(downloadsDir, ".resume")
         downloadsDir.mkdirs()
 
-        val result = try {
-            client.downloadPackage(
-                url = MarketClient.resolveUrl(baseUrl, version.downloadUrl),
-                target = part,
-                expectedSha256 = version.sha256,
-                onProgress = onProgress,
-                cancellation = cancellation,
-            )
-        } catch (error: Exception) {
-            part.delete()
-            throw error
-        }
-
-        // 先改名再检查：包留在下载目录里，用户可以直接重看报告或拷到电脑上安装。
-        if (target.exists()) target.delete()
-        if (!part.renameTo(target)) {
-            part.delete()
-            throw MarketException("下载完成但无法保存到 ${target.name}，请检查存储空间。")
-        }
+        val result = client.downloadPackage(
+            url = MarketClient.resolveUrl(baseUrl, version.downloadUrl),
+            target = target,
+            expectedSha256 = version.sha256,
+            onProgress = onProgress,
+            cancellation = cancellation,
+            maxPackageBytes = MarketClient.MaxPackageBytes,
+            maxThreads = maxThreads,
+            resumeCacheDir = resumeDir,
+        )
 
         val issues = mutableListOf<CheckIssue>()
         onPhase("verify")

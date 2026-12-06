@@ -110,8 +110,120 @@ class MarketClient(private val userAgent: String) {
         )
     }
 
+    /** 拉取资源市场目录（`/api/resources`）。 */
+    fun listResources(
+        baseUrl: String,
+        language: String,
+        type: String? = null,
+        query: String? = null,
+        tag: String? = null,
+        rating: String? = null,
+        sort: String = "updated",
+        page: Int = 1,
+        pageSize: Int = 24,
+        cancellation: HttpCancellation? = null,
+    ): ResourcePage {
+        val url = buildString {
+            append(normalizeBaseUrl(baseUrl))
+            append("/api/resources?lang=").append(encode(language))
+            append("&sort=").append(encode(sort.ifBlank { "updated" }))
+            append("&page=").append(page.coerceAtLeast(1))
+            append("&pageSize=").append(pageSize.coerceIn(1, 60))
+            if (!type.isNullOrBlank()) append("&type=").append(encode(type.trim()))
+            if (!query.isNullOrBlank()) append("&query=").append(encode(query.trim()))
+            if (!tag.isNullOrBlank()) append("&tag=").append(encode(tag.trim()))
+            if (!rating.isNullOrBlank()) append("&rating=").append(encode(rating.trim()))
+        }
+        val root = requestJson(url, "读取资源市场目录", cancellation)
+        return ResourcePage(
+            apiVersion = root.int("apiVersion"),
+            generatedAt = root.string("generatedAt"),
+            total = root.int("total"),
+            page = root.int("page").takeIf { it > 0 } ?: page,
+            pageSize = root.int("pageSize").takeIf { it > 0 } ?: pageSize,
+            tags = root.stringArray("tags"),
+            types = root.objectArray("types").map(::readResourceType),
+            items = root.objectArray("items").map(::readResourceSummary),
+        )
+    }
+
+    /** 拉取单个资源的详情（`/api/resources/{id}`）。 */
+    fun resourceDetail(
+        baseUrl: String,
+        id: String,
+        language: String,
+        cancellation: HttpCancellation? = null,
+    ): ResourceDetail {
+        if (id.isBlank()) throw MarketException("缺少资源 ID。")
+        val url = "${normalizeBaseUrl(baseUrl)}/api/resources/${encode(id)}?lang=${encode(language)}"
+        val root = requestJson(url, "读取资源详情", cancellation)
+        return ResourceDetail(
+            id = root.string("id"),
+            type = root.string("type"),
+            typeName = root.string("typeName"),
+            name = root.string("name"),
+            summary = root.string("summary"),
+            description = root.string("description"),
+            author = root.string("author"),
+            tags = root.stringArray("tags"),
+            contentRating = root.string("contentRating").ifBlank { "general" },
+            repositoryUrl = root.string("repositoryUrl"),
+            license = root.string("license"),
+            licenseText = root.string("licenseText"),
+            readme = root.string("readme"),
+            credits = root.objectArray("credits").map { c ->
+                ResourceCredit(
+                    role = c.string("role"),
+                    name = c.string("name"),
+                    url = c.string("url"),
+                    note = c.string("note"),
+                )
+            },
+            coverUrl = root.nullableString("coverUrl")?.takeIf { it.isNotBlank() },
+            previews = root.objectArray("previews").map { p ->
+                ResourcePreview(
+                    sha256 = p.string("sha256"),
+                    url = p.string("url"),
+                    width = p.int("width"),
+                    height = p.int("height"),
+                    caption = p.string("caption"),
+                )
+            },
+            featured = root.boolean("featured"),
+            createdAt = root.string("createdAt"),
+            updatedAt = root.string("updatedAt"),
+            latestVersion = root.string("latestVersion"),
+            downloads = root.long("downloads"),
+            versions = root.objectArray("versions").map { v ->
+                ResourceVersion(
+                    version = v.string("version"),
+                    downloadUrl = v.string("downloadUrl"),
+                    sourceUrl = v.string("sourceUrl"),
+                    hosted = v.boolean("hosted"),
+                    sha256 = v.string("sha256"),
+                    sizeBytes = v.long("sizeBytes"),
+                    unpackedBytes = v.long("unpackedBytes"),
+                    fileCount = v.int("fileCount"),
+                    gameVersion = v.string("gameVersion"),
+                    platforms = com.hiynet.aspatoys.data.mods.ModPlatforms.normalize(v.stringArray("platforms")),
+                    modDependencies = v.objectArray("modDependencies").map { d ->
+                        MarketDependency(d.string("id"), d.nullableString("minVersion") ?: "")
+                    },
+                    resourceDependencies = v.objectArray("resourceDependencies").map { d ->
+                        MarketDependency(d.string("id"), d.nullableString("minVersion") ?: "")
+                    },
+                    changelog = v.string("changelog"),
+                    publishedAt = v.string("publishedAt"),
+                    verifiedAt = v.string("verifiedAt"),
+                    downloads = v.long("downloads"),
+                )
+            },
+        )
+    }
+
     /**
-     * 下载模组包到 [target]：边下边算 SHA-256，超过 [MaxPackageBytes] 立刻中止。
+     * 下载模组/资源包到 [target]：支持 HTTP Range 多线程并发分段与断点续传，
+     * 不支持 Range 的服务端自动回退到单流直写；完成后校验全量 SHA-256。
      *
      * @param expectedSha256 市场登记的哈希；为空表示不校验（结果里的 sha256Matches 为 null）。
      * @return 落盘结果；哈希不一致不会抛异常，由调用方决定是否拒绝安装。
@@ -122,75 +234,20 @@ class MarketClient(private val userAgent: String) {
         expectedSha256: String?,
         onProgress: (DownloadProgress) -> Unit = {},
         cancellation: HttpCancellation? = null,
-    ): PackageDownloadResult {
-        val absolute = url.trim()
-        if (absolute.isEmpty()) throw MarketException("缺少下载地址。")
-        target.parentFile?.mkdirs()
-
-        val resource = try {
-            Http.open(absolute, headers(), connectTimeoutMs = 20_000, readTimeoutMs = 60_000, cancellation = cancellation)
-        } catch (error: HttpStatusException) {
-            throw MarketException(
-                when (error.statusCode) {
-                    404 -> "下载地址返回 404：作者可能已删除这个版本。"
-                    503 -> "市场暂时关闭了接口，请稍后再试。"
-                    else -> "下载失败：${Http.statusMessage(error.statusCode)}"
-                },
-                error,
-            )
-        } catch (cancelled: HttpCancelledException) {
-            throw cancelled
-        } catch (error: HttpRequestException) {
-            throw MarketException(error.message ?: "无法连接下载地址。", error)
-        }
-
-        val total = resource.contentLength
-        if (total != null && total > MaxPackageBytes) {
-            resource.close()
-            throw MarketException(
-                "模组包有 ${"%.1f".format(total / 1024.0 / 1024.0)} MB，超过 ${MaxPackageBytes / 1024 / 1024} MB 上限。",
-            )
-        }
-
-        val digest = MessageDigest.getInstance("SHA-256")
-        var received = 0L
-        var written = false
-        try {
-            resource.input.use { input ->
-                target.outputStream().use { output ->
-                    val buffer = ByteArray(128 * 1024)
-                    onProgress(DownloadProgress(0, total))
-                    while (true) {
-                        cancellation?.throwIfCancelled()
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        received += read
-                        if (received > MaxPackageBytes) {
-                            throw MarketException("下载超过 ${MaxPackageBytes / 1024 / 1024} MB 上限，已中止。")
-                        }
-                        digest.update(buffer, 0, read)
-                        output.write(buffer, 0, read)
-                        onProgress(DownloadProgress(received, total))
-                    }
-                    output.flush()
-                    written = true
-                }
-            }
-        } finally {
-            resource.close()
-            if (!written) target.delete()
-        }
-
-        val sha = digest.digest().joinToString("") { "%02x".format(it) }
-        val expected = expectedSha256?.trim().orEmpty()
-        return PackageDownloadResult(
-            filePath = target.path,
-            sha256 = sha,
-            sizeBytes = received,
-            sha256Matches = if (expected.isEmpty()) null else sha.equals(expected, ignoreCase = true),
-            expectedSha256 = expected,
-        )
-    }
+        maxPackageBytes: Long = MaxPackageBytes,
+        maxThreads: Int = RangeDownloader.DefaultThreads,
+        resumeCacheDir: File? = null,
+    ): PackageDownloadResult = RangeDownloader.download(
+        url = url,
+        target = target,
+        headers = headers(),
+        expectedSha256 = expectedSha256,
+        maxPackageBytes = maxPackageBytes,
+        maxThreads = maxThreads,
+        resumeCacheDir = resumeCacheDir,
+        onProgress = onProgress,
+        cancellation = cancellation,
+    )
 
     /**
      * 缓存封面到 [target]；只接受真正的 WebP（反向代理的错误页也可能返回 200）。
@@ -259,6 +316,39 @@ class MarketClient(private val userAgent: String) {
         platforms = com.hiynet.aspatoys.data.mods.ModPlatforms.normalize(root.stringArray("platforms")),
     )
 
+    private fun readResourceType(root: kotlinx.serialization.json.JsonObject): ResourceTypeItem = ResourceTypeItem(
+        type = root.string("type"),
+        displayName = root.string("displayName"),
+        description = root.string("description"),
+        enabled = root.boolean("enabled"),
+        maxPackageBytes = root.long("maxPackageBytes"),
+        maxFiles = root.int("maxFiles"),
+    )
+
+    private fun readResourceSummary(root: kotlinx.serialization.json.JsonObject): ResourceSummary = ResourceSummary(
+        id = root.string("id"),
+        type = root.string("type"),
+        typeName = root.string("typeName"),
+        name = root.string("name"),
+        summary = root.string("summary"),
+        author = root.string("author"),
+        tags = root.stringArray("tags"),
+        contentRating = root.string("contentRating").ifBlank { "general" },
+        coverUrl = root.nullableString("coverUrl")?.takeIf { it.isNotBlank() },
+        previewCount = root.int("previewCount"),
+        latestVersion = root.string("latestVersion"),
+        gameVersion = root.string("gameVersion"),
+        platforms = com.hiynet.aspatoys.data.mods.ModPlatforms.normalize(root.stringArray("platforms")),
+        sizeBytes = root.long("sizeBytes"),
+        fileCount = root.int("fileCount"),
+        hosted = root.boolean("hosted"),
+        sha256 = root.string("sha256"),
+        downloadUrl = root.string("downloadUrl"),
+        updatedAt = root.string("updatedAt"),
+        downloads = root.long("downloads"),
+        featured = root.boolean("featured"),
+    )
+
     companion object {
         /** 默认市场地址；可在设置里改成别的部署地址。 */
         const val DefaultBaseUrl = "https://forge.hiynet.com"
@@ -268,6 +358,9 @@ class MarketClient(private val userAgent: String) {
 
         /** 单个模组包上限：与桌面版一致，256 MB。 */
         const val MaxPackageBytes = 256L * 1024 * 1024
+
+        /** 单个资源模组包上限：与桌面版一致，2 GB。 */
+        const val MaxResourcePackageBytes = 2L * 1024 * 1024 * 1024
 
         /** 规范化用户填写的市场地址；非法输入回退到默认地址。 */
         fun normalizeBaseUrl(value: String?): String {

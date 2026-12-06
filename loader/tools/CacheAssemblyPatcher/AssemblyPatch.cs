@@ -58,11 +58,35 @@ public static partial class AssemblyPatch
             var referenceCorlib = module.AssemblyReferences.Single(r => r.Name == "mscorlib");
             tick.Body = new MethodBody(tick);
             EmitHook(module, referenceCorlib, tick, loaderRoot, started);
+            var wovenRef = WeaveAssetHooks(module);
             resolver.Register(module);
-            return WriteVerified(assembly, loaderRoot, reference);
+            return WriteVerified(assembly, loaderRoot, reference, expectAssetHooks: wovenRef > 0 || HasAssetHooks(module));
         }
 
-        if (root.Methods.Any(m => m.Name == HookName) ||
+        var existingHook = root.Methods.SingleOrDefault(m => m.Name == HookName);
+        if (existingHook != null && bridge == null &&
+            !module.Types.Any(t => t.Namespace.StartsWith("ModLoader.Android", StringComparison.Ordinal)) &&
+            !HasAssetHooks(module))
+        {
+            // Upgrade an already boot-patched assembly in-place by weaving __CesiumAssetHooks
+            // and refreshing the boot hook so loaderRoot and bootstrap path stay current.
+            var upgradeCorlib = module.AssemblyReferences.SingleOrDefault(r => r.Name == "mscorlib")
+                ?? throw new InvalidDataException(UnsupportedEdit + "无法识别游戏程序集的运行时。");
+            existingHook.Body = new MethodBody(existingHook);
+            EmitHook(module, upgradeCorlib, existingHook, loaderRoot);
+            var wovenUpgrade = WeaveAssetHooks(module);
+            try
+            {
+                resolver.Register(module);
+                return WriteVerified(assembly, loaderRoot, reference, expectAssetHooks: wovenUpgrade > 0 || HasAssetHooks(module));
+            }
+            catch (Exception error) when (error is AssemblyResolutionException or InvalidDataException or NotSupportedException or BadImageFormatException)
+            {
+                throw new InvalidDataException(UnsupportedEdit + error.Message, error);
+            }
+        }
+
+        if (existingHook != null ||
             bridge != null || module.Types.Any(t => t.Namespace.StartsWith("ModLoader.Android", StringComparison.Ordinal)) ||
             initializer?.HasBody == true && initializer.Body.Instructions.Any(i => i.Operand is string s && s == BootType))
             throw new InvalidDataException("此缓存已包含加载器入口。请先用对应备份恢复原包，或在游戏中修复资源。");
@@ -83,11 +107,12 @@ public static partial class AssemblyPatch
         }
         var il = initializer.Body.GetILProcessor();
         il.InsertBefore(initializer.Body.Instructions[0], il.Create(OpCodes.Call, hook));
+        var wovenFresh = WeaveAssetHooks(module);
 
         try
         {
             resolver.Register(module);
-            return WriteVerified(assembly, loaderRoot, reference);
+            return WriteVerified(assembly, loaderRoot, reference, expectAssetHooks: wovenFresh > 0 || HasAssetHooks(module));
         }
         catch (Exception error) when (error is AssemblyResolutionException or InvalidDataException or NotSupportedException or BadImageFormatException)
         {
@@ -95,7 +120,7 @@ public static partial class AssemblyPatch
         }
     }
 
-    private static byte[] WriteVerified(AssemblyDefinition assembly, string loaderRoot, bool reference)
+    private static byte[] WriteVerified(AssemblyDefinition assembly, string loaderRoot, bool reference, bool expectAssetHooks = false)
     {
         using var output = new MemoryStream();
         assembly.Write(output);
@@ -109,7 +134,8 @@ public static partial class AssemblyPatch
         if (verified.Name.Name != AssemblyName || verified.MainModule.Mvid != assembly.MainModule.Mvid ||
             first.OpCode != OpCodes.Call || (first.Operand as MethodReference)?.FullName != hook.FullName ||
             hook.Body.ExceptionHandlers.Count != 1 ||
-            !hook.Body.Instructions.Any(i => i.Operand is string value && value == loaderRoot))
+            !hook.Body.Instructions.Any(i => i.Operand is string value && value == loaderRoot) ||
+            (expectAssetHooks && !HasAssetHooks(verified.MainModule)))
             throw new InvalidDataException("生成的游戏程序集未通过回读校验。");
         return output.ToArray();
     }

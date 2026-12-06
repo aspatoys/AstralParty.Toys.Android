@@ -3,14 +3,17 @@ package com.hiynet.aspatoys.data.updates
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.runtime.*
 import androidx.core.content.FileProvider
 import com.hiynet.aspatoys.BuildConfig
 import com.hiynet.aspatoys.core.HttpCancellation
+import com.hiynet.aspatoys.data.loader.BuiltinOverlay
 import com.hiynet.aspatoys.data.loader.ShizukuLoaderFs
 import com.hiynet.aspatoys.data.settings.AppSettings
+import com.hiynet.aspatoys.ui.theme.OverlayPalette
 import com.hiynet.aspatoys.core.parseJsonObjectOrNull
 import com.hiynet.aspatoys.core.string
 import kotlinx.coroutines.*
@@ -209,6 +212,21 @@ class Updates private constructor(context: Context) {
         return target
     }
 
+    /**
+     * 在线更新 / 导入官方发布包会跳过 `protectedMods`（悬浮窗、变速、自由相机），但同时会换掉
+     * 新版 `CesiumLoader.Mobile.Bootstrap.dll` 与 `CesiumLoader.SDK.dll`。
+     * 如果不同步刷新 APK 自带的 `CesiumLoader.Mobile.API.dll` 与内置悬浮窗套件，老用户的旧版
+     * `CesiumOverlayMod.dll` 会因为程序集改名（`CesiumAndroidApi` → `CesiumLoader.Mobile.API`）
+     * 或 SDK 变动在启动时静默崩溃，表现为「更新后悬浮窗不见了」。
+     */
+    private fun syncBuiltinOverlay(root: String, step: (String) -> Unit): BuiltinOverlay.Outcome {
+        step("正在同步安卓悬浮窗与接口…")
+        val dark = app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        return BuiltinOverlay(app, fs).install(root, AppSettings(app).themeMode, dark, step) {
+            OverlayPalette.tokens(app)
+        }
+    }
+
     /** 返回 false 表示没有开始（没检查过版本，或者已有加载器操作在进行），此时不会回调 [listener]。 */
     fun updateLoader(listener: UpdateProgressListener? = null, onUpdated: () -> Unit): Boolean {
         val release = loaderRelease ?: return false
@@ -219,7 +237,7 @@ class Updates private constructor(context: Context) {
         scope.launch {
             val stage = File(app.cacheDir, "updates/loader-stage-${java.util.UUID.randomUUID()}")
             try {
-                val result = withContext(Dispatchers.IO) {
+                val (result, overlayOutcome, hasLegacyBootstrap) = withContext(Dispatchers.IO) {
                     check(fs.isAvailable()) { "请先在加载器页连接 Shizuku / Root。" }
                     listener?.step("正在下载加载器 ${release.version}…")
                     github.download(release, zipFile, cancel) { count, total ->
@@ -232,13 +250,22 @@ class Updates private constructor(context: Context) {
                     val pkg = installer.prepare(zipFile, release.version, stage) { step(it) }
                     cancel.throwIfCancelled()
                     val bootstrap = stageBootstrap(stage)
-                    withContext(NonCancellable) { installer.install(root, pkg, bootstrap = bootstrap) { step(it) } }
+                    withContext(NonCancellable) {
+                        val installResult = installer.install(root, pkg, bootstrap = bootstrap) { step(it) }
+                        val overlay = syncBuiltinOverlay(root, ::step)
+                        val legacyBoot = fs.exists("$root/${ManagedLoaderUpdate.LEGACY_BOOTSTRAP_RELATIVE}")
+                        Triple(installResult, overlay, legacyBoot)
+                    }
                 }
                 loaderStatus = buildString {
-                    append("加载器 ${release.version} 已更新；请完全重启游戏。安卓变速与相机已保留。")
+                    append("加载器 ${release.version} 已更新；安卓悬浮窗、变速与自由相机已同步，请完全重启游戏。")
                     // Conflicts stay entirely local; the user decides which copy survives.
                     if (result.skippedLocalMods.isNotEmpty())
                         append(" 以下模组在启用和停用目录中同时存在，已保留本地文件并跳过更新：${result.skippedLocalMods.joinToString("、")}。")
+                    if (overlayOutcome.overlayDisabled)
+                        append(" 注意：悬浮窗模组当前处于停用状态，如需显示请在模组页或加载器页重新启用。")
+                    if (hasLegacyBootstrap)
+                        append(" 检测到旧版引导残留，如重启后未生效请在加载器页点一次「安装内置加载器」更新游戏缓存入口。")
                 }
                 listener?.finished(true, loaderStatus)
                 refreshInstalled(); onUpdated()
@@ -260,7 +287,7 @@ class Updates private constructor(context: Context) {
         scope.launch {
             val stage = File(app.cacheDir, "updates/loader-stage-${java.util.UUID.randomUUID()}")
             try {
-                val (pkg, result) = withContext(Dispatchers.IO) {
+                val (pkg, result, overlayOutcome, hasLegacyBootstrap) = withContext(Dispatchers.IO) {
                     check(fs.isAvailable()) { "请先在加载器页连接 Shizuku / Root。" }
                     stage.mkdirs()
                     val localZip = File(stage, "imported-loader.zip")
@@ -282,15 +309,21 @@ class Updates private constructor(context: Context) {
                     step("正在校验发布包清单和 SHA-256…")
                     val installer = ManagedLoaderUpdate(fs)
                     val pkg = installer.prepare(localZip, expectedVersion = null, staging = File(stage, "unpacked")) { step(it) }
-                    val result = withContext(NonCancellable) {
-                        installer.install(root, pkg, source = "local-import", bootstrap = stageBootstrap(stage)) { step(it) }
+                    withContext(NonCancellable) {
+                        val installResult = installer.install(root, pkg, source = "local-import", bootstrap = stageBootstrap(stage)) { step(it) }
+                        val overlay = syncBuiltinOverlay(root, ::step)
+                        val legacyBoot = fs.exists("$root/${ManagedLoaderUpdate.LEGACY_BOOTSTRAP_RELATIVE}")
+                        ImportOutcome(pkg, installResult, overlay, legacyBoot)
                     }
-                    pkg to result
                 }
                 loaderStatus = buildString {
-                    append("已导入发布包 ${pkg.version}（${pkg.mods.size} 个模组）；请完全重启游戏。安卓变速与相机已保留。")
+                    append("已导入发布包 ${pkg.version}（${pkg.mods.size} 个模组）；安卓悬浮窗、变速与自由相机已同步，请完全重启游戏。")
                     if (result.skippedLocalMods.isNotEmpty())
                         append(" 以下模组在启用和停用目录中同时存在，已保留本地文件并跳过更新：${result.skippedLocalMods.joinToString("、")}。")
+                    if (overlayOutcome.overlayDisabled)
+                        append(" 注意：悬浮窗模组当前处于停用状态，如需显示请在模组页或加载器页重新启用。")
+                    if (hasLegacyBootstrap)
+                        append(" 检测到旧版引导残留，如重启后未生效请在加载器页点一次「安装内置加载器」更新游戏缓存入口。")
                 }
                 listener?.finished(true, loaderStatus)
                 refreshInstalled(); onUpdated()
@@ -304,5 +337,12 @@ class Updates private constructor(context: Context) {
         }
         return true
     }
+
+    private data class ImportOutcome(
+        val pkg: ManagedLoaderUpdate.Package,
+        val result: ManagedLoaderUpdate.InstallResult,
+        val overlay: BuiltinOverlay.Outcome,
+        val hasLegacyBootstrap: Boolean,
+    )
     fun cancelLoader() { loaderCancel?.cancel() }
 }

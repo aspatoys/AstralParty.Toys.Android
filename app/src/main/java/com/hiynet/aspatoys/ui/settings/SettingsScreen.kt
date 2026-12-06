@@ -431,6 +431,31 @@ private fun SettingsDetailView(
                     )
                 }
 
+                ToysSection("多线程断点续传") {
+                    var threads by remember { mutableStateOf(settings.downloadThreads) }
+                    Text(
+                        "支持 HTTP Range 分段并发与断点续传；不支持 Range 的服务器自动回退为单线程。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        listOf(1, 4, 6, 8, 12).forEach { count ->
+                            FilterChip(
+                                selected = threads == count,
+                                onClick = {
+                                    threads = count
+                                    settings.downloadThreads = count
+                                    notice = "下载并发线程已设为 $count。"
+                                },
+                                label = { Text(if (count == 1) "1 线程（单流）" else "$count 线程") },
+                            )
+                        }
+                    }
+                }
+
                 ToysSection("免责声明") {
                     Text(
                         "访问市场需同意免责声明。撤回后下次进入市场将重新提示。",

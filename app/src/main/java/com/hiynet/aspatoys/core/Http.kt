@@ -78,7 +78,17 @@ object Http {
                 throw HttpRequestException("读取响应失败：${error.message}", error)
             }
             val length = connection.contentLengthLong.takeIf { it > 0 }
-            return HttpResource(code, length, connection.contentType, stream) {
+            return HttpResource(
+                statusCode = code,
+                contentLength = length,
+                contentType = connection.contentType,
+                input = stream,
+                finalUrl = current,
+                contentRange = connection.getHeaderField("Content-Range"),
+                etag = connection.getHeaderField("ETag"),
+                lastModified = connection.getHeaderField("Last-Modified"),
+                acceptRanges = connection.getHeaderField("Accept-Ranges"),
+            ) {
                 cancellation?.unbind(connection)
                 connection.disconnect()
             }
@@ -129,6 +139,11 @@ class HttpResource(
     val contentLength: Long?,
     val contentType: String?,
     val input: InputStream,
+    val finalUrl: String = "",
+    val contentRange: String? = null,
+    val etag: String? = null,
+    val lastModified: String? = null,
+    val acceptRanges: String? = null,
     private val onClose: () -> Unit,
 ) : Closeable {
     override fun close() {
@@ -145,21 +160,22 @@ class HttpResource(
 class HttpRequestException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 /**
- * 下载取消把手：设置取消标志并断开当前连接，让阻塞中的 [InputStream.read] 立刻返回。
- *
- * 协程取消之外还需要它：`Dispatchers.IO` 不会中断线程，Socket 读取会一直等到超时。
+ * 下载取消把手：设置取消标志并断开所有活跃连接，让阻塞中的 [InputStream.read] 立刻返回。
+ * 支持多线程并发 Range 下载同时中断多个连接。
  */
 class HttpCancellation {
     @Volatile
     var isCancelled: Boolean = false
         private set
 
-    @Volatile
-    private var connection: HttpURLConnection? = null
+    private val connections = java.util.concurrent.CopyOnWriteArraySet<HttpURLConnection>()
 
     fun cancel() {
         isCancelled = true
-        connection?.disconnect()
+        for (conn in connections) {
+            runCatching { conn.disconnect() }
+        }
+        connections.clear()
     }
 
     fun throwIfCancelled() {
@@ -167,12 +183,15 @@ class HttpCancellation {
     }
 
     internal fun bind(current: HttpURLConnection) {
-        connection = current
-        if (isCancelled) current.disconnect()
+        connections.add(current)
+        if (isCancelled) {
+            runCatching { current.disconnect() }
+            connections.remove(current)
+        }
     }
 
     internal fun unbind(current: HttpURLConnection) {
-        if (connection === current) connection = null
+        connections.remove(current)
     }
 }
 

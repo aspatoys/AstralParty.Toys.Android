@@ -21,6 +21,9 @@ class ManagedLoaderUpdate(private val fs: LoaderFs) {
          */
         const val BOOTSTRAP_RELATIVE = "bootstrap/CesiumLoader.Mobile.Bootstrap.dll"
 
+        /** v1.5.0 之前使用的旧安卓引导文件名；用于清理或提醒老缓存包重新注入。 */
+        const val LEGACY_BOOTSTRAP_RELATIVE = "bootstrap/CesiumLoader.Android.Bootstrap.dll"
+
         /** 安卓引导是单个小程序集，超过这个大小说明拿错了文件。 */
         private const val BOOTSTRAP_MAX_BYTES = 4L * 1024 * 1024
         fun safePath(path: String): String {
@@ -203,6 +206,16 @@ class ManagedLoaderUpdate(private val fs: LoaderFs) {
         } finally {
             local.delete()
             if (rollbackOk) runCatching { fs.delete(transaction) }
+        }
+        if (pkg.mods.any { it.equals(com.hiynet.aspatoys.data.loader.LegacyModMigration.ContentPatcherModId, ignoreCase = true) }) {
+            runCatching {
+                com.hiynet.aspatoys.data.loader.LegacyModMigration.transitionToContentPatcher(
+                    fs = fs,
+                    root = root,
+                    enableContentPatcher = false,
+                    log = progress,
+                )
+            }
         }
         return InstallResult(skipped)
     }

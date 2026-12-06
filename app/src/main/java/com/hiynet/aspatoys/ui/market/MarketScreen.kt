@@ -56,6 +56,9 @@ import androidx.compose.ui.window.DialogProperties
 import com.hiynet.aspatoys.data.market.MarketListItem
 import com.hiynet.aspatoys.data.market.MarketModDetail
 import com.hiynet.aspatoys.data.market.MarketModVersion
+import com.hiynet.aspatoys.data.market.ResourceDetail
+import com.hiynet.aspatoys.data.market.ResourceListItem
+import com.hiynet.aspatoys.data.market.ResourceVersion
 import com.hiynet.aspatoys.data.settings.AppSettings
 import com.hiynet.aspatoys.ui.components.CoverThumb
 import com.hiynet.aspatoys.ui.components.EmphasisButton
@@ -94,9 +97,32 @@ fun MarketScreen(
         val wide = maxWidth >= 900.dp
         val detail = controller.detail
         val detailOpen = detail != null || controller.detailLoading || controller.detailError != null
+        val resDetail = controller.resourceDetail
+        val resDetailOpen = resDetail != null || controller.resourceDetailLoading || controller.resourceDetailError != null
 
         Column(modifier = Modifier.fillMaxSize()) {
-            ToysPageHeading("模组市场", "发现模组，查看详情并下载安装。", Modifier.padding(horizontal = 20.dp))
+            ToysPageHeading(
+                if (controller.mode == MarketController.Mode.RESOURCES) "资源市场" else "模组市场",
+                if (controller.mode == MarketController.Mode.RESOURCES)
+                    "发现内容包、卡面、角色皮肤、音效与主页背景，多线程断点续传并自动导入 Content Patcher。"
+                else
+                    "发现模组，查看详情并多线程下载安装。",
+                Modifier.padding(horizontal = 20.dp),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MarketController.Mode.entries.forEach { m ->
+                    FilterChip(
+                        selected = controller.mode == m,
+                        onClick = { controller.switchMode(m) },
+                        label = { Text(m.label) },
+                    )
+                }
+            }
             MarketSearchBar(controller)
             MarketFilters(controller)
 
@@ -115,7 +141,8 @@ fun MarketScreen(
                 }
             }
 
-            if (controller.error != null && controller.items.isEmpty()) {
+            val currentEmpty = if (controller.mode == MarketController.Mode.RESOURCES) controller.resourceItems.isEmpty() else controller.items.isEmpty()
+            if (controller.error != null && currentEmpty) {
                 MessageBanner(
                     text = controller.error!!,
                     modifier = Modifier.padding(12.dp),
@@ -126,7 +153,7 @@ fun MarketScreen(
                         .padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(onClick = controller::refresh) { Text("重试") }
+                    Button(onClick = controller::refreshCurrent) { Text("重试") }
                     OutlinedButton(onClick = controller::clearError) { Text("关闭") }
                 }
             }
@@ -134,8 +161,7 @@ fun MarketScreen(
             Box(modifier = Modifier.weight(1f)) {
                 when {
                     !controller.consentGranted -> ConsentGateBox(onReview = controller::reviewConsent)
-                    // 首屏用骨架屏：先画出列表版式，比一句「正在读取」更像马上就有内容。
-                    controller.loading && controller.items.isEmpty() -> LazyColumn(
+                    controller.loading && currentEmpty -> LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -143,8 +169,24 @@ fun MarketScreen(
                         item { SkeletonList(count = 5, market = true) }
                     }
 
-                    controller.items.isEmpty() && controller.error == null ->
-                        EmptyBox("市场里没有匹配的模组。")
+                    currentEmpty && controller.error == null ->
+                        EmptyBox(if (controller.mode == MarketController.Mode.RESOURCES) "资源市场里没有匹配的资源。" else "市场里没有匹配的模组。")
+
+                    controller.mode == MarketController.Mode.RESOURCES -> LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(controller.resourceItems, key = { it.summary.id }) { item ->
+                            ResourceRow(
+                                item = item,
+                                coverPath = controller.covers["res:${item.summary.id}"],
+                                onOpen = { controller.openResourceDetail(item.summary.id) },
+                                modifier = Modifier.animateItem(),
+                            )
+                        }
+                        item { ResourcePager(controller) }
+                    }
 
                     else -> LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -210,6 +252,43 @@ fun MarketScreen(
                     sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
                 ) {
                     MarketDetailSheet(controller, detail)
+                }
+            }
+        }
+
+        if (resDetailOpen) {
+            if (wide) {
+                Dialog(
+                    onDismissRequest = controller::closeResourceDetail,
+                    properties = DialogProperties(usePlatformDefaultWidth = false),
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth(0.92f)
+                            .fillMaxHeight(0.9f)
+                            .widthIn(max = 760.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        tonalElevation = 6.dp,
+                    ) {
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("资源详情", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.weight(1f))
+                                TextButton(onClick = controller::closeResourceDetail) { Text("关闭") }
+                            }
+                            ResourceDetailSheet(controller, resDetail)
+                        }
+                    }
+                }
+            } else {
+                ModalBottomSheet(
+                    onDismissRequest = controller::closeResourceDetail,
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                ) {
+                    ResourceDetailSheet(controller, resDetail)
                 }
             }
         }
@@ -308,7 +387,44 @@ private fun MarketSearchBar(controller: MarketController) {
 
 @Composable
 private fun MarketFilters(controller: MarketController) {
+    val isResources = controller.mode == MarketController.Mode.RESOURCES
+    val activeTags = if (isResources) controller.resourceTags else controller.tags
     Column(modifier = Modifier.fillMaxWidth()) {
+        if (isResources) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = controller.resourceType.isEmpty(),
+                    onClick = { controller.updateResourceType("") },
+                    label = { Text("全部类型") },
+                )
+                val typeOptions = if (controller.resourceTypes.isNotEmpty()) {
+                    controller.resourceTypes.map { it.type to it.displayName.ifBlank { resourceTypeLabel(it.type) } }
+                } else {
+                    listOf(
+                        "content_pack" to "内容包",
+                        "card_skin" to "卡面",
+                        "character_skin" to "角色",
+                        "audio_skin" to "音效",
+                        "home_background" to "主页背景",
+                        "rml_bundle" to "资源 MOD",
+                    )
+                }
+                typeOptions.forEach { (typeKey, label) ->
+                    FilterChip(
+                        selected = controller.resourceType == typeKey,
+                        onClick = { controller.updateResourceType(typeKey) },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -320,7 +436,7 @@ private fun MarketFilters(controller: MarketController) {
             SortChip("最近更新", MarketController.SortUpdated, controller)
             SortChip("名称", MarketController.SortName, controller)
         }
-        if (controller.tags.isNotEmpty()) {
+        if (activeTags.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier
@@ -334,7 +450,7 @@ private fun MarketFilters(controller: MarketController) {
                     onClick = { controller.updateTag("") },
                     label = { Text("全部标签") },
                 )
-                controller.tags.forEach { tag ->
+                activeTags.forEach { tag ->
                     FilterChip(
                         selected = controller.tag == tag,
                         onClick = { controller.updateTag(tag) },
@@ -343,9 +459,11 @@ private fun MarketFilters(controller: MarketController) {
                 }
             }
         }
-        if (controller.items.isNotEmpty()) {
+        val count = if (isResources) controller.resourceTotal else controller.total
+        val nonEmpty = if (isResources) controller.resourceItems.isNotEmpty() else controller.items.isNotEmpty()
+        if (nonEmpty) {
             Text(
-                "共 ${controller.total} 个模组",
+                if (isResources) "共 $count 个资源" else "共 $count 个模组",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
@@ -712,4 +830,242 @@ fun languageLabel(tag: String): String = when (tag) {
     "en" -> "English"
     "ja" -> "日本語"
     else -> AppSettings.resolveLanguage(tag)
+}
+
+private fun resourceTypeLabel(type: String): String = when (type.lowercase()) {
+    "content_pack" -> "内容包"
+    "card_skin" -> "卡面"
+    "character_skin" -> "角色"
+    "audio_skin" -> "音效"
+    "home_background" -> "主页背景"
+    "rml_bundle" -> "资源 MOD"
+    else -> type.ifBlank { "资源" }
+}
+
+@Composable
+private fun ResourcePager(controller: MarketController) {
+    if (controller.resourceItems.isEmpty()) return
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedButton(
+            onClick = { controller.refreshResources(controller.resourcePage - 1) },
+            enabled = controller.resourcePage > 1 && !controller.loading,
+        ) { Text("上一页") }
+        Text(
+            "  第 ${controller.resourcePage} / ${controller.resourcePageCount} 页 · 共 ${controller.resourceTotal} 个  ",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedButton(
+            onClick = { controller.refreshResources(controller.resourcePage + 1) },
+            enabled = controller.resourcePage < controller.resourcePageCount && !controller.loading,
+        ) { Text("下一页") }
+    }
+}
+
+@Composable
+private fun ResourceRow(
+    item: ResourceListItem,
+    coverPath: String?,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val s = item.summary
+    val interactions = remember { MutableInteractionSource() }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .toysPressFeedback(interactions)
+            .toysPanel(14)
+            .clickable(interactionSource = interactions, indication = LocalIndication.current, onClick = onOpen)
+            .padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CoverThumb(path = coverPath, modifier = Modifier.size(64.dp), fallback = s.name)
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Pill(s.typeName.ifBlank { resourceTypeLabel(s.type) })
+                Text(
+                    s.name.ifBlank { s.id },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (item.installed) {
+                    Pill(
+                        if (item.updatable) "可更新 v${s.latestVersion}" else "已装",
+                        MaterialTheme.colorScheme.secondaryContainer,
+                        MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                buildString {
+                    if (s.author.isNotBlank()) append(s.author).append(" · ")
+                    append("v").append(s.latestVersion.ifBlank { "?" })
+                    append(" · ").append(Formats.count(s.downloads)).append(" 次下载")
+                    if (s.sizeBytes > 0) append(" · ").append(Formats.bytes(s.sizeBytes))
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (s.summary.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(s.summary, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            if (s.tags.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    s.tags.take(4).forEach { Pill(it) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResourceDetailSheet(controller: MarketController, detail: ResourceDetail?) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 28.dp),
+    ) {
+        if (controller.resourceDetailLoading && detail == null) {
+            SkeletonDetail()
+        } else if (controller.resourceDetailError != null) {
+            MessageBanner(controller.resourceDetailError!!)
+        } else if (detail != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                CoverThumb(path = controller.covers["res:${detail.id}"], modifier = Modifier.size(84.dp), fallback = detail.name)
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Pill(detail.typeName.ifBlank { resourceTypeLabel(detail.type) })
+                        if (detail.contentRating != "general" && detail.contentRating.isNotBlank()) {
+                            Pill(detail.contentRating)
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(detail.name.ifBlank { detail.id }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        buildString {
+                            if (detail.author.isNotBlank()) append(detail.author)
+                            append(" · v").append(detail.latestVersion.ifBlank { "?" })
+                            append(" · ").append(Formats.count(detail.downloads)).append(" 次下载")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            if (detail.summary.isNotBlank()) {
+                Spacer(Modifier.height(12.dp))
+                Text(detail.summary, style = MaterialTheme.typography.bodyMedium)
+            }
+
+            if (detail.type.lowercase() in setOf("card_skin", "character_skin", "audio_skin")) {
+                Spacer(Modifier.height(10.dp))
+                MessageBanner(
+                    text = "该旧版皮肤包下载后将自动转换为 Content Patcher 内容包，并停用旧版冲突皮肤模组。",
+                    container = MaterialTheme.colorScheme.secondaryContainer,
+                    content = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+
+            Spacer(Modifier.height(16.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(12.dp))
+            Text("版本", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                detail.versions.forEach { version ->
+                    ResourceVersionRow(
+                        version = version,
+                        isLatest = version.version.equals(detail.latestVersion, ignoreCase = true),
+                        downloading = controller.download != null,
+                        onDownload = { controller.downloadResourceVersion(version) },
+                    )
+                }
+            }
+
+            val body = detail.description.ifBlank { detail.readme }
+            if (body.isNotBlank()) {
+                Spacer(Modifier.height(16.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(12.dp))
+                Text("说明", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Text(body, style = MaterialTheme.typography.bodySmall)
+            }
+
+            if (detail.credits.isNotEmpty() || detail.license.isNotBlank()) {
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider()
+                Spacer(Modifier.height(12.dp))
+                if (detail.license.isNotBlank()) {
+                    Text("许可证：${detail.license}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                detail.credits.forEach { c ->
+                    Text(
+                        "${c.role.ifBlank { "致谢" }}：${c.name}" + if (c.note.isNotBlank()) "（${c.note}）" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResourceVersionRow(
+    version: ResourceVersion,
+    isLatest: Boolean,
+    downloading: Boolean,
+    onDownload: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().toysPanel(10).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("v${version.version}", style = MaterialTheme.typography.titleSmall)
+                if (isLatest) {
+                    Spacer(Modifier.width(6.dp))
+                    Pill("最新", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                buildString {
+                    if (version.sizeBytes > 0) append(Formats.bytes(version.sizeBytes))
+                    if (version.fileCount > 0) append(" · ").append(version.fileCount).append(" 文件")
+                    version.platformBadge?.let { append(" · ").append(it) }
+                    if (version.publishedAt.isNotBlank()) append(" · ").append(Formats.dateTime(version.publishedAt))
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (version.changelog.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(version.changelog, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        EmphasisButton(primary = isLatest, onClick = onDownload, enabled = !downloading) {
+            Text(if (isLatest) "下载并安装" else "安装此版本")
+        }
+    }
 }

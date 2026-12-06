@@ -89,6 +89,9 @@ data class MarketDependency(
 data class DownloadProgress(
     val receivedBytes: Long,
     val totalBytes: Long?,
+    val speedBytesPerSec: Long = 0L,
+    val activeThreads: Int = 1,
+    val resumed: Boolean = false,
 ) {
     val percent: Int?
         get() = totalBytes?.takeIf { it > 0 }

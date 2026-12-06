@@ -220,4 +220,39 @@ class BuiltinOverlayTest {
         assertEquals("light\nlight\n", fs.readText("$root/data/toys-appearance.txt"))
     }
 
+    @Test fun `cleans up legacy CesiumAndroidApi dll when deploying mobile api`() {
+        val fs = InMemoryLoaderFs()
+        fs.files["$root/sdk/CesiumLoader.SDK.dll"] = byteArrayOf(9)
+        fs.files["$root/${BuiltinOverlay.LEGACY_API_DLL}"] = byteArrayOf(99)
+        val outcome = overlay(fs).install(root, ThemeMode.DARK, true)
+        assertTrue(outcome.cleanedLegacyApi)
+        assertFalse(outcome.overlayDisabled)
+        assertFalse(fs.exists("$root/${BuiltinOverlay.LEGACY_API_DLL}"))
+        assertArrayEquals(byteArrayOf(1, 2), fs.files["$root/CesiumLoader.Mobile.API.dll"])
+    }
+
+    @Test fun `duplicate overlay in both mods and disabled_mods resolves to enabled`() {
+        val fs = InMemoryLoaderFs()
+        fs.files["$root/sdk/CesiumLoader.SDK.dll"] = byteArrayOf(9)
+        fs.files["$root/mods/$id/$id.dll"] = byteArrayOf(7)
+        fs.files["$root/disabled_mods/$id/$id.dll"] = byteArrayOf(8)
+        val outcome = overlay(fs).install(root, ThemeMode.SYSTEM, false)
+        assertFalse(outcome.overlayDisabled)
+        assertArrayEquals(byteArrayOf(3, 4), fs.files["$root/mods/$id/$id.dll"])
+        assertFalse(fs.exists("$root/disabled_mods/$id/$id.dll"))
+        assertEquals(BuiltinOverlay.State.ENABLED, overlay(fs).state(root))
+    }
+
+    @Test fun `state and enableOverlay reflect and restore disabled overlay`() {
+        val fs = InMemoryLoaderFs()
+        val sut = overlay(fs)
+        assertEquals(BuiltinOverlay.State.MISSING, sut.state(root))
+        fs.files["$root/disabled_mods/$id/$id.dll"] = byteArrayOf(3, 4)
+        assertEquals(BuiltinOverlay.State.DISABLED, sut.state(root))
+        sut.enableOverlay(root)
+        assertEquals(BuiltinOverlay.State.ENABLED, sut.state(root))
+        assertTrue(fs.exists("$root/mods/$id/$id.dll"))
+        assertFalse(fs.exists("$root/disabled_mods/$id/$id.dll"))
+    }
+
 }

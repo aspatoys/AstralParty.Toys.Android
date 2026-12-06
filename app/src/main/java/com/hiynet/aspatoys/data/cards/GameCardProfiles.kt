@@ -56,12 +56,18 @@ class GameCardProfiles(
 
     private fun installRuntime(root: String) {
         val relative = "cesium/mods/CardSkinMod"
-        require(listAssets(relative).contains("CardSkinMod.dll")) { "安装包缺少卡面模组，请更新应用。" }
+        val hasBundled = listAssets(relative).contains("CardSkinMod.dll")
         val active = "$root/mods/CardSkinMod"
         val disabled = "$root/disabled_mods/CardSkinMod"
         require(!fs.exists(active) || !fs.exists(disabled)) { "启用和停用目录中同时存在 CardSkinMod，请先在模组页整理。" }
         // Applying a card scheme explicitly enables its runtime. Unrelated mods are never moved.
         if (!fs.exists(active) && fs.exists(disabled)) fs.move(disabled, active)
+        if (!hasBundled) {
+            require(fs.exists("$active/CardSkinMod.dll")) {
+                "当前加载器已改用 Content Patcher（未内置旧版 CardSkinMod）。请在「Content Patcher」中一键转换此旧卡面方案，或先自行安装旧版 CardSkinMod。"
+            }
+            return
+        }
         fs.makeDirectories(active)
         fun copyTree(source: String, target: String) {
             fs.makeDirectories(target)

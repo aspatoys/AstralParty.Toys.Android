@@ -109,6 +109,18 @@ class AppSettings(context: Context) {
             prefs.edit().putString(KeyGamePackage, value).apply()
         }
 
+    /** 市场多线程下载并发数（1–16，默认 6）。 */
+    var downloadThreads: Int
+        get() = prefs.getInt(KeyDownloadThreads, com.hiynet.aspatoys.data.market.RangeDownloader.DefaultThreads)
+            .coerceIn(com.hiynet.aspatoys.data.market.RangeDownloader.MinThreads, com.hiynet.aspatoys.data.market.RangeDownloader.MaxThreads)
+        set(value) {
+            val clamped = value.coerceIn(
+                com.hiynet.aspatoys.data.market.RangeDownloader.MinThreads,
+                com.hiynet.aspatoys.data.market.RangeDownloader.MaxThreads,
+            )
+            prefs.edit().putInt(KeyDownloadThreads, clamped).apply()
+        }
+
     var forceChannelCompatibility: Boolean
         get() = prefs.getBoolean(KeyForceChannelCompatibility, true)
         set(value) { prefs.edit().putBoolean(KeyForceChannelCompatibility, value).apply() }
@@ -208,6 +220,7 @@ class AppSettings(context: Context) {
         private const val KeyOnboardingCompleted = "onboarding.completed"
         private const val KeyLoaderRoot = "paths.loaderRoot"
         private const val KeyDownloads = "paths.downloads"
+        private const val KeyDownloadThreads = "market.downloadThreads"
 
         /** 系统语言 → 市场接口支持的四种语言标签。 */
         fun resolveLanguage(tag: String): String {
