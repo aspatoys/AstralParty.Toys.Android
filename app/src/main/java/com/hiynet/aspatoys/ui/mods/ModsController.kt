@@ -107,8 +107,8 @@ class ModsController(
     var message by mutableStateOf<String?>(null)
         private set
 
-    /** 是否已有「所有文件访问权限」——没有时市场下载仍可用，但读不了加载器目录。 */
-    var allFilesAccess by mutableStateOf(StorageAccess.hasAllFilesAccess(context))
+    /** 工具箱进程能否直接访问共享存储。 */
+    var storageAccessGranted by mutableStateOf(StorageAccess.hasAccess(context))
         private set
 
     /** 加载器根目录的可读/可写状态。 */
@@ -175,7 +175,7 @@ class ModsController(
         loaderRootPath = container.settings.loaderRootPath
         gamePackage = container.settings.gamePackage
         downloadsPath = container.settings.downloadsDir.path
-        allFilesAccess = StorageAccess.hasAllFilesAccess(context)
+        storageAccessGranted = StorageAccess.hasAccess(context)
         val loaderRoot = container.settings.loaderRoot
         loaderRootAccess = withContext(Dispatchers.IO) { StorageAccess.describe(loaderRoot) }
 
@@ -195,17 +195,12 @@ class ModsController(
     /** 只重新检测存储权限与目录可读性（从系统设置授权回来后点一下）。 */
     fun refreshAccess() {
         scope.launch {
-            allFilesAccess = StorageAccess.hasAllFilesAccess(context)
+            storageAccessGranted = StorageAccess.hasAccess(context)
             loaderRootAccess = withContext(Dispatchers.IO) {
                 StorageAccess.describe(container.settings.loaderRoot)
             }
-            if (allFilesAccess) refresh()
+            if (storageAccessGranted) refresh()
         }
-    }
-
-    /** 跳到系统的「所有文件访问权限」页面。 */
-    fun requestStorageAccess() {
-        StorageAccess.openAllFilesAccessSettings(context)
     }
 
     fun reloadWorkspace() {

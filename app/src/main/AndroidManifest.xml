@@ -9,9 +9,11 @@
 
     <!--
       安卓版 CesiumLoader 的模组位于 /sdcard/CesiumLoader/mods，
-      App 要读写加载器目录（下载安装、更新、停用）就必须拿到「所有文件访问权限」。
+      Android 9、10 使用旧版存储权限，Android 11 及以上使用「所有文件访问权限」。
       没授权时市场仍可浏览与下载，只是写不进加载器目录。
     -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
@@ -38,6 +40,7 @@
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="${appLabel}"
+        android:requestLegacyExternalStorage="true"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.AstralPartyToys">

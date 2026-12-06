@@ -1,30 +1,42 @@
 package com.hiynet.aspatoys.data.settings
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import java.io.File
 
 /**
- * 真机存储访问：安卓版 CesiumLoader 的模组在 `/sdcard/CesiumLoader/mods`，
- * App 要读写那里就必须拿到「所有文件访问权限」（MANAGE_EXTERNAL_STORAGE）。
- *
- * 这里只做判断和跳转，不替用户点确认；没授权时界面提示，模组目录按「只读/不可用」处理。
+ * 判断工具箱进程能否直接读写共享存储中的加载器目录。
  */
 object StorageAccess {
-    /** 是否已获得所有文件访问权限（API 30+ 才有这个概念）。 */
-    fun hasAllFilesAccess(context: Context): Boolean =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+    val usesLegacyPermissions: Boolean get() = Build.VERSION.SDK_INT < Build.VERSION_CODES.R
+
+    val permissionLabel: String get() = if (usesLegacyPermissions) "存储读写权限" else "所有文件访问权限"
+
+    private val legacyPermissions = listOf(
+        Manifest.permission.READ_EXTERNAL_STORAGE,
+        Manifest.permission.WRITE_EXTERNAL_STORAGE,
+    )
+
+    fun missingLegacyPermissions(context: Context): List<String> = legacyPermissions.filter {
+        ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+    }
+
+    fun hasAccess(context: Context): Boolean =
+        if (!usesLegacyPermissions) {
             try {
                 Environment.isExternalStorageManager()
             } catch (_: Exception) {
                 false
             }
         } else {
-            true
+            missingLegacyPermissions(context).isEmpty()
         }
 
     /** 跳到系统的「所有文件访问权限」页面，让用户自己授权。 */

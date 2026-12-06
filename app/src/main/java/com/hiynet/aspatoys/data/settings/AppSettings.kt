@@ -17,7 +17,7 @@ import java.util.Locale
  * - [downloadsDir]：市场下载与本地包暂存处；
  * - [coverCacheDir]：市场封面缓存（可随时删）。
  *
- * 读写真机 `/sdcard` 需要「所有文件访问权限」（[StorageAccess]），没授权时页面会提示。
+ * 读写共享存储中的目录需要对应系统版本的存储权限（[StorageAccess]）。
  *
  * 注：这里写作 `/sdcard/CesiumLoader`，对应 [Environment.getExternalStorageDirectory]
  * （即 `/storage/emulated/0/CesiumLoader`），两者是同一位置。
