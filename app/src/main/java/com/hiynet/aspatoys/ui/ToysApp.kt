@@ -73,6 +73,7 @@ import com.hiynet.aspatoys.ui.mods.ModsScreen
 import com.hiynet.aspatoys.ui.customize.AudioController
 import com.hiynet.aspatoys.ui.customize.CardCustomizationController
 import com.hiynet.aspatoys.ui.customize.CharacterController
+import com.hiynet.aspatoys.ui.customize.ContentPatcherController
 import com.hiynet.aspatoys.ui.customize.SkinChanceController
 import com.hiynet.aspatoys.ui.customize.CustomizeScreen
 import com.hiynet.aspatoys.ui.customize.HomeBackgroundController
@@ -110,6 +111,7 @@ fun ToysApp() {
     val market = remember { MarketController(container, scope) }
     val mods = remember { ModsController(container, scope, appContext) }
     val cards = remember { CardCustomizationController(container, scope, appContext) }
+    val contentPatcher = remember { ContentPatcherController(container, scope, appContext, cards.store) }
     val homeBackground = remember { HomeBackgroundController(container, scope, appContext) }
     val audio = remember { AudioController(container, scope, appContext) }
     val skinChance = remember { SkinChanceController(container, scope, appContext) }
@@ -190,6 +192,7 @@ fun ToysApp() {
                                     destination = destination,
                                     market = market,
                                     mods = mods,
+                                    contentPatcher = contentPatcher,
                                     cards = cards,
                                     homeBackground = homeBackground,
                                     audio = audio,
@@ -222,6 +225,7 @@ fun ToysApp() {
                                 destination = destination,
                                 market = market,
                                 mods = mods,
+                                contentPatcher = contentPatcher,
                                 cards = cards,
                                 homeBackground = homeBackground,
                                 audio = audio,
@@ -268,6 +272,7 @@ private fun DestinationContent(
     destination: Destination,
     market: MarketController,
     mods: ModsController,
+    contentPatcher: ContentPatcherController,
     cards: CardCustomizationController,
     homeBackground: HomeBackgroundController,
     audio: AudioController,
@@ -304,6 +309,7 @@ private fun DestinationContent(
                 Destination.CUSTOMIZE -> CustomizeScreen(
                     gamePackage = container.settings.gamePackage,
                     loaderRoot = container.settings.loaderRootPath,
+                    contentPatcher = contentPatcher,
                     cards = cards,
                     homeBackground = homeBackground,
                     audio = audio,
