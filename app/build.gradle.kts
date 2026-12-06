@@ -19,7 +19,7 @@ android {
     defaultConfig {
         applicationId = "com.hiynet.aspatoys"
         manifestPlaceholders["appLabel"] = "@string/app_name"
-        minSdk = 31
+        minSdk = 28
         targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersionName

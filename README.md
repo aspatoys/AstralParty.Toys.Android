@@ -31,11 +31,11 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 从 [Releases](https://github.com/higashitaniyume/AstralParty.Toys.Android/releases/latest) 下载最新 APK。
 
 **系统要求**：
-- Android 10 或更新版本
+- Android 9（API 28）或更新版本
 - 设备已获取 ROOT 权限，**或** 已安装 [Shizuku](https://shizuku.rikka.app/) 并授予权限
 - 已安装 Astral Party 游戏 v3.3.0+（包名：`com.feimo.astralparty`）
 
-> **首次使用**：安装 APK 后首次启动时需要授予必要权限，建议允许通知、文件访问等权限以获得最佳体验。
+> **存储授权**：如需直接读写共享存储中的模组目录，在「设置 → 目录与存储」授权。Android 9、10 使用存储读写权限，Android 11 及以上使用「所有文件访问权限」。
 
 ## 功能
 

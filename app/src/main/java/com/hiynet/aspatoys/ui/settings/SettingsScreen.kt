@@ -70,6 +70,7 @@ import com.hiynet.aspatoys.data.settings.StorageAccess
 import com.hiynet.aspatoys.data.settings.ThemeMode
 import com.hiynet.aspatoys.ui.components.Pill
 import com.hiynet.aspatoys.ui.components.Snackbars
+import com.hiynet.aspatoys.ui.components.rememberStoragePermissionRequest
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import com.hiynet.aspatoys.ui.theme.ToysPageHeading
 import com.hiynet.aspatoys.ui.theme.ToysSection
@@ -108,7 +109,7 @@ fun SettingsScreen(
     var currentSection by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
     val selectedTheme by rememberThemeMode(settings)
     val context = LocalContext.current
-    var accessGranted by remember { mutableStateOf(StorageAccess.hasAllFilesAccess(context)) }
+    var accessGranted by remember { mutableStateOf(StorageAccess.hasAccess(context)) }
 
     AnimatedContent(
         targetState = currentSection,
@@ -485,28 +486,31 @@ private fun SettingsDetailView(
                 var downloadsDraft by remember(settings.downloadsPath) { mutableStateOf(settings.downloadsPath) }
                 var notice by remember { mutableStateOf<String?>(null) }
 
+                fun refreshAccess() {
+                    val granted = StorageAccess.hasAccess(context)
+                    onAccessChanged(granted)
+                    notice = if (granted) "已获取${StorageAccess.permissionLabel}。" else "仍未检测到授权。"
+                }
+                val requestStoragePermission = rememberStoragePermissionRequest(::refreshAccess)
+
                 ToysSection("存储权限") {
                     Text(
-                        "读写 /sdcard 需要「所有文件访问权限」；若未授权，市场仍可下载，但无法直接操作已安装模组。",
+                        "直接读写共享存储中的模组目录需要「${StorageAccess.permissionLabel}」。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        "存储访问状态：${if (accessGranted) "已授权" else "未授权（无法访问 /sdcard）"}",
+                        "存储访问状态：${if (accessGranted) "已授权" else "未授权"}",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        OutlinedButton(onClick = { StorageAccess.openAllFilesAccessSettings(context) }) {
+                        OutlinedButton(onClick = requestStoragePermission) {
                             Text("去授权")
                         }
-                        OutlinedButton(onClick = {
-                            val granted = StorageAccess.hasAllFilesAccess(context)
-                            onAccessChanged(granted)
-                            notice = if (granted) "已获取所有文件访问权限。" else "仍未检测到授权。"
-                        }) {
+                        OutlinedButton(onClick = ::refreshAccess) {
                             Text("重新检测")
                         }
                     }

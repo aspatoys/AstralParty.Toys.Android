@@ -71,6 +71,7 @@ import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.apps.InstalledAppRepository
 import com.hiynet.aspatoys.data.mods.ModEntry
 import com.hiynet.aspatoys.data.mods.ModIssue
+import com.hiynet.aspatoys.data.settings.StorageAccess
 import com.hiynet.aspatoys.ui.components.EmphasisButton
 import com.hiynet.aspatoys.ui.components.MessageBanner
 import com.hiynet.aspatoys.ui.components.Operations
@@ -78,6 +79,7 @@ import com.hiynet.aspatoys.ui.components.PackageReportContent
 import com.hiynet.aspatoys.ui.components.Pill
 import com.hiynet.aspatoys.ui.components.SkeletonList
 import com.hiynet.aspatoys.ui.components.TargetChip
+import com.hiynet.aspatoys.ui.components.rememberStoragePermissionRequest
 import com.hiynet.aspatoys.ui.format.Formats
 import com.hiynet.cesiumloader.core.AndroidPaths
 import com.hiynet.aspatoys.ui.theme.ToysMotion
@@ -109,6 +111,7 @@ fun ModsScreen(
     val pickZip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) controller.checkContentUri(uri)
     }
+    val requestStoragePermission = rememberStoragePermissionRequest(controller::refreshAccess)
 
     // 进页面时按需扫一次：数据没变（比如只是切了个 tab）就不重扫，
     // 市场刚装完模组则因为数据版本变了而自动重扫。
@@ -234,12 +237,11 @@ fun ModsScreen(
                     }
                 }
 
-                // 「所有文件访问权限」只是没有 Shizuku / Root 时的退路，而且读不了 Android/data 里的默认目录；
-                // 只有加载器目录被改到了别处、又没授权时，它才真的有用。
-                if (scanned && !authorized && !controller.allFilesAccess &&
+                // Android 11+ 的所有文件访问权限仍受 Android/data 的目录限制。
+                val canGrantDirectAccess = StorageAccess.usesLegacyPermissions ||
                     !controller.loaderRootPath.contains("/Android/data/")
-                ) {
-                    item { StorageAccessCard(controller) }
+                if (scanned && !authorized && !controller.storageAccessGranted && canGrantDirectAccess) {
+                    item { StorageAccessCard(requestStoragePermission, controller::refreshAccess) }
                 }
 
                 item {
@@ -461,12 +463,8 @@ private fun ReadinessStep(
     }
 }
 
-/**
- * 加载器目录被改到了游戏私有目录以外、又没有 Shizuku / Root 时的提示：
- * 这时只能直接按文件读写，需要「所有文件访问权限」。
- */
 @Composable
-private fun StorageAccessCard(controller: ModsController) {
+private fun StorageAccessCard(requestAccess: () -> Unit, refreshAccess: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -475,22 +473,21 @@ private fun StorageAccessCard(controller: ModsController) {
             .padding(14.dp),
     ) {
         Text(
-            "需要「所有文件访问权限」",
+            "需要「${StorageAccess.permissionLabel}」",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onErrorContainer,
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            "加载器目录被改到了游戏私有目录以外。没有 Shizuku / Root 时，要有这个权限才能直接读写它；" +
-                "授权 Shizuku 或 Root 后就不需要了。",
+            "授权后可直接读写共享存储中的加载器目录。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onErrorContainer,
         )
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = controller::requestStorageAccess) { Text("去授权") }
-            OutlinedButton(onClick = controller::refreshAccess) { Text("已授权，重新检测") }
+            Button(onClick = requestAccess) { Text("去授权") }
+            OutlinedButton(onClick = refreshAccess) { Text("已授权，重新检测") }
         }
     }
 }
