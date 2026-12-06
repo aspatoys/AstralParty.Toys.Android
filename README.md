@@ -12,7 +12,7 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 
 [![Release](https://img.shields.io/github/v/release/higashitaniyume/AstralParty.Toys.Android?include_prereleases&style=flat-square&label=release)](https://github.com/higashitaniyume/AstralParty.Toys.Android/releases)
 [![Release CI](https://img.shields.io/github/actions/workflow/status/higashitaniyume/AstralParty.Toys.Android/build-apk.yml?style=flat-square&label=Release%20CI)](https://github.com/higashitaniyume/AstralParty.Toys.Android/actions/workflows/build-apk.yml)
-[![Platform](https://img.shields.io/badge/platform-Android%2010+-3DDC84?style=flat-square)](#安装)
+[![Platform](https://img.shields.io/badge/platform-Android%209+-3DDC84?style=flat-square)](#安装)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-555?style=flat-square)](LICENSE)
 
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
@@ -31,7 +31,7 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 从 [Releases](https://github.com/higashitaniyume/AstralParty.Toys.Android/releases/latest) 下载最新 APK。
 
 **系统要求**：
-- Android 12 或更新版本
+- 最低可安装系统：Android 9（API 28）或更新版本
 - 设备已获取 ROOT 权限，**或** 已安装 [Shizuku](https://shizuku.rikka.app/) 并授予权限
 - 已安装 Astral Party 游戏 v3.3.0+（包名：`com.feimo.astralparty`）
 
