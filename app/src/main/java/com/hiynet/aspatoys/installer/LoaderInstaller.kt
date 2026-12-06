@@ -105,6 +105,8 @@ class LoaderInstaller(
 
         private val HookAscii = "CesiumLoader".toByteArray(Charsets.US_ASCII)
         private val HookUtf16 = "CesiumLoader".toByteArray(Charsets.UTF_16LE)
+        private val AssetHooksAscii = "__CesiumAssetHooks".toByteArray(Charsets.US_ASCII)
+        private val AssetHooksUtf16 = "__CesiumAssetHooks".toByteArray(Charsets.UTF_16LE)
 
         /**
          * 缓存包里的热更程序集是否带加载器入口：true = 带，false = 干净，null = 包读不懂。
@@ -115,6 +117,21 @@ class LoaderInstaller(
             container.nodes.any { node ->
                 val data = container.readNode(node)
                 indexOf(data, HookAscii) >= 0 || indexOf(data, HookUtf16) >= 0
+            }
+        }.getOrNull()
+
+        /** 按 `(bundlePath, sha256)` 缓存资源钩子检测结果，避免 Content Patcher 页面重复解压 18 MB 缓存包。 */
+        private val assetHooksCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+        /**
+         * 缓存包里的热更程序集是否已织入 `__CesiumAssetHooks`（Content Patcher 贴图/音频/视频钩子）：
+         * true = 已织入，false = 未织入，null = 包读不懂。
+         */
+        internal fun assetHooksState(bundle: ByteArray): Boolean? = runCatching {
+            val container = UnityFs.parse(bundle)
+            container.nodes.any { node ->
+                val data = container.readNode(node)
+                indexOf(data, AssetHooksAscii) >= 0 || indexOf(data, AssetHooksUtf16) >= 0
             }
         }.getOrNull()
 
@@ -166,6 +183,8 @@ class LoaderInstaller(
         val cacheState: String = "未检测",
         /** 加载器文件属主有问题时的说明（游戏会读不到，表现为「装了但没模组」）。 */
         val ownershipWarning: String? = null,
+        val overlayState: BuiltinOverlay.State? = null,
+        val legacyBootstrapFound: Boolean = false,
     )
 
     private val isChannel = gamePackage != GAME_PACKAGE
@@ -184,8 +203,31 @@ class LoaderInstaller(
             if (isChannel || force) channelCompatibility.patch(input, force, log)
             else editAssembly(input)
         }
-        LoaderBundleTransaction(workDir, bundleIo, { originalPayload }, ::patchBundle, ::deployPayload,
-            ORIGINAL_SHA256, PATCHED_SHA256, editor::patch, useLegacyProfile = !isChannel)
+        LoaderBundleTransaction(
+            workDir, bundleIo, { originalPayload }, ::patchBundle, ::deployPayload,
+            ORIGINAL_SHA256, PATCHED_SHA256, editor::patch,
+            useLegacyProfile = !isChannel,
+            needsBundleUpgrade = { assetHooksState(it) == false },
+            allowInPlaceUpgrade = { hookState(it) == true && assetHooksState(it) == false },
+        )
+    }
+
+    /**
+     * 检查当前游戏最新热更缓存包是否已织入 `__CesiumAssetHooks`：
+     * - `true`：已织入，Content Patcher 的贴图/音效/视频钩子可用；
+     * - `false`：未织入（原版包或旧版加载器注入包），需在加载器页重新安装/补织；
+     * - `null`：尚未授权或找不到缓存包。
+     */
+    fun hasAssetHooks(): Boolean? {
+        if (!serviceAvailable() || !permissionGranted()) return null
+        val path = runCatching { resolveBundle() }.getOrNull() ?: return null
+        val sha = runCatching { bundleIo.hash(path) }.getOrNull() ?: return null
+        val cacheKey = "$path#$sha"
+        assetHooksCache[cacheKey]?.let { return it }
+        val bytes = runCatching { bundleIo.read(path) }.getOrNull() ?: return null
+        val state = assetHooksState(bytes) ?: return null
+        assetHooksCache[cacheKey] = state
+        return state
     }
 
     // ---------------------------------------------------------------- 状态
@@ -240,6 +282,10 @@ class LoaderInstaller(
                 if (!ready) null
                 else owner.verify(listOf(path, loaderRoot, "$loaderRoot/logs", bootstrapPath, "$loaderRoot/sdk/CesiumLoader.SDK.dll"))
             },
+            overlayState = runCatching { BuiltinOverlay(context, loaderFs).state(loaderRoot) }.getOrNull(),
+            legacyBootstrapFound = runCatching {
+                loaderFs.exists("$loaderRoot/${com.hiynet.aspatoys.data.updates.ManagedLoaderUpdate.LEGACY_BOOTSTRAP_RELATIVE}")
+            }.getOrDefault(false),
         )
     }
 
@@ -392,6 +438,12 @@ class LoaderInstaller(
         return status()
     }
 
+    /** Re-enable a disabled built-in overlay mod directly from the Loader screen. */
+    fun enableOverlay(log: (String) -> Unit): Status {
+        BuiltinOverlay(context, loaderFs).enableOverlay(loaderRoot, log)
+        return status()
+    }
+
     private fun installOverlayAt(root: String, log: (String) -> Unit) {
         val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         BuiltinOverlay(context, loaderFs).install(root, AppSettings(context).themeMode, dark, log) {
@@ -426,7 +478,7 @@ class LoaderInstaller(
 
     private fun deployPayload(log: (String) -> Unit) {
         ShizukuShell.exec(
-            "mkdir -p " + listOf("mods", "logs", "data", "disabled_mods", "skins", "sdk", "bootstrap")
+            "mkdir -p " + listOf("mods", "logs", "data", "disabled_mods", "skins", "content-packs", "sdk", "bootstrap")
                 .joinToString(" ") { ShizukuShell.quote("$loaderRoot/$it") },
         )
         // Repair old trees before deploying; later writes also verify each new inode.
@@ -439,9 +491,20 @@ class LoaderInstaller(
             pushAsset(asset, relative)
             log("$relative  ${File(workDir, relative).length()} B")
         }
+        val legacyBootstrap = "$loaderRoot/${com.hiynet.aspatoys.data.updates.ManagedLoaderUpdate.LEGACY_BOOTSTRAP_RELATIVE}"
+        if (loaderFs.exists(legacyBootstrap)) {
+            runCatching { loaderFs.delete(legacyBootstrap) }
+                .onSuccess { log("已清理旧版引导残留 ${com.hiynet.aspatoys.data.updates.ManagedLoaderUpdate.LEGACY_BOOTSTRAP_RELATIVE}") }
+        }
 
         deployBuiltInMods(log)
         installOverlayAt(loaderRoot, log)
+        com.hiynet.aspatoys.data.loader.LegacyModMigration.transitionToContentPatcher(
+            fs = loaderFs,
+            root = loaderRoot,
+            enableContentPatcher = false,
+            log = log,
+        )
         writeInstalledIndex(log)
         adoptOwnership(log)
     }

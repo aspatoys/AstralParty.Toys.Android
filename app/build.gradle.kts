@@ -177,6 +177,8 @@ val syncLoaderAssets = tasks.register("syncLoaderAssets") {
         if (overlayAssets.isDirectory) {
             overlayAssets.copyRecursively(assetsCesium, overwrite = true)
         }
+        // 清理 v1.5.0 改名前残留的旧接口文件名，防止误打包进 APK。
+        File(assetsCesium, "CesiumAndroidApi.dll").takeIf { it.exists() }?.delete()
         val buildModsHint = "先运行 python mods/build.py --refs <游戏引用程序集目录>（详见 mods/README.md）"
         require(File(assetsCesium, "CesiumLoader.Mobile.API.dll").isFile &&
             File(assetsCesium, "mods/CesiumOverlayMod/CesiumOverlayMod.dll").isFile &&
