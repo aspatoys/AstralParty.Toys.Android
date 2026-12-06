@@ -12,7 +12,7 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 
 [![Release](https://img.shields.io/github/v/release/higashitaniyume/AstralParty.Toys.Android?include_prereleases&style=flat-square&label=release)](https://github.com/higashitaniyume/AstralParty.Toys.Android/releases)
 [![Release CI](https://img.shields.io/github/actions/workflow/status/higashitaniyume/AstralParty.Toys.Android/build-apk.yml?style=flat-square&label=Release%20CI)](https://github.com/higashitaniyume/AstralParty.Toys.Android/actions/workflows/build-apk.yml)
-[![Platform](https://img.shields.io/badge/platform-Android%2010+-3DDC84?style=flat-square)](#安装)
+[![Platform](https://img.shields.io/badge/platform-Android%209+-3DDC84?style=flat-square)](#安装)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-555?style=flat-square)](LICENSE)
 
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
@@ -31,11 +31,12 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 从 [Releases](https://github.com/higashitaniyume/AstralParty.Toys.Android/releases/latest) 下载最新 APK。
 
 **系统要求**：
-- Android 9（API 28）或更新版本
+- 最低可安装系统：Android 9（API 28）或更新版本
 - 设备已获取 ROOT 权限，**或** 已安装 [Shizuku](https://shizuku.rikka.app/) 并授予权限
 - 已安装 Astral Party 游戏 v3.3.0+（包名：`com.feimo.astralparty`）
+- **系统 WebView**：加载器安装和 Windows 资源 MOD 转换依赖系统当前实际选中的 WebView 实现。已知 WebView 版本 83 无法运行现有模块，执行时可能表现为 120 秒超时。请在系统「开发者选项 → WebView 实现」中查看当前选中的组件，并将该组件更新至设备允许的最新版本。
 
-> **存储授权**：如需直接读写共享存储中的模组目录，在「设置 → 目录与存储」授权。Android 9、10 使用存储读写权限，Android 11 及以上使用「所有文件访问权限」。
+> **存储授权**：如需直接读写共享存储中的模组目录，在「设置 → 目录与存储」授权。Android 9、10 依赖存储读写权限，Android 11 及以上使用「所有文件访问权限」。
 
 ## 功能
 
@@ -183,6 +184,9 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 
 **问题**：MOD 下载失败或显示 SHA-256 校验错误
 - **解决**：检查网络连接；尝试切换市场地址（设置 → 市场）；清除应用缓存后重试
+
+**问题**：安装加载器或转换 Windows 资源 MOD 时卡住，或表现为 120 秒超时
+- **解决**：这两项功能依赖系统当前实际选中的 WebView 实现，WebView 版本 83 无法运行现有模块。请进入系统「开发者选项 → WebView 实现」检查当前生效的 WebView 组件，并将其更新至设备允许的最新版本后重试
 
 运行日志保存在应用数据目录，遇到问题时可导出日志反馈。
 
