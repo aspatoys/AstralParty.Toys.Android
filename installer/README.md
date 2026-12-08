@@ -43,6 +43,6 @@ python loader/tools/CacheAssemblyPatcher/build-assets.py --output app/src/main/a
 如果基准替换后出现登录或运行异常，可禁用加载器恢复该渠道原包。
 
 ```powershell
-gh release download v0.5.0 --repo Aperfish/CesiumLoader-Android-Direct --pattern CesiumLoader-Android-ModPack-0.5.0.apk --dir channel-reference
-python installer/prepare-channel-references.py --apk channel-reference/CesiumLoader-Android-ModPack-0.5.0.apk
+gh release download v1.8.5 --repo aspatoys/AstralParty.Toys.Android --pattern aspatoys-1.8.5.apk --dir channel-reference
+python installer/prepare-channel-references.py --release-apk channel-reference/aspatoys-1.8.5.apk
 ```

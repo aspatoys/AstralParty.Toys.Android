@@ -27,6 +27,7 @@ class LoaderBundleTransaction(
     private val useLegacyProfile: Boolean = true,
     private val needsBundleUpgrade: (ByteArray) -> Boolean = { false },
     private val allowInPlaceUpgrade: (ByteArray) -> Boolean = { false },
+    private val verifiedOriginalHashes: Set<String> = emptySet(),
 ) {
     enum class State { ORIGINAL, INSTALLED, UNKNOWN }
 
@@ -38,6 +39,7 @@ class LoaderBundleTransaction(
         return when {
             useLegacyProfile && value == originalSha256 -> State.ORIGINAL
             useLegacyProfile && value == patchedSha256 -> State.INSTALLED
+            value != null && value in verifiedOriginalHashes -> State.ORIGINAL
             remote == null || value == null -> State.UNKNOWN
             recordedOriginal(remote, value) != null -> State.INSTALLED
             knownOriginal(remote, value) -> State.ORIGINAL

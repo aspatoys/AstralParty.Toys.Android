@@ -46,9 +46,11 @@ class LoaderInstaller(
         const val BUNDLE_KEY = "4da1f23c112208b0f8df2a1327b4e4ce"
         const val ASSEMBLY = "AstralParty.Runtime.dll"
 
-        /** 当前游戏热更版本的原包指纹（未注入过）。 */
+        /** 旧版 3.3.0-1.0.0 的原包及内置恢复对应指纹。 */
         const val ORIGINAL_SHA256 = "77da946bf7d331351a93ff16707aab426f534b7577a771f21267478b7bc70c87"
         const val PATCHED_SHA256 = "37fc6d8576529a501c9a3aa0bef25ad70ad13881c0b811f9d245d434eac57991"
+        /** 官服 3.3.0-2.0.0 原版缓存，用本机编辑器处理并独立备份。 */
+        private const val HOT_UPDATE_2_0_0_SHA256 = "50b19244b64c1087465eb7af9533fe7a12788787cc800add91216ca9a3664641"
         const val ORIGINAL_ASSET = "cesium/recovery/original.bundle"
 
         /** 随包注入产物的指纹，防止 assets 被换掉。 */
@@ -209,6 +211,7 @@ class LoaderInstaller(
             useLegacyProfile = !isChannel,
             needsBundleUpgrade = { assetHooksState(it) == false },
             allowInPlaceUpgrade = { hookState(it) == true && assetHooksState(it) == false },
+            verifiedOriginalHashes = if (isChannel) emptySet() else setOf(HOT_UPDATE_2_0_0_SHA256),
         )
     }
 

@@ -4,6 +4,7 @@ import com.hiynet.cesiumloader.core.unity.SerializedRuntimeAsset
 import com.hiynet.cesiumloader.core.unity.UnityFs
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -39,12 +40,15 @@ class AdaptiveCacheTest {
         }
         val outputDll = System.getenv("CESIUM_ADAPTIVE_PATCHED_DLL")?.let { File(it).readBytes() }
         val editor = CurrentCacheEditor { input -> outputDll ?: (input + byteArrayOf(1, 2, 3, 4, 5)) }
+        val originalSha = io.hash(remote)
         val transaction = LoaderBundleTransaction(
             temporary.root, io, { legacy }, { _, _ -> error("legacy patcher") }, {},
             LoaderInstaller.ORIGINAL_SHA256, LoaderInstaller.PATCHED_SHA256, editor::patch,
+            verifiedOriginalHashes = setOf(originalSha),
         )
-        val originalSha = io.hash(remote)
         assertNotEquals(LoaderInstaller.ORIGINAL_SHA256, originalSha)
+        assertEquals(LoaderBundleTransaction.State.ORIGINAL, transaction.classify(originalSha, remote))
+        assertFalse(transaction.backupAvailable(originalSha, remote))
         transaction.install(remote)
         assertEquals(LoaderBundleTransaction.State.INSTALLED, transaction.classify(io.hash(remote), remote))
         assertTrue(transaction.backupAvailable(io.hash(remote), remote))
