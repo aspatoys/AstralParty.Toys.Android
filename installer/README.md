@@ -25,13 +25,12 @@ python installer/prepare-recovery.py --download
 资源写入已忽略的 `app/src/main/assets/cesium/recovery/original.bundle`，不把游戏二进制提交到源码库。
 Gradle 同步载荷时会复核该文件，缺失或指纹不符不能构建可交付 APK。
 
-## 构建本地缓存编辑器
+## 构建本地原生运行时（`AspaToys.Runtime`）
 
-安装 .NET 8 SDK 后运行下面的命令。构建会下载并校验固定版本的 WebAssembly 运行时。
-设备上编辑时使用 Android System WebView 和 APK 内置资源，可离线运行。
+安装 .NET 11 SDK 与 Android NDK（r28 及以上）后运行下面的命令。构建会通过 NativeAOT 交叉编译出 `libaspatoysrt.so`（ARM64 ELF，16 KB 页对齐），在设备上离线完成热更程序集注入与 Windows 资源包转换，不依赖系统 WebView。
 
 ```powershell
-python loader/tools/CacheAssemblyPatcher/build-assets.py --output app/src/main/assets/cesium/patcher
+python runtime/build-runtime.py --abi arm64-v8a --out app/src/main/jniLibs
 ```
 
 ## 渠道服资源

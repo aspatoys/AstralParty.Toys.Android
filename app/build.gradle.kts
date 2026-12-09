@@ -24,7 +24,20 @@ android {
         versionCode = appVersionCode
         versionName = appVersionName
 
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    packaging {
+        jniLibs {
+            // 需解压到只读 nativeLibraryDir，以便在 targetSdk 37 (W^X) 下直接执行 libaspatoysrt.so。
+            useLegacyPackaging = true
+            // NativeAOT 阶段已通过 llvm-objcopy 剥离符号，避免 AGP 重复 strip 告警。
+            keepDebugSymbols += "**/libaspatoysrt.so"
+        }
     }
 
     // 正式包签名：本地/CI 用环境变量注入，不把 keystore 或密码写进仓库。
@@ -212,11 +225,40 @@ val syncLoaderAssets = tasks.register("syncLoaderAssets") {
         require(recoveryHash == "77da946bf7d331351a93ff16707aab426f534b7577a771f21267478b7bc70c87") {
             "离线恢复原包指纹不符，拒绝打包"
         }
-        require(listOf("index.html", "worker.mjs", "mono-config.json", "dotnet.native.wasm", "CacheAssemblyPatcher.dll",
-            "Mono.Cecil.dll", "AssetsTools.NET.dll", "AddressablesTools.dll",
-            "AssetRipper.TextureDecoder.dll").all { File(assetsCesium, "patcher/$it").isFile }) {
-            "缺少本地缓存编辑器：运行 python loader/tools/CacheAssemblyPatcher/build-assets.py --output app/src/main/assets/cesium/patcher"
+        val runtimeBinary = layout.projectDirectory.file("src/main/jniLibs/arm64-v8a/libaspatoysrt.so").asFile
+        require(runtimeBinary.isFile && runtimeBinary.length() >= 64) {
+            "缺少本地原生运行时：运行 python runtime/build-runtime.py --out app/src/main/jniLibs"
         }
+        val elfBytes = runtimeBinary.readBytes()
+        fun u16(off: Int) = (elfBytes[off].toInt() and 0xff) or ((elfBytes[off + 1].toInt() and 0xff) shl 8)
+        fun u32(off: Int) = (elfBytes[off].toInt() and 0xff) or ((elfBytes[off + 1].toInt() and 0xff) shl 8) or
+            ((elfBytes[off + 2].toInt() and 0xff) shl 16) or ((elfBytes[off + 3].toInt() and 0xff) shl 24)
+        fun u64(off: Int) = (u32(off).toLong() and 0xffffffffL) or ((u32(off + 4).toLong() and 0xffffffffL) shl 32)
+        require(
+            elfBytes[0] == 0x7f.toByte() &&
+                elfBytes[1] == 'E'.code.toByte() &&
+                elfBytes[2] == 'L'.code.toByte() &&
+                elfBytes[3] == 'F'.code.toByte() &&
+                elfBytes[4] == 2.toByte() &&
+                elfBytes[5] == 1.toByte() &&
+                u16(18) == 183
+        ) {
+            "libaspatoysrt.so 不是有效的 64 位 ARM64 ELF 二进制"
+        }
+        val phoff = u64(32).toInt()
+        val phentsize = u16(54)
+        val phnum = u16(56)
+        var loadSegments = 0
+        for (i in 0 until phnum) {
+            val base = phoff + i * phentsize
+            if (u32(base) == 1) { // PT_LOAD
+                loadSegments++
+                require(u64(base + 48) >= 0x4000L) {
+                    "libaspatoysrt.so 的 PT_LOAD 段未满足 16 KB 页对齐要求"
+                }
+            }
+        }
+        require(loadSegments > 0) { "libaspatoysrt.so 缺少 PT_LOAD 段" }
         val channel = File(assetsCesium, "channel")
         require(File(channel, "references.json").isFile && channel.listFiles()?.count { it.extension == "dll" } == 4) {
             "缺少渠道基准，请先运行 installer/prepare-channel-references.py"

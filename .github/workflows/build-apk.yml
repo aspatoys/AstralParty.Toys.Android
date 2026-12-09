@@ -30,8 +30,8 @@ env:
   PAYLOAD_TAG: payload
   # 固定随包加载器版本：发行版不能因为上游又发了新版就悄悄换掉 SDK 与内置模组。
   # 要升级加载器时改这里（并单独验证一次），不要依赖"取最新"。
-  LOADER_VERSION: "4.2.0"
-  LOADER_ZIP_SHA256: "a40e86752d0ce62daae219a0698ddc36d3db6f182974a83f1f0c1e18c0d67b6b"
+  LOADER_VERSION: "4.2.4"
+  LOADER_ZIP_SHA256: "4a78ac67a3de9ff6c3062fb19bb31cbaa5e71e7abf4c7bc1164061a7df67eaab"
   # 1.1.2 起使用独立发行签名；后续版本必须沿用，避免意外换签。
   RELEASE_CERT_SHA256: "7cdb0644cd2bc4370152643950dde7b8cbf99ba4f770e094e9ecb775ca392bcc"
 
@@ -82,7 +82,7 @@ jobs:
       - name: Set up .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "8.0.x"
+          dotnet-version: "11.0.x"
 
       - name: Build the managed bootstrap
         run: dotnet build loader/managed/CesiumLoader.Mobile.Bootstrap -c Release --nologo
@@ -188,19 +188,23 @@ jobs:
           yes | "$sdkmanager" --licenses > /dev/null || true
           "$sdkmanager" --install "platform-tools" "platforms;android-37.0"
           "$sdkmanager" --install "build-tools;37.0.0" || "$sdkmanager" --install "build-tools;36.0.0"
+          "$sdkmanager" --install "ndk;29.0.14206865"
           ls "$sdk/platforms"
           ls "$sdk/build-tools"
+          ls "$sdk/ndk"
 
       - name: Set up .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: "8.0.x"
+          dotnet-version: "11.0.x"
 
       - name: Build the managed bootstrap
         run: dotnet build loader/managed/CesiumLoader.Mobile.Bootstrap -c Release --nologo
 
-      - name: Build the local cache editor
-        run: python3 loader/tools/CacheAssemblyPatcher/build-assets.py --output app/src/main/assets/cesium/patcher
+      - name: Test and build AspaToys.Runtime (libaspatoysrt.so)
+        run: |
+          dotnet test runtime/AspaToys.Runtime.Tests -c Release --nologo
+          python3 runtime/build-runtime.py --abi arm64-v8a --out app/src/main/jniLibs
 
       - name: Prepare verified channel compatibility references
         shell: bash
