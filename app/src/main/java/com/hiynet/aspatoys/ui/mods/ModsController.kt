@@ -11,7 +11,9 @@ import com.hiynet.aspatoys.data.mods.ConfigField
 import com.hiynet.aspatoys.data.mods.ModConfigText
 import com.hiynet.aspatoys.data.mods.ModEntry
 import com.hiynet.aspatoys.data.mods.ModIssue
+import com.hiynet.aspatoys.data.mods.ModListFilter
 import com.hiynet.aspatoys.data.mods.ModPackageException
+import com.hiynet.aspatoys.data.mods.ModSort
 import com.hiynet.aspatoys.data.settings.StorageAccess
 import com.hiynet.aspatoys.installer.ShizukuShell
 import com.hiynet.aspatoys.ui.components.Operations
@@ -84,6 +86,35 @@ class ModsController(
 
     var installed by mutableStateOf<List<ModEntry>>(emptyList())
         private set
+
+    var query by mutableStateOf("")
+        private set
+
+    var sortBy by mutableStateOf(ModSort.NAME)
+        private set
+
+    var sortAscending by mutableStateOf(ModSort.NAME.defaultAscending)
+        private set
+
+    val visibleInstalled: List<ModEntry>
+        get() = ModListFilter.apply(installed, query, sortBy, sortAscending)
+
+    fun updateQuery(value: String) {
+        query = value
+    }
+
+    fun clearQuery() {
+        query = ""
+    }
+
+    fun selectSort(sort: ModSort) {
+        if (sortBy == sort) {
+            sortAscending = !sortAscending
+        } else {
+            sortBy = sort
+            sortAscending = sort.defaultAscending
+        }
+    }
 
     var issues by mutableStateOf<List<ModIssue>>(emptyList())
         private set

@@ -313,6 +313,18 @@ class LoaderInstaller(
         return status()
     }
 
+    /** 仅把加载器入口重新注入到当前最新的游戏热更缓存（适合游戏热更新后使用，不覆盖现有 SDK、模组与配置）。 */
+    fun injectGame(log: (String) -> Unit): Status {
+        require(permissionGranted()) { "先给 Shizuku / Root 授权" }
+        owner.reset()
+        val path = resolveBundle()
+        if (isChannel) checkNativeLoader()
+        check(hasPayload()) { "未检测到已安装的加载器文件，请先点击「安装内置加载器」" }
+        transaction.enable(path, log)
+        log("已完成游戏缓存注入；请完全退出并重新启动游戏")
+        return status()
+    }
+
     /** Keep all payload/configuration files while switching only the verified game entry point. */
     fun setEnabled(enabled: Boolean, log: (String) -> Unit): Status {
         require(permissionGranted()) { "先给 Shizuku / Root 授权" }

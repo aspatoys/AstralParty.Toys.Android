@@ -1068,5 +1068,40 @@
     "key": "UT_HandCard_21031",
     "name": "电流蒲公英",
     "category": "手牌卡"
+  },
+  {
+    "key": "UT_HandCard_10014",
+    "name": "闪避反击",
+    "category": "手牌卡"
+  },
+  {
+    "key": "UT_HandCard_21032",
+    "name": "鼓舞",
+    "category": "手牌卡"
+  },
+  {
+    "key": "UT_HandCard_21033",
+    "name": "甜甜圈",
+    "category": "手牌卡"
+  },
+  {
+    "key": "UT_HandCard_21034",
+    "name": "突击挑战",
+    "category": "手牌卡"
+  },
+  {
+    "key": "UT_Event_30208",
+    "name": "金钱炸弹",
+    "category": "事件卡"
+  },
+  {
+    "key": "UT_Event_30209",
+    "name": "筹码大甩卖",
+    "category": "事件卡"
+  },
+  {
+    "key": "UT_MapEvent_32124",
+    "name": "异变巫师",
+    "category": "地图事件"
   }
 ]

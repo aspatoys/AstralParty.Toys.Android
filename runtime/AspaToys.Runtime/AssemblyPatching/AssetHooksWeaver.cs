@@ -1,13 +1,13 @@
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 
-namespace Cesium.CachePatcher;
+namespace AspaToys.Runtime.AssemblyPatching;
 
-public static partial class AssemblyPatch
+internal static class AssetHooksWeaver
 {
     private const string AssetHooksTypeName = "__CesiumAssetHooks";
 
-    internal static bool HasAssetHooks(ModuleDefinition module) =>
+    public static bool HasAssetHooks(ModuleDefinition module) =>
         module.Types.Any(t => t.Name == AssetHooksTypeName && string.IsNullOrEmpty(t.Namespace));
 
     /// <summary>
@@ -15,7 +15,7 @@ public static partial class AssemblyPatch
     /// TextureManager.AsyncLoad / AudioManager.SendEvent / CriManaMovieControllerForGGraph.SetAsset /
     /// CommonUIManager.RendererCardContent。幂等执行；若目标签名不匹配则跳过对应点位，不破坏引导。
     /// </summary>
-    internal static int WeaveAssetHooks(ModuleDefinition module)
+    public static int Weave(ModuleDefinition module)
     {
         if (HasAssetHooks(module))
             return 0;
@@ -112,7 +112,7 @@ public static partial class AssemblyPatch
             woven++;
         }
 
-        // 2. Core.AudioManager.SendEvent(...) (3 个重载)
+        // 2. Core.AudioManager.SendEvent(...) (2-arg & 4-arg overloads)
         var audioMgr = module.GetType("Core.AudioManager");
         if (audioMgr != null)
         {

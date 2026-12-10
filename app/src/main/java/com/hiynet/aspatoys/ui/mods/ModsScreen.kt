@@ -20,6 +20,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -42,11 +43,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -71,6 +74,7 @@ import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.apps.InstalledAppRepository
 import com.hiynet.aspatoys.data.mods.ModEntry
 import com.hiynet.aspatoys.data.mods.ModIssue
+import com.hiynet.aspatoys.data.mods.ModSort
 import com.hiynet.aspatoys.data.settings.StorageAccess
 import com.hiynet.aspatoys.ui.components.EmphasisButton
 import com.hiynet.aspatoys.ui.components.MessageBanner
@@ -180,8 +184,11 @@ fun ModsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
+                                val visibleCount = controller.visibleInstalled.size
+                                val filtered = controller.query.isNotBlank()
                                 Text(
-                                    "已装模组（${controller.installed.size}）",
+                                    if (filtered) "已装模组（匹配 $visibleCount / ${controller.installed.size}）"
+                                    else "已装模组（${controller.installed.size}）",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                 )
@@ -301,14 +308,40 @@ fun ModsScreen(
                 } else if (controller.installed.isEmpty()) {
                     item { EmptyHint("还没有模组。去市场装一个，或用上面的「从文件安装模组包」。") }
                 } else {
-                    items(controller.installed, key = { it.name.lowercase() }) { entry ->
-                        InstalledModCard(
-                            entry = entry,
-                            busy = controller.busyModId == entry.name,
-                            onToggle = { enabled -> controller.setEnabled(entry, enabled) },
-                            onConfig = { controller.openConfig(entry) },
-                            modifier = Modifier.animateItem(),
+                    item {
+                        ModsSearchAndSortBar(
+                            query = controller.query,
+                            sortBy = controller.sortBy,
+                            sortAscending = controller.sortAscending,
+                            onQueryChange = controller::updateQuery,
+                            onClearQuery = controller::clearQuery,
+                            onSelectSort = controller::selectSort,
                         )
+                    }
+                    val visible = controller.visibleInstalled
+                    if (visible.isEmpty()) {
+                        item {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                EmptyHint("没有匹配「${controller.query.trim()}」的模组。")
+                                OutlinedButton(onClick = controller::clearQuery) {
+                                    Text("清空搜索")
+                                }
+                            }
+                        }
+                    } else {
+                        items(visible, key = { it.name.lowercase() }) { entry ->
+                            InstalledModCard(
+                                entry = entry,
+                                busy = controller.busyModId == entry.name,
+                                onToggle = { enabled -> controller.setEnabled(entry, enabled) },
+                                onConfig = { controller.openConfig(entry) },
+                                modifier = Modifier.animateItem(),
+                            )
+                        }
                     }
                 }
             }
@@ -579,6 +612,7 @@ private fun InstalledModCard(
                             append(entry.id.ifBlank { entry.name })
                             if (entry.author.isNotBlank()) append(" · ").append(entry.author)
                             append(" · ").append(Formats.bytes(entry.sizeBytes))
+                            if (entry.modifiedEpochMs > 0L) append(" · ").append(Formats.dateTime(entry.modifiedEpochMs))
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
@@ -704,5 +738,60 @@ private fun InstalledModCard(
         }
     }
 }
+
+@Composable
+private fun ModsSearchAndSortBar(
+    query: String,
+    sortBy: ModSort,
+    sortAscending: Boolean,
+    onQueryChange: (String) -> Unit,
+    onClearQuery: () -> Unit,
+    onSelectSort: (ModSort) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            placeholder = { Text("搜索模组名称、ID、作者或说明") },
+            trailingIcon = if (query.isNotEmpty()) {
+                {
+                    TextButton(onClick = onClearQuery) {
+                        Text("清除")
+                    }
+                }
+            } else {
+                null
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ModSort.entries.forEach { sort ->
+                val selected = sortBy == sort
+                val arrow = when {
+                    !selected -> ""
+                    sortAscending -> " ↑"
+                    else -> " ↓"
+                }
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectSort(sort) },
+                    label = { Text("${sort.label}$arrow") },
+                )
+            }
+        }
+    }
+}
+
 
 

@@ -100,109 +100,126 @@ fun MarketScreen(
         val resDetail = controller.resourceDetail
         val resDetailOpen = resDetail != null || controller.resourceDetailLoading || controller.resourceDetailError != null
 
-        Column(modifier = Modifier.fillMaxSize()) {
-            ToysPageHeading(
-                if (controller.mode == MarketController.Mode.RESOURCES) "资源市场" else "模组市场",
-                if (controller.mode == MarketController.Mode.RESOURCES)
-                    "发现内容包、卡面、角色皮肤、音效与主页背景，多线程断点续传并自动导入 Content Patcher。"
-                else
-                    "发现模组，查看详情并多线程下载安装。",
-                Modifier.padding(horizontal = 20.dp),
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                MarketController.Mode.entries.forEach { m ->
-                    FilterChip(
-                        selected = controller.mode == m,
-                        onClick = { controller.switchMode(m) },
-                        label = { Text(m.label) },
-                    )
-                }
-            }
-            MarketSearchBar(controller)
-            MarketFilters(controller)
+        val currentEmpty = if (controller.mode == MarketController.Mode.RESOURCES) controller.resourceItems.isEmpty() else controller.items.isEmpty()
 
-            if (controller.message != null) {
-                MessageBanner(
-                    text = controller.message!!,
-                    container = MaterialTheme.colorScheme.secondaryContainer,
-                    content = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item(key = "market-heading") {
+                ToysPageHeading(
+                    if (controller.mode == MarketController.Mode.RESOURCES) "资源市场" else "模组市场",
+                    if (controller.mode == MarketController.Mode.RESOURCES)
+                        "发现内容包、卡面、角色皮肤、音效与主页背景，多线程断点续传并自动导入 Content Patcher。"
+                    else
+                        "发现模组，查看详情并多线程下载安装。",
+                    Modifier.padding(horizontal = 20.dp),
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(onClick = controller::clearMessage) { Text("知道了") }
-                }
             }
-
-            val currentEmpty = if (controller.mode == MarketController.Mode.RESOURCES) controller.resourceItems.isEmpty() else controller.items.isEmpty()
-            if (controller.error != null && currentEmpty) {
-                MessageBanner(
-                    text = controller.error!!,
-                    modifier = Modifier.padding(12.dp),
-                )
+            item(key = "market-mode") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(onClick = controller::refreshCurrent) { Text("重试") }
-                    OutlinedButton(onClick = controller::clearError) { Text("关闭") }
+                    MarketController.Mode.entries.forEach { m ->
+                        FilterChip(
+                            selected = controller.mode == m,
+                            onClick = { controller.switchMode(m) },
+                            label = { Text(m.label) },
+                        )
+                    }
+                }
+            }
+            item(key = "market-search") {
+                MarketSearchBar(controller)
+            }
+            item(key = "market-filters") {
+                MarketFilters(controller)
+            }
+
+            if (controller.message != null) {
+                item(key = "market-message") {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        MessageBanner(
+                            text = controller.message!!,
+                            container = MaterialTheme.colorScheme.secondaryContainer,
+                            content = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            TextButton(onClick = controller::clearMessage) { Text("知道了") }
+                        }
+                    }
                 }
             }
 
-            Box(modifier = Modifier.weight(1f)) {
-                when {
-                    !controller.consentGranted -> ConsentGateBox(onReview = controller::reviewConsent)
-                    controller.loading && currentEmpty -> LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        item { SkeletonList(count = 5, market = true) }
-                    }
-
-                    currentEmpty && controller.error == null ->
-                        EmptyBox(if (controller.mode == MarketController.Mode.RESOURCES) "资源市场里没有匹配的资源。" else "市场里没有匹配的模组。")
-
-                    controller.mode == MarketController.Mode.RESOURCES -> LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        items(controller.resourceItems, key = { it.summary.id }) { item ->
-                            ResourceRow(
-                                item = item,
-                                coverPath = controller.covers["res:${item.summary.id}"],
-                                onOpen = { controller.openResourceDetail(item.summary.id) },
-                                modifier = Modifier.animateItem(),
-                            )
+            if (controller.error != null && currentEmpty) {
+                item(key = "market-error") {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        MessageBanner(
+                            text = controller.error!!,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Button(onClick = controller::refreshCurrent) { Text("重试") }
+                            OutlinedButton(onClick = controller::clearError) { Text("关闭") }
                         }
-                        item { ResourcePager(controller) }
                     }
+                }
+            }
 
-                    else -> LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        items(controller.items, key = { it.summary.id }) { item ->
-                            MarketRow(
-                                item = item,
-                                coverPath = controller.covers[item.summary.id],
-                                onOpen = { controller.openDetail(item.summary.id) },
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
-                        item { MarketPager(controller) }
+            when {
+                !controller.consentGranted -> item(key = "market-consent") {
+                    ConsentGateBox(onReview = controller::reviewConsent)
+                }
+
+                controller.loading && currentEmpty -> item(key = "market-skeleton") {
+                    Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+                        SkeletonList(count = 5, market = true)
                     }
+                }
+
+                currentEmpty && controller.error == null -> item(key = "market-empty") {
+                    EmptyBox(if (controller.mode == MarketController.Mode.RESOURCES) "资源市场里没有匹配的资源。" else "市场里没有匹配的模组。")
+                }
+
+                controller.mode == MarketController.Mode.RESOURCES -> {
+                    items(controller.resourceItems, key = { "res:${it.summary.id}" }) { item ->
+                        ResourceRow(
+                            item = item,
+                            coverPath = controller.covers["res:${item.summary.id}"],
+                            onOpen = { controller.openResourceDetail(item.summary.id) },
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp)
+                                .animateItem(),
+                        )
+                    }
+                    item(key = "market-resource-pager") { ResourcePager(controller) }
+                }
+
+                else -> {
+                    items(controller.items, key = { "mod:${it.summary.id}" }) { item ->
+                        MarketRow(
+                            item = item,
+                            coverPath = controller.covers[item.summary.id],
+                            onOpen = { controller.openDetail(item.summary.id) },
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp)
+                                .animateItem(),
+                        )
+                    }
+                    item(key = "market-mod-pager") { MarketPager(controller) }
                 }
             }
         }
@@ -792,7 +809,12 @@ private fun LoadingBox(text: String) {
 
 @Composable
 private fun EmptyBox(text: String) {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 48.dp),
+        contentAlignment = Alignment.Center,
+    ) {
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -802,8 +824,8 @@ private fun EmptyBox(text: String) {
 private fun ConsentGateBox(onReview: () -> Unit) {
     Column(
         modifier = Modifier
-            .fillMaxSize()
-            .padding(32.dp),
+            .fillMaxWidth()
+            .padding(horizontal = 32.dp, vertical = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {

@@ -31,10 +31,9 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 从 [Releases](https://github.com/higashitaniyume/AstralParty.Toys.Android/releases/latest) 下载最新 APK。
 
 **系统要求**：
-- 最低可安装系统：Android 9（API 28）或更新版本
+- 最低可安装系统：Android 9（API 28）或更新版本，64 位设备（`arm64-v8a`）
 - 设备已获取 ROOT 权限，**或** 已安装 [Shizuku](https://shizuku.rikka.app/) 并授予权限
 - 已安装 Astral Party 游戏 v3.3.0+（包名：`com.feimo.astralparty`）
-- **系统 WebView**：加载器安装和 Windows 资源 MOD 转换依赖系统当前实际选中的 WebView 实现。已知 WebView 版本 83 无法运行现有模块，执行时可能表现为 120 秒超时。请在系统「开发者选项 → WebView 实现」中查看当前选中的组件，并将该组件更新至设备允许的最新版本。
 
 > **存储授权**：如需直接读写共享存储中的模组目录，在「设置 → 目录与存储」授权。Android 9、10 依赖存储读写权限，Android 11 及以上使用「所有文件访问权限」。
 
@@ -167,6 +166,7 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 **目录结构**：
 - `app/` - 主应用模块（UI 和业务逻辑）
 - `cesiumcore/` - CesiumLoader 核心库
+- `runtime/` - 原生运行时 `AspaToys.Runtime`（.NET 11 NativeAOT，`libaspatoysrt.so`）
 - `loader/` - 加载器实现与模组框架
 - `mods/` - 内置模组源代码
 - `installer/` - APK 构建工具
@@ -184,9 +184,6 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 
 **问题**：MOD 下载失败或显示 SHA-256 校验错误
 - **解决**：检查网络连接；尝试切换市场地址（设置 → 市场）；清除应用缓存后重试
-
-**问题**：安装加载器或转换 Windows 资源 MOD 时卡住，或表现为 120 秒超时
-- **解决**：这两项功能依赖系统当前实际选中的 WebView 实现，WebView 版本 83 无法运行现有模块。请进入系统「开发者选项 → WebView 实现」检查当前生效的 WebView 组件，并将其更新至设备允许的最新版本后重试
 
 运行日志保存在应用数据目录，遇到问题时可导出日志反馈。
 

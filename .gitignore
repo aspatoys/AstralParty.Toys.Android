@@ -17,6 +17,13 @@ captures/
 # 这些都不入库：SDK/引导来自 loader 工程，内置模组来自发行版 zip，
 # 注入后的 AstralParty.Runtime 属于游戏内容且与版本绑定。
 /app/src/main/assets/cesium/
+/app/src/main/jniLibs/
+
+# runtime（AspaToys.Runtime NativeAOT）构建产物
+/runtime/**/bin/
+/runtime/**/obj/
+/runtime/**/__pycache__/
+/runtime/build/
 
 # loader 子目录里的构建产物（dotnet / python）
 /loader/**/bin/

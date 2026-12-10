@@ -1,0 +1,8 @@
+<linker>
+  <assembly fullname="AddressablesTools">
+    <type fullname="AddressablesTools.JSON.ContentCatalogDataJson" preserve="all" />
+    <type fullname="AddressablesTools.JSON.ObjectInitializationDataJson" preserve="all" />
+    <type fullname="AddressablesTools.JSON.SerializedTypeJson" preserve="all" />
+    <type fullname="AddressablesTools.Classes.AssetBundleRequestOptions" preserve="all" />
+  </assembly>
+</linker>

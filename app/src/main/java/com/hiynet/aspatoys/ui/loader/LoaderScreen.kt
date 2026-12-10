@@ -292,11 +292,23 @@ fun LoaderScreen(
         ) {
             Text("操作前请完全退出游戏。禁用会保留文件；强制卸载会把游戏恢复成官方原样，并删除模组、配置和预设。",
                 style = MaterialTheme.typography.bodySmall)
-            // 授权了、但还没装加载器时，安装才是主按钮；装好之后退成线框（重装 / 覆盖不是常用操作）。
-            EmphasisButton(primary = status?.shizukuGranted == true && status?.loaderPayload != true,
+            EmphasisButton(
+                primary = true,
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !operationBusy && status?.shizukuGranted == true,
-                onClick = { pendingAction = "安装内置加载器" }) { Text("安装内置加载器") }
+                onClick = { pendingAction = "安装内置加载器" },
+            ) { Text("安装内置加载器") }
+            EmphasisButton(
+                primary = true,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !operationBusy && status?.shizukuGranted == true,
+                onClick = { pendingAction = "注入游戏" },
+            ) { Text("注入游戏") }
+            Text(
+                "提示：如果游戏发生热更新导致加载器失效，点一下「注入游戏」即可重新注入最新缓存（保留现有加载器版本、模组与配置）。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             OutlinedButton(
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !operationBusy && status?.shizukuGranted == true,
@@ -446,6 +458,10 @@ fun LoaderScreen(
             "启用加载器" -> listOf(
                 "恢复游戏内加载，继续使用现有加载器版本、模组和配置。",
             )
+            "注入游戏" -> listOf(
+                "仅向当前最新的游戏热更缓存重新注入加载器入口，适用于游戏热更新后恢复加载器。",
+                "保留现有加载器版本、全部模组、配置和预设，不会覆盖已有文件。",
+            )
             ImportReleaseAction -> listOf(
                 "从手机里选一个 CesiumLoader 发布的 cesium-loader-*.zip，校验清单和 SHA-256 后安装。",
                 "会覆盖托管 SDK 和官方模组。",
@@ -477,6 +493,7 @@ fun LoaderScreen(
                     ForceUninstallAction -> installer.forceUninstall(log)
                     "禁用加载器" -> installer.setEnabled(false, log)
                     "启用加载器" -> installer.setEnabled(true, log)
+                    "注入游戏" -> installer.injectGame(log)
                     else -> installer.install(log)
                 } }
             },
