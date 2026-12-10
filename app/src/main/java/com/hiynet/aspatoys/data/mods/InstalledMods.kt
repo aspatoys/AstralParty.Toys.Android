@@ -28,7 +28,7 @@ object InstalledMods {
      * 经 Shizuku 扫描加载器目录。
      *
      * 加载器根目录在游戏的私有目录里，普通 File API 读不到，所以列表/元数据都要靠 shell。
-     * 只读 DLL 是否存在与 sidecar 内容；体积与时间戳这类字段留空（不猜）。
+     * 同时经 `stat` 读取 DLL 体积与最后修改时间；读不到时留 0（不猜）。
      */
     fun scanRemote(layout: ModLayout, fs: com.hiynet.aspatoys.data.loader.LoaderFs): List<ModEntry> {
         val result = mutableListOf<ModEntry>()
@@ -39,13 +39,15 @@ object InstalledMods {
                 val dllPath = "$root/$dir/$dir.dll"
                 if (!fs.exists(dllPath)) continue
                 if (!seen.add(dir.lowercase())) continue
-                result += remoteEntry(dir, "$dir.dll", dir, disabled, fs.readText("$root/$dir/$dir.json"), fs.fileSize(dllPath))
+                val (sizeBytes, modifiedEpochMs) = fs.fileStats(dllPath)
+                result += remoteEntry(dir, "$dir.dll", dir, disabled, fs.readText("$root/$dir/$dir.json"), sizeBytes, modifiedEpochMs)
             }
             for (file in fs.listFiles(root)) {
                 if (!file.endsWith(".dll", ignoreCase = true)) continue
                 val modId = file.removeSuffix(".dll").removeSuffix(".DLL")
                 if (!seen.add(modId.lowercase())) continue
-                result += remoteEntry(modId, file, null, disabled, fs.readText("$root/$modId.json"), fs.fileSize("$root/$file"))
+                val (sizeBytes, modifiedEpochMs) = fs.fileStats("$root/$file")
+                result += remoteEntry(modId, file, null, disabled, fs.readText("$root/$modId.json"), sizeBytes, modifiedEpochMs)
             }
         }
         return result.sortedBy { it.name.lowercase() }
@@ -58,6 +60,7 @@ object InstalledMods {
         disabled: Boolean,
         sidecarText: String?,
         sizeBytes: Long = 0L,
+        modifiedEpochMs: Long = 0L,
     ): ModEntry {
         val metadata = try {
             if (sidecarText.isNullOrBlank()) ModSidecar() else (ModSidecar.parse(sidecarText) ?: ModSidecar())
@@ -69,7 +72,7 @@ object InstalledMods {
             fileName = fileName,
             directoryName = directoryName,
             sizeBytes = sizeBytes,
-            modifiedEpochMs = 0L,
+            modifiedEpochMs = modifiedEpochMs,
             id = metadata.id,
             displayName = metadata.name,
             version = metadata.version,

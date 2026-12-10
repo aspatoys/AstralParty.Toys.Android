@@ -35,6 +35,12 @@ interface LoaderFs {
     /** 文件字节数；读不到时返回 0（不猜）。 */
     fun fileSize(path: String): Long
 
+    /** 文件最后修改时间（毫秒时间戳）；读不到时返回 0（不猜）。 */
+    fun fileModifiedEpochMs(path: String): Long = 0L
+
+    /** 一次读取文件字节数与最后修改时间（毫秒）；默认回退为两次调用。 */
+    fun fileStats(path: String): Pair<Long, Long> = fileSize(path) to fileModifiedEpochMs(path)
+
     /** 把本地文件复制到设备路径（`cat local > remote`）。 */
     fun copyIn(localFile: java.io.File, remotePath: String)
 
@@ -104,6 +110,20 @@ class ShizukuLoaderFs(
     /** 文件字节数；读不到时返回 0（不猜）。 */
     override fun fileSize(path: String): Long =
         run("stat -c %s " + q(path) + " 2>/dev/null; true")?.trim()?.toLongOrNull() ?: 0L
+
+    /** 文件最后修改时间（毫秒时间戳）；读不到时返回 0（不猜）。 */
+    override fun fileModifiedEpochMs(path: String): Long =
+        run("stat -c %Y " + q(path) + " 2>/dev/null; true")?.trim()?.toLongOrNull()?.let { it * 1000L } ?: 0L
+
+    /** 合并为一次 `stat -c '%s %Y'`，避免多一倍 shell 往返。 */
+    override fun fileStats(path: String): Pair<Long, Long> {
+        val raw = run("stat -c '%s %Y' " + q(path) + " 2>/dev/null; true")?.trim().orEmpty()
+        val parts = raw.split(Regex("\\s+"))
+        if (parts.size < 2) return fileSize(path) to 0L
+        val size = parts[0].toLongOrNull() ?: 0L
+        val mtimeSec = parts[1].toLongOrNull() ?: 0L
+        return size to (mtimeSec * 1000L)
+    }
 
     override fun scanSubdirectories(dir: String, fileName: String): List<SubdirectoryScan> {
         // \u001E 作记录分隔：D=目录名，F=文件名，C=其后直到下一个分隔符的是文件内容。
