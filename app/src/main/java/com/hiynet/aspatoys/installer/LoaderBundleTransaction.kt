@@ -139,7 +139,9 @@ class LoaderBundleTransaction(
         }
 
         val legacy = useLegacyProfile && currentSha == originalSha256
-        val useAdaptiveForLegacy = legacy && updatePayload && adaptivePatch != null && needsBundleUpgrade(current)
+        // 即使 updatePayload=false（禁用后重新启用 / 仅注入游戏），只要存在本机补丁器且原包需要
+        // 资源钩子与新版 Mobile.Bootstrap 入口，就必须走 adaptivePatch，避免回退写入找旧引导的产物。
+        val useAdaptiveForLegacy = legacy && adaptivePatch != null && needsBundleUpgrade(current)
         val patcher = if (legacy && !useAdaptiveForLegacy) patch else adaptivePatch
         requireNotNull(patcher) {
             "缓存包版本未适配（$currentSha），未修改游戏缓存或原版备份；请勿用旧备份覆盖更新后的游戏"

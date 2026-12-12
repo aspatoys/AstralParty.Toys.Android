@@ -56,7 +56,7 @@ class CachePublisher(private val transport: CacheTransport, private val journalD
         transport.copyIntoExisting(record.getProperty("beforeFile"), path)
         require(transport.hash(path) == record.getProperty("before")) { "回滚校验失败，恢复记录保留" }
     }
-    fun publish(path: String, bytes: ByteArray, expected: String) {
+    fun publish(path: String, bytes: ByteArray, expected: String, preferInPlace: Boolean = false) {
         require(digest(bytes) == expected) { "待写入文件指纹不符" }
         recover(path)
         val initialHash = transport.hash(path)
@@ -67,6 +67,10 @@ class CachePublisher(private val transport: CacheTransport, private val journalD
             else -> initialHash
         }
         require(initialHash == paired) { "写入前缓存版本发生变化，未替换目标" }
+        if (preferInPlace) {
+            publishInPlace(path, bytes, initialHash, expected)
+            return
+        }
         val temporary = "$path.cesium-stage-${UUID.randomUUID()}"
         try {
             transport.write(temporary, bytes)

@@ -125,6 +125,9 @@ class LoaderInstaller(
         /** 按 `(bundlePath, sha256)` 缓存资源钩子检测结果，避免 Content Patcher 页面重复解压 18 MB 缓存包。 */
         private val assetHooksCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
+        /** 按 `(catalogPath, size, mtime)` 缓存 `catalog_*.json` 中 `AstralParty.Runtime.dll` 的目标哈希。 */
+        private val catalogHashCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
         /**
          * 缓存包里的热更程序集是否已织入 `__CesiumAssetHooks`（Content Patcher 贴图/音频/视频钩子）：
          * true = 已织入，false = 未织入，null = 包读不懂。
@@ -148,12 +151,68 @@ class LoaderInstaller(
             return -1
         }
 
+        /**
+         * 解析当前游戏最新 `catalog_*.json` 中 `AstralParty.Runtime.dll` 对应的 32 位内容哈希。
+         * 结果按 `(路径, 大小, mtime)` 缓存，避免每次刷新都通过 Shizuku 重读 ~9 MB 的 catalog。
+         */
+        internal fun resolveCatalogRuntimeHash(gamePackage: String): String? = runCatching {
+            val addressablesDir = File(AndroidPaths.gameFilesDir(gamePackage), "com.unity.addressables").invariantSeparatorsPath
+            val catalogPath = ShizukuShell.exec("ls -t " + ShizukuShell.quote(addressablesDir) + "/catalog_*.json 2>/dev/null | head -n 1; true")
+                .trim()
+                .takeIf { it.isNotEmpty() && it.endsWith(".json") }
+                ?: return@runCatching null
+            val stat = ShizukuShell.exec("stat -c '%s %Y' " + ShizukuShell.quote(catalogPath) + " 2>/dev/null; true").trim()
+            val cacheKey = if (stat.isNotEmpty()) "$catalogPath#$stat" else null
+            if (cacheKey != null) {
+                catalogHashCache[cacheKey]?.let { return@runCatching it.ifEmpty { null } }
+            }
+            val bytes = ShizukuShell.execBytes("cat " + ShizukuShell.quote(catalogPath))
+            val resolved = AddressablesCatalog.parse(bytes).bundleHashFor(ASSEMBLY)
+            if (cacheKey != null) {
+                if (catalogHashCache.size > 16) catalogHashCache.clear()
+                catalogHashCache[cacheKey] = resolved.orEmpty()
+            }
+            resolved
+        }.getOrNull()
+
+        /**
+         * 将 `catalog_*.json` 指向的当前生效缓存提升到候选列表首位，避免旧热更缓存因 `mtime` 较新被误选。
+         */
+        internal fun prioritizeCatalogBundle(
+            candidates: List<String>,
+            catalogHash: String?,
+            crossKeyMatches: List<String> = emptyList(),
+        ): List<String> {
+            val normalized = catalogHash?.lowercase()?.takeIf { it.matches(Regex("[a-f0-9]{32}")) }
+                ?: return candidates.distinct()
+            val suffix = "/$normalized/__data"
+            val matchedInCandidates = candidates.filter { it.endsWith(suffix) }
+            val promoted = if (matchedInCandidates.isNotEmpty()) {
+                matchedInCandidates
+            } else {
+                crossKeyMatches.filter { it.endsWith(suffix) }
+            }
+            return (promoted + candidates).distinct()
+        }
+
         private fun discoverBundlePaths(gamePackage: String): List<String> {
-            val base = File(AndroidPaths.bundleCacheDir(gamePackage), BUNDLE_KEY).invariantSeparatorsPath
+            val bundleRoot = AndroidPaths.bundleCacheDir(gamePackage).invariantSeparatorsPath
+            val base = File(bundleRoot, BUNDLE_KEY).invariantSeparatorsPath
             val pattern = ShizukuShell.quote(base) + "/*/__data"
-            // Unity leaves old version folders behind; prefer the newest cache instead of lexical order.
-            return ShizukuShell.exec("ls -t $pattern 2>/dev/null; true")
+            // Unity leaves old version folders behind; prefer the newest cache as fallback when catalog is unavailable.
+            val byMtime = ShizukuShell.exec("ls -t $pattern 2>/dev/null; true")
                 .lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+            val catalogHash = resolveCatalogRuntimeHash(gamePackage)
+            if (catalogHash == null) return byMtime
+            val suffix = "/$catalogHash/__data"
+            val crossKeyMatches = if (byMtime.any { it.endsWith(suffix) }) {
+                emptyList()
+            } else {
+                val crossPattern = ShizukuShell.quote(bundleRoot) + "/*/$catalogHash/__data"
+                ShizukuShell.exec("ls -t $crossPattern 2>/dev/null; true")
+                    .lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+            }
+            return prioritizeCatalogBundle(byMtime, catalogHash, crossKeyMatches)
         }
 
         private fun rejectNativeLoader(gamePackage: String) {
@@ -187,6 +246,8 @@ class LoaderInstaller(
         val ownershipWarning: String? = null,
         val overlayState: BuiltinOverlay.State? = null,
         val legacyBootstrapFound: Boolean = false,
+        /** `logs/bootstrap-*.log` 中最新一份文件名；为空说明游戏尚未成功进入托管引导或无日志写入权限。 */
+        val latestBootLog: String? = null,
     )
 
     private val isChannel = gamePackage != GAME_PACKAGE
@@ -261,6 +322,8 @@ class LoaderInstaller(
         val sha = runCatching { bundleIo.hash(path) }.getOrNull()
         val state = transaction.classify(sha, path)
 
+        val payloadReady = runCatching { hasPayload() }.getOrDefault(false)
+
         return Status(
             shizukuAlive = true,
             shizukuGranted = true,
@@ -269,7 +332,7 @@ class LoaderInstaller(
             injected = state == LoaderBundleTransaction.State.INSTALLED,
             supportedVersion = state != LoaderBundleTransaction.State.UNKNOWN,
             hasBackup = transaction.backupAvailable(sha, path),
-            loaderPayload = runCatching { hasPayload() }.getOrDefault(false),
+            loaderPayload = payloadReady,
             note = when {
                 sha == null -> "读不到缓存包指纹"
                 state == LoaderBundleTransaction.State.ORIGINAL -> "原版缓存包，可以安装"
@@ -281,14 +344,18 @@ class LoaderInstaller(
                 LoaderBundleTransaction.State.INSTALLED -> "已安装"
                 LoaderBundleTransaction.State.UNKNOWN -> "未知版本"
             },
-            ownershipWarning = runCatching { hasPayload() }.getOrDefault(false).let { ready ->
-                if (!ready) null
-                else owner.verify(listOf(path, loaderRoot, "$loaderRoot/logs", bootstrapPath, "$loaderRoot/sdk/CesiumLoader.SDK.dll"))
-            },
+            ownershipWarning = if (!payloadReady) null else owner.verify(
+                listOf(path, loaderRoot, "$loaderRoot/logs", bootstrapPath, "$loaderRoot/sdk/CesiumLoader.SDK.dll"),
+            ),
             overlayState = runCatching { BuiltinOverlay(context, loaderFs).state(loaderRoot) }.getOrNull(),
             legacyBootstrapFound = runCatching {
                 loaderFs.exists("$loaderRoot/${com.hiynet.aspatoys.data.updates.ManagedLoaderUpdate.LEGACY_BOOTSTRAP_RELATIVE}")
             }.getOrDefault(false),
+            latestBootLog = if (!payloadReady) null else runCatching {
+                loaderFs.listFiles("$loaderRoot/logs")
+                    .filter { it.startsWith("bootstrap-") && it.endsWith(".log") }
+                    .maxOrNull()
+            }.getOrNull(),
         )
     }
 
@@ -385,8 +452,8 @@ class LoaderInstaller(
         owner.reset()
         val problems = mutableListOf<String>()
         runCatching { bundleIo.stopGame() }.onSuccess { log("已强制停止游戏") }
-        val base = File(AndroidPaths.bundleCacheDir(gamePackage), BUNDLE_KEY).invariantSeparatorsPath
-        val valid = Regex(Regex.escape(base) + "/[a-f0-9]{32}/__data")
+        val bundleRoot = AndroidPaths.bundleCacheDir(gamePackage).invariantSeparatorsPath
+        val valid = Regex(Regex.escape(bundleRoot) + "/[a-f0-9]{32}/[a-f0-9]{32}/__data")
         val paths = runCatching { candidatePaths().distinct() }.getOrElse { problems += "读取缓存列表失败：${it.message}"; emptyList() }
         if (paths.isEmpty()) log("没有找到游戏热更缓存，跳过恢复")
         var evicted = 0
@@ -611,12 +678,12 @@ class LoaderInstaller(
     private fun resolveBundle(): String = validatedBundlePaths().first()
 
     private fun validatedBundlePaths(): List<String> {
-        val base = File(AndroidPaths.bundleCacheDir(gamePackage), BUNDLE_KEY).invariantSeparatorsPath
-        val valid = Regex(Regex.escape(base) + "/[a-f0-9]{32}/__data")
+        val bundleRoot = AndroidPaths.bundleCacheDir(gamePackage).invariantSeparatorsPath
+        val valid = Regex(Regex.escape(bundleRoot) + "/[a-f0-9]{32}/[a-f0-9]{32}/__data")
         val paths = candidatePaths().distinct()
         require(paths.isNotEmpty()) { "在设备上找不到游戏缓存包（先启动一次游戏）" }
         require(paths.all { valid.matches(it) }) { "发现异常缓存路径，未修改任何资源" }
-        // Paths are ordered by mtime. Never select an older supported cache over a newer unknown one.
+        // Catalog-active cache comes first when available; remaining caches stay ordered by mtime.
         return paths
     }
 

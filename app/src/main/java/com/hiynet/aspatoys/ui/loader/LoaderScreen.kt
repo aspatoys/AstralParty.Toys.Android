@@ -59,6 +59,7 @@ import com.hiynet.aspatoys.installer.LoaderInstaller
 import com.hiynet.aspatoys.installer.RootShell
 import com.hiynet.aspatoys.installer.ShizukuShell
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
+import com.hiynet.aspatoys.ui.components.DiagnosticExportButton
 import com.hiynet.aspatoys.ui.components.EmphasisButton
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.components.SkeletonLine
@@ -411,12 +412,24 @@ fun LoaderScreen(
                         else -> "未安装或状态未知"
                     })
                     StatusLine("原包恢复", if (current.hasBackup) "已校验原包可用" else "无可用恢复来源")
+                    StatusLine(
+                        "启动日志",
+                        current.latestBootLog ?: if (current.injected) "暂无（重启游戏后生成）" else "—",
+                    )
                     current.ownershipWarning?.let { warning ->
                         Spacer(Modifier.height(2.dp))
                         Text(
                             warning,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    if (current.injected && current.latestBootLog == null && !rootMode && current.ownershipWarning == null) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "非 Root Shizuku 模式下如重启游戏后仍无悬浮窗且启动日志为空，可能是系统限制了游戏目录属主或权限，可导出诊断日志排查，或改用 Root 启动 Shizuku / Root 模式。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     if (current.note.isNotBlank()) {
@@ -437,6 +450,13 @@ fun LoaderScreen(
                             )
                         }
                     }
+                    Spacer(Modifier.height(6.dp))
+                    DiagnosticExportButton(
+                        settings = settings,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = "导出诊断日志并分享",
+                        enabled = !operationBusy,
+                    )
                 }
             }
         }

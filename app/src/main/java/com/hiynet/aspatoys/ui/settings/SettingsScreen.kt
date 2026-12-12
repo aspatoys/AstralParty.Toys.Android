@@ -68,6 +68,7 @@ import com.hiynet.aspatoys.data.market.MarketClient
 import com.hiynet.aspatoys.data.settings.AppSettings
 import com.hiynet.aspatoys.data.settings.StorageAccess
 import com.hiynet.aspatoys.data.settings.ThemeMode
+import com.hiynet.aspatoys.ui.components.DiagnosticExportButton
 import com.hiynet.aspatoys.ui.components.Pill
 import com.hiynet.aspatoys.ui.components.Snackbars
 import com.hiynet.aspatoys.ui.components.rememberStoragePermissionRequest
@@ -644,6 +645,19 @@ private fun SettingsDetailView(
                             "模组市场下载与管理、配置热重载以及游戏内半屏悬浮窗。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                ToysSection("问题排查与诊断") {
+                    Text(
+                        "将设备环境、Shizuku/Root 状态、加载器目录权限、热更缓存列表以及游戏与工具箱运行日志打包为 ZIP，通过系统分享发送排查。不包含模组配置文件与游戏资源包。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    DiagnosticExportButton(
+                        settings = settings,
+                        modifier = Modifier.fillMaxWidth(),
+                        label = "导出诊断日志并分享",
                     )
                 }
 

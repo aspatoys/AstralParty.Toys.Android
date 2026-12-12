@@ -274,6 +274,34 @@ class LoaderBundleTransactionTest {
     }
 
     @Test
+    fun enableOnLegacyOriginalUsesAdaptivePatcherWhenBundleNeedsUpgrade() {
+        val adaptiveOutput = bytes(1600, 19, 7)
+        var adaptiveCalls = 0
+        val adaptiveTx = LoaderBundleTransaction(
+            workDir = work,
+            io = io,
+            originalBytes = { bundled },
+            patch = { _, _ -> error("stale legacy patcher must not be used when adaptive upgrade is required") },
+            deploy = { _ -> deployCalls++ },
+            originalSha256 = sha(original),
+            patchedSha256 = sha(patched),
+            adaptivePatch = { input, _ ->
+                adaptiveCalls++
+                assertEquals(sha(original), sha(input))
+                adaptiveOutput
+            },
+            needsBundleUpgrade = { true },
+        )
+
+        adaptiveTx.enable("/remote/__data") { }
+
+        assertEquals(1, adaptiveCalls)
+        assertEquals(0, deployCalls)
+        assertEquals(sha(adaptiveOutput), sha(io.remote))
+        assertEquals(LoaderBundleTransaction.State.INSTALLED, adaptiveTx.classify(sha(io.remote), "/remote/__data"))
+    }
+
+    @Test
     fun damagedCanonicalBackupIsQuarantinedAndBundledOriginalIsUsed() {
         canonical().parentFile.mkdirs()
         canonical().writeBytes(unknown)

@@ -49,7 +49,9 @@ class ShizukuBundleIo(
      * 属主未验证通过就报错，避免把不能读取的缓存包当作安装成功。
      */
     override fun publish(path: String, bytes: ByteArray, expectedSha256: String) {
-        publisher.publish(path, bytes, expectedSha256)
+        // 非 Root Shizuku（uid 2000）无法 chown，若目录可写时走 temporary + mv -f 会把游戏原有的
+        // __data 换成 uid 2000 新 inode；直接走带恢复日志的 publishInPlace 保留原属主。
+        publisher.publish(path, bytes, expectedSha256, preferInPlace = !owner.isSupported())
         owner.requireOwned(path)
     }
 

@@ -80,6 +80,18 @@ class CachePublisherTest {
     }
 
     @Test
+    fun preferInPlacePreservesExistingInodeEvenWhenBundleDirectoryIsWritable() {
+        publisher.publish(path, patched, patchedSha, preferInPlace = true)
+
+        assertArrayEquals(patched, remote.files[path])
+        assertEquals("non-root Shizuku must not replace the game-owned inode via rename", 0, remote.moveCount)
+        assertEquals("in-place write onto existing inode must be used", 1, remote.copyIntoExistingCount)
+        assertTrue("no temp sibling file should be created", remote.files.keys.none { "cesium-stage" in it })
+        assertTrue("completed in-place publish cleans up its journal", journals().isEmpty())
+        assertTrue("staged transport copies must be cleaned up", remote.files.keys.none { it.startsWith(transportArea) })
+    }
+
+    @Test
     fun publishIsIdempotentWhenTheTargetAlreadyHasTheExpectedHash() {
         remote.files[path] = patched.copyOf()
 
