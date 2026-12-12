@@ -15,7 +15,7 @@ parser.add_argument(
 )
 parser.add_argument('--out', required=True, type=Path)
 args = parser.parse_args()
-if not re.fullmatch(r'\d+\.\d+\.\d+(?:-dev\.\d+)?', args.version):
+if not re.fullmatch(r'\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?', args.version):
     raise SystemExit('A major.minor.patch release or CI dev version is required.')
 name = f'aspatoys-{args.version}.apk'
 if args.apk.name != name:

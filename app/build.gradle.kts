@@ -13,8 +13,8 @@ android {
     }
 
     // 版本号由 CI 传入（tag 发布时取 tag 名），本地构建用默认值。
-    val appVersionName = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.9.1"
-    val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 10901
+    val appVersionName = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "2.0.0-beta1"
+    val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 20000
 
     defaultConfig {
         applicationId = "com.hiynet.aspatoys"
@@ -147,6 +147,7 @@ val syncLoaderAssets = tasks.register("syncLoaderAssets") {
                     val relative = name.removePrefix("AstralParty_ModLoader/mods/")
                     require(relative.split('/').none { it == ".." || it == "." || it.isEmpty() } && '\\' !in relative &&
                         ':' !in relative) { "内置模组路径无效：$name" }
+                    // cesiumoverlaymod / speedhackmod / freecameramod / fontmod / languageunlockmod 由 mods/build.py 随包覆盖构建（含 Android 日/国服适配版 LanguageUnlockMod 1.1.0）
                     if (relative.substringBefore('/').lowercase() in
                         setOf("cesiumoverlaymod", "speedhackmod", "freecameramod", "fontmod", "languageunlockmod")) continue
                     val target = File(modsDir, relative)

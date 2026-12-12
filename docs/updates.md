@@ -12,7 +12,7 @@
 - 固定下载地址：https://github.com/higashitaniyume/CesiumLoader/releases/latest/download/cesium-loader.zip
 - 实际下载锁定检查到的版本化资产，避免检查与下载之间 latest 切换。
 
-更新先校验整个 ZIP，再校验其中每个准备部署文件的 SHA-256。只导入 SDK 与普通模组及其资源，保留 Android bootstrap、注入程序集、恢复包、悬浮窗、安卓变速和自由相机。Win 包中的这三个同名模组不部署；LanguageUnlockMod 延续既有 Android 排除策略。
+更新先校验整个 ZIP，再校验其中每个准备部署文件的 SHA-256。只导入 SDK 与普通模组及其资源，保留 Android bootstrap、注入程序集、恢复包、悬浮窗、安卓变速、自由相机和内置字体替换。Win 包中的这四个同名模组不部署。LanguageUnlockMod 随官方 ZIP 导入，首次安装、移动管理包和在线更新均保留其 `data/` 下的 XML 与正文包；1.1.0 起支持安卓国服与安卓日服，默认保持客户端原生语言，可在「设置 → 屏幕 → 语言」自由切换，升级不会覆盖玩家的 `config.json`。
 
 模组目录里的 `config.json`、皮肤和其他用户数据不删除；包内的 config.json / mod.cfg 不覆盖。停用模组更新后仍放在 disabled_mods。旧平铺布局的同名 DLL 退出扫描，避免加载两份。安装版本记录最后提交。
 

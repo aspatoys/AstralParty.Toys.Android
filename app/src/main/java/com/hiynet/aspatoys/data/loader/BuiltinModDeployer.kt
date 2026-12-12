@@ -87,7 +87,6 @@ class BuiltinModDeployer(
 
         /** 这几个由 [BuiltinOverlay] 单独投放（悬浮窗需要额外处理外观与旧变速备份）。 */
         val DEFAULT_SKIP = setOf(
-            "LanguageUnlockMod",
             BuiltinOverlay.ID,
             BuiltinOverlay.SPEED_ID,
             BuiltinOverlay.CAMERA_ID,

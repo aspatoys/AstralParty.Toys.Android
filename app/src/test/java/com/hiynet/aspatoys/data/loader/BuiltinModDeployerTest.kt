@@ -19,6 +19,7 @@ class BuiltinModDeployerTest {
         "cesium/mods/BetaMod/BetaMod.dll" to byteArrayOf(2),
         "cesium/mods/BetaMod/BetaMod.json" to "{}".toByteArray(),
         "cesium/mods/LanguageUnlockMod/LanguageUnlockMod.dll" to byteArrayOf(3),
+        "cesium/mods/LanguageUnlockMod/data/zh.xml" to byteArrayOf(8),
         "cesium/mods/CesiumOverlayMod/CesiumOverlayMod.dll" to byteArrayOf(4),
         "cesium/mods/SpeedHackMod/SpeedHackMod.dll" to byteArrayOf(5),
         "cesium/mods/FreeCameraMod/FreeCameraMod.dll" to byteArrayOf(6),
@@ -35,12 +36,13 @@ class BuiltinModDeployerTest {
         val fs = InMemoryLoaderFs()
         val outcome = deployer(fs).deploy(root)
 
-        assertEquals(listOf("AlphaMod", "BetaMod"), outcome.modIds)
+        assertEquals(listOf("AlphaMod", "BetaMod", "LanguageUnlockMod"), outcome.modIds)
         assertTrue(outcome.disabled.isEmpty())
         assertArrayEquals(byteArrayOf(1), fs.files["$root/mods/AlphaMod/AlphaMod.dll"])
         assertArrayEquals(byteArrayOf(9), fs.files["$root/mods/AlphaMod/skins/new.png"])
+        assertArrayEquals(byteArrayOf(3), fs.files["$root/mods/LanguageUnlockMod/LanguageUnlockMod.dll"])
+        assertArrayEquals(byteArrayOf(8), fs.files["$root/mods/LanguageUnlockMod/data/zh.xml"])
         assertFalse(fs.exists("$root/mods/CesiumOverlayMod/CesiumOverlayMod.dll"))
-        assertFalse(fs.exists("$root/mods/LanguageUnlockMod/LanguageUnlockMod.dll"))
     }
 
     @Test

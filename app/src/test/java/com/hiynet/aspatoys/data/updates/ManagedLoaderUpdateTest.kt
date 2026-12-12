@@ -86,6 +86,7 @@ class ManagedLoaderUpdateTest {
         "mods/FreeCameraMod/FreeCameraMod.dll" to text("win-camera"),
         "mods/CesiumOverlayMod/CesiumOverlayMod.dll" to text("win-overlay"),
         "mods/LanguageUnlockMod/LanguageUnlockMod.dll" to text("win-lang"),
+        "mods/LanguageUnlockMod/data/zh.xml" to text("zh-xml"),
         "mods/PvePanelMod/PvePanelMod.dll" to text("pve"),
         "mods/PvePanelMod/data/card.png" to text("png"),
         "bootstrap/CesiumLoader.Bootstrap.dll" to text("bootstrap"),
@@ -95,16 +96,17 @@ class ManagedLoaderUpdateTest {
     @Test fun `prepare keeps sdk mods and resources but drops protected windows mods`() = withTemp { dir ->
         val fs = MemoryFs()
         val pkg = ManagedLoaderUpdate(fs).prepare(zip(dir, payload), "3.8.7", File(dir, "stage"))
-        assertEquals(listOf("ExampleStyleMod", "PvePanelMod"), pkg.mods)
+        assertEquals(listOf("ExampleStyleMod", "LanguageUnlockMod", "PvePanelMod"), pkg.mods)
         assertEquals("3.8.7", pkg.version)
         assertTrue(pkg.files.containsKey("sdk/CesiumLoader.SDK.dll"))
         assertTrue(pkg.files.containsKey("CesiumLoader-LICENSE.txt"))
         assertTrue(pkg.files.containsKey("mods/ExampleStyleMod/ExampleStyleMod.dll"))
         assertTrue(pkg.files.containsKey("mods/ExampleStyleMod/ExampleStyleMod.json"))
         assertTrue(pkg.files.containsKey("mods/ExampleStyleMod/data/zh.pack"))
+        assertTrue(pkg.files.containsKey("mods/LanguageUnlockMod/LanguageUnlockMod.dll"))
+        assertTrue(pkg.files.containsKey("mods/LanguageUnlockMod/data/zh.xml"))
         assertFalse(pkg.files.keys.any { it.endsWith("config.json") || it.endsWith("mod.cfg") })
         assertTrue(pkg.files.keys.none { it.contains("FontMod") || it.contains("SpeedHackMod") || it.contains("FreeCameraMod") || it.contains("CesiumOverlayMod") })
-        assertTrue(pkg.files.keys.none { it.contains("LanguageUnlockMod") })
         assertTrue(pkg.files.keys.none { it.startsWith("bootstrap/") || it == "doorstop_config.json" || it.endsWith(".pdb") })
         assertFalse(File(dir, "stage/sdk/CesiumLoader.SDK.dll").readText().isEmpty())
     }
@@ -375,7 +377,7 @@ class ManagedLoaderUpdateTest {
         val installer = ManagedLoaderUpdate(fs)
         val pkg = installer.prepare(zip(dir, payload, version = "3.8.10", name = "cesium-loader-3.8.10.zip"), expectedVersion = null, staging = File(dir, "stage"))
         assertEquals("3.8.10", pkg.version)
-        assertEquals(listOf("ExampleStyleMod", "PvePanelMod"), pkg.mods)
+        assertEquals(listOf("ExampleStyleMod", "LanguageUnlockMod", "PvePanelMod"), pkg.mods)
 
         installer.install(root, pkg, source = "local-import")
         assertEquals("sdk", fs.files["$root/sdk/CesiumLoader.SDK.dll"]!!.toString(Charsets.UTF_8))

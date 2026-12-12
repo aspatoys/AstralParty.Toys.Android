@@ -78,7 +78,7 @@ class ManagedLoaderUpdate(private val fs: LoaderFs) {
                 val pieces = relative.split('/')
                 val isSdk = relative == "sdk/CesiumLoader.SDK.dll"
                 val isLicense = relative in setOf("CesiumLoader-LICENSE.txt", "CesiumLoader-NOTICE.txt")
-                val isMod = pieces.size >= 3 && pieces[0] == "mods" && idPattern.matches(pieces[1]) && protectedMods.none { it.equals(pieces[1], true) } && !pieces[1].equals("LanguageUnlockMod", true)
+                val isMod = pieces.size >= 3 && pieces[0] == "mods" && idPattern.matches(pieces[1]) && protectedMods.none { it.equals(pieces[1], true) }
                 if (!isSdk && !isLicense && !isMod) continue
                 if (isMod && pieces.last().lowercase() in setOf("config.json", "mod.cfg")) continue
                 val expected = (hashes[entry.name] as? JsonPrimitive)?.content?.lowercase() ?: error("清单未覆盖文件：${entry.name}")
@@ -136,7 +136,7 @@ class ManagedLoaderUpdate(private val fs: LoaderFs) {
             val parts = relative.split('/')
             relative == "sdk/CesiumLoader.SDK.dll" || relative in setOf("CesiumLoader-LICENSE.txt", "CesiumLoader-NOTICE.txt") ||
                 (parts.size >= 3 && parts[0] == "mods" && idPattern.matches(parts[1]) && protectedMods.none { it.equals(parts[1], true) } &&
-                    !parts[1].equals("LanguageUnlockMod", true) && parts.last().lowercase() !in setOf("config.json", "mod.cfg"))
+                    parts.last().lowercase() !in setOf("config.json", "mod.cfg"))
         }) { "加载器包包含不允许部署的文件。" }
         check(fs.isAvailable()) { "请先连接 Shizuku / Root。" }
         check(fs.exists("$root/sdk/CesiumLoader.SDK.dll") || fs.exists("$root/CesiumLoader.SDK.dll")) { "请先安装 Android 加载器。" }

@@ -75,6 +75,9 @@ if args.tools:
         character = compile_mod('CharacterSkinMod', [sdk] + [args.refs / name for name in (
             'UnityEngine.CoreModule.dll', 'AstralParty.Runtime.dll', 'UniTask.dll',
             'Google.Protobuf.Runtime.dll', 'Unity.Addressables.dll', 'Unity.ResourceManager.dll')])
+        language = compile_mod('LanguageUnlockMod', [sdk] + [args.refs / name for name in (
+            'UnityEngine.CoreModule.dll', 'AstralParty.Runtime.dll', 'UniTask.dll',
+            'Google.Protobuf.Runtime.dll', 'Unity.Addressables.dll', 'Unity.ResourceManager.dll')])
 else:
     project = 'CesiumOverlayMod' if ui_only else 'SpeedHackMod'
     subprocess.run(['dotnet', 'build', str(ROOT / project), '-c', 'Release', '--nologo',
@@ -89,6 +92,8 @@ else:
         card = ROOT / 'CardSkinMod/bin/Release/netstandard2.0/CardSkinMod.dll'
         subprocess.run(['dotnet', 'build', str(ROOT / 'CharacterSkinMod'), '-c', 'Release', '--nologo', '-p:GameRefs=' + str(args.refs.resolve()), '-p:CesiumSdkDll=' + str(sdk.resolve())], check=True)
         character = ROOT / 'CharacterSkinMod/bin/Release/netstandard2.0/CharacterSkinMod.dll'
+        subprocess.run(['dotnet', 'build', str(ROOT / 'LanguageUnlockMod'), '-c', 'Release', '--nologo', '-p:GameRefs=' + str(args.refs.resolve()), '-p:CesiumSdkDll=' + str(sdk.resolve())], check=True)
+        language = ROOT / 'LanguageUnlockMod/bin/Release/netstandard2.0/LanguageUnlockMod.dll'
 
 staged = out / 'assets'
 target = staged / 'mods/CesiumOverlayMod'
@@ -141,6 +146,12 @@ if not ui_only:
     card_target.mkdir(parents=True, exist_ok=True)
     shutil.copy2(card, card_target / 'CardSkinMod.dll')
     shutil.copy2(ROOT / 'CardSkinMod/CardSkinMod.json', card_target / 'CardSkinMod.json')
+    language_target = staged / 'mods/LanguageUnlockMod'
+    language_target.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(language, language_target / 'LanguageUnlockMod.dll')
+    shutil.copy2(ROOT / 'LanguageUnlockMod/LanguageUnlockMod.json', language_target / 'LanguageUnlockMod.json')
+    shutil.copy2(ROOT / 'LanguageUnlockMod/README.md', language_target / 'README.md')
+    shutil.copytree(ROOT / 'LanguageUnlockMod/data', language_target / 'data', dirs_exist_ok=True)
 shutil.copytree(staged, assets, dirs_exist_ok=True)
 if not ui_only:
     # 角色皮肤不随加载器自动部署（不进 staged，也就不进手机端托管载荷），

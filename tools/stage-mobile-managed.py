@@ -9,6 +9,7 @@ import tempfile
 import zipfile
 
 
+# Built from mods/ into overlay_assets (includes LanguageUnlockMod 1.1.0 with Android CN/JP support).
 MOBILE_OVERRIDDEN_MODS = {
     'cesiumoverlaymod',
     'speedhackmod',

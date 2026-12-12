@@ -565,7 +565,6 @@ class LoaderInstaller(
     /** 记下这次的装载状态：加载器版本、SDK 版本、内置模组清单，供模组页与 SDK 门槛检查读取。 */
     private fun writeInstalledIndex(log: (String) -> Unit) {
         val modIds = context.assets.list(MODS_ASSET_DIR).orEmpty()
-            .filterNot { it == "LanguageUnlockMod" }
             .sorted()
         val version = loaderVersion()
         val payload = buildString {
