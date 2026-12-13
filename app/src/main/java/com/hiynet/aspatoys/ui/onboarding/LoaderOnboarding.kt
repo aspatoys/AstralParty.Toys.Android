@@ -1,7 +1,33 @@
 package com.hiynet.aspatoys.ui.onboarding
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -11,10 +37,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -23,15 +50,28 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.data.apps.InstalledAppRepository
 import com.hiynet.aspatoys.data.settings.AppSettings
@@ -40,27 +80,48 @@ import com.hiynet.aspatoys.installer.RootShell
 import com.hiynet.aspatoys.installer.ShizukuShell
 import com.hiynet.aspatoys.ui.components.EmphasisButton
 import com.hiynet.aspatoys.ui.components.Operations
+import com.hiynet.aspatoys.ui.components.ParticleArcOverlay
+import com.hiynet.aspatoys.ui.components.ParticleArcState
+import com.hiynet.aspatoys.ui.components.SegmentedProgressRing
 import com.hiynet.aspatoys.ui.components.Snackbars
 import com.hiynet.aspatoys.ui.components.TargetChip
+import com.hiynet.aspatoys.ui.components.centerInRoot
+import com.hiynet.aspatoys.ui.components.framerSpring
+import com.hiynet.aspatoys.ui.components.rememberParticleArcState
+import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.loader.TargetAppList
 import com.hiynet.cesiumloader.core.AndroidPaths
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class OnboardingStep(val label: String) {
-    Welcome("开始之前"),
-    Target("选择目标游戏"),
-    Privilege("授权访问"),
-    Install("安装加载器"),
-    Done("完成"),
+/**
+ * 引导清单里的三项。完成与否全看真实状态（确认过目标 / 拿到提权 / 加载器已在目标包名下），
+ * 「了解说明」和「重启游戏」不算项：前者没有可判定的完成态，后者 App 这边检测不到。
+ */
+private enum class ChecklistItem(val title: String, val description: String) {
+    Target("选择目标游戏", "加载器要装进游戏自己的私有目录，所以先确认改的是哪个游戏。只选一个，之后随时能换。"),
+    Privilege("授权访问", "写游戏私有目录只能借设备上的高权限身份：Shizuku 或 Root，两种选一个。"),
+    Install("安装加载器", "写入托管 SDK、官方模组和引导程序，并把注入补丁写进游戏的热更缓存。已有的用户配置保留。"),
 }
 
+/** 完成瞬间到移进「已完成」区之间的时长（原版 560ms）。 */
+private const val SettleMillis = 560L
+
+/** 最后一项落定后，再过多久环变对勾、弹出「进入应用」（原版 340ms）。 */
+private const val AllSetDelayMillis = 340L
+
 /**
- * 首次使用引导：没装过加载器时，一步一步把人带到"选好目标游戏 + 装好加载器"。
+ * 首次使用引导：没装过加载器时，用一张清单把人带到"选好目标游戏 + 装好加载器"。
+ *
+ * 当前待办项以浅色卡片展开操作区；做完一项，从按钮里抛出一颗粒子沿弧线飞进右上角的分段进度环，
+ * 落下那一刻填满一段，随后这一项收起、移进底部「已完成」，下一项自动展开。三项都完成后环弹成对勾，
+ * 弹出「进入应用」。已完成的项点一下能重新展开修改。
  *
  * 这一步只允许选**一个**目标（安卓版一次只管理一个游戏），之后随时能在加载器页或设置里换。
- * 任何一步都能退出：退出会把 [AppSettings.onboardingCompleted] 标上，不反复弹。
+ * 任何时候都能退出：退出会把 [AppSettings.onboardingCompleted] 标上，不反复弹。
  */
 @Composable
 fun LoaderOnboarding(
@@ -72,13 +133,17 @@ fun LoaderOnboarding(
     val scope = rememberCoroutineScope()
     val repository = remember { InstalledAppRepository(context.applicationContext) }
     val permissionVersion = ShizukuShell.permissionVersion
+    val reducedMotion = rememberReducedMotion()
 
-    var step by remember { mutableStateOf(OnboardingStep.Welcome) }
     var gamePackage by remember { mutableStateOf(settings.gamePackage) }
     val targetLabel = remember(gamePackage) { InstalledAppRepository.appLabel(context, gamePackage) }
+    var targetConfirmed by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf(settings.privilegeMode) }
     var granted by remember { mutableStateOf(false) }
+    var grantChecked by remember { mutableStateOf(false) }
+    var rootRecheck by remember { mutableIntStateOf(0) }
     var installed by remember { mutableStateOf(false) }
+    var installChecked by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
     var installing by remember { mutableStateOf(false) }
 
@@ -92,24 +157,27 @@ fun LoaderOnboarding(
         gamePackage = next
     }
 
-    LaunchedEffect(permissionVersion, mode) {
+    LaunchedEffect(permissionVersion, mode, rootRecheck) {
         granted = withContext(Dispatchers.IO) {
             runCatching {
                 if (mode == AppSettings.PrivilegeRoot) RootShell.isAvailable()
                 else ShizukuShell.isServiceAlive() && ShizukuShell.hasPermission()
             }.getOrDefault(false)
         }
+        grantChecked = true
     }
 
-    // 进到"安装"这一步时先看一眼：已经装过就直接让人往下走，不用重装一遍。
-    LaunchedEffect(step, permissionVersion) {
-        if (step != OnboardingStep.Install) return@LaunchedEffect
+    // 看一眼目标包名下是不是已经有加载器：装过就直接算完成，不用重装一遍。
+    // 等提权检查先出结果——有的设备没提权读不到状态，先查会把"已安装"误判成"未安装"再跳回来。
+    LaunchedEffect(gamePackage, permissionVersion, granted, grantChecked) {
+        if (!grantChecked || installing) return@LaunchedEffect
         checking = true
         installed = withContext(Dispatchers.IO) {
             runCatching { LoaderInstaller(context.applicationContext, gamePackage).status().loaderPayload }
                 .getOrDefault(false)
         }
         checking = false
+        installChecked = true
     }
 
     fun install() {
@@ -124,7 +192,6 @@ fun LoaderOnboarding(
                 installed = result.loaderPayload
                 settings.onboardingCompleted = true
                 operation.succeed("已安装到 $targetLabel。完全退出并重新启动游戏后生效。")
-                step = OnboardingStep.Done
             } catch (error: Throwable) {
                 operation.fail("没有完成：" + (error.message ?: error.toString()))
             } finally {
@@ -133,175 +200,560 @@ fun LoaderOnboarding(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("首次使用", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            Text(step.label, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+    fun isDone(item: ChecklistItem) = when (item) {
+        ChecklistItem.Target -> targetConfirmed
+        ChecklistItem.Privilege -> granted
+        ChecklistItem.Install -> installed
+    }
+
+    // ———— 清单的展示状态（和真实状态分开：真实状态一变，展示按动效节奏慢半拍跟上）————
+    /** 已移进「已完成」区的项，按完成先后排。null 表示首轮检查还没出结果。 */
+    var settled by remember { mutableStateOf<List<ChecklistItem>?>(null) }
+    /** 刚完成、还留在原位亮着对勾的项（粒子在飞）。 */
+    var landing by remember { mutableStateOf(emptySet<ChecklistItem>()) }
+    /** 进度环上已填的项（粒子落下才填）。 */
+    var filled by remember { mutableStateOf(emptySet<ChecklistItem>()) }
+    /** 用户点开的项；null 时展开第一个待办。 */
+    var focus by remember { mutableStateOf<ChecklistItem?>(null) }
+    var allSet by remember { mutableStateOf(false) }
+    var completedOpen by remember { mutableStateOf(true) }
+
+    val particles = rememberParticleArcState()
+    val anchors = remember { mutableMapOf<ChecklistItem, LayoutCoordinates>() }
+    val iconAnchors = remember { mutableMapOf<ChecklistItem, LayoutCoordinates>() }
+    var ringCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val jobs = remember { mutableMapOf<ChecklistItem, Job>() }
+
+    fun launchParticle(item: ChecklistItem) {
+        val ring = ringCoordinates?.takeIf { it.isAttached } ?: return
+        // 优先从这一项的操作按钮里抛；按钮不在（项是收起状态时异步完成的）就从行首的状态圆点抛。
+        val source = anchors[item]?.takeIf { it.isAttached } ?: iconAnchors[item]?.takeIf { it.isAttached } ?: return
+        particles.launch(source.centerInRoot(), ring.centerInRoot())
+    }
+
+    val initialResolved = installChecked
+    LaunchedEffect(initialResolved) {
+        if (!initialResolved) return@LaunchedEffect
+        snapshotFlow { ChecklistItem.entries.filter { isDone(it) }.toSet() }.collect { current ->
+            val shown = settled
+            if (shown == null) {
+                // 首轮：进来时就已满足的项（之前授权过、装过）直接摆进已完成，不放粒子。
+                settled = ChecklistItem.entries.filter { it in current }
+                filled = current
+                return@collect
+            }
+            // 状态倒退（换了目标后没装过、授权被收回）：直接退回待办，不做庆祝。
+            val gone = (shown.toSet() + landing + filled) - current
+            gone.forEach { jobs.remove(it)?.cancel() }
+            if (gone.isNotEmpty()) {
+                settled = shown - gone
+                landing = landing - gone
+                filled = filled - gone
+            }
+            val added = current - settled.orEmpty().toSet() - landing
+            added.forEach { item ->
+                jobs[item] = launch {
+                    landing = landing + item
+                    if (!reducedMotion) {
+                        launchParticle(item)
+                        delay(ParticleArcState.LandMillis)
+                    }
+                    filled = filled + item
+                    if (!reducedMotion) delay(SettleMillis - ParticleArcState.LandMillis)
+                    settled = settled.orEmpty() + item
+                    landing = landing - item
+                    if (focus == item) focus = null
+                    jobs.remove(item)
+                }
+            }
         }
+    }
 
-        Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
-            when (step) {
-                OnboardingStep.Welcome -> WelcomeStep()
+    val settledList = settled.orEmpty()
+    val pending = ChecklistItem.entries.filter { it !in settledList }
+    val visuallyComplete = settled != null && settledList.size == ChecklistItem.entries.size
+    LaunchedEffect(visuallyComplete) {
+        if (visuallyComplete) {
+            if (!reducedMotion) delay(AllSetDelayMillis)
+            allSet = true
+        } else {
+            allSet = false
+        }
+    }
+    val expanded = focus ?: pending.firstOrNull()
 
-                OnboardingStep.Target -> Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+    @Composable
+    fun ItemBody(item: ChecklistItem, reopened: Boolean) {
+        when (item) {
+            ChecklistItem.Target -> TargetAction(
+                repository = repository,
+                targetLabel = targetLabel,
+                gamePackage = gamePackage,
+                reopened = reopened,
+                onSelect = { select(it) },
+                onConfirm = {
+                    if (targetConfirmed) focus = null else targetConfirmed = true
+                },
+                anchor = Modifier.onGloballyPositioned { anchors[item] = it },
+            )
+
+            ChecklistItem.Privilege -> PrivilegeAction(
+                mode = mode,
+                granted = granted,
+                onModeChanged = { next ->
+                    mode = next
+                    settings.privilegeMode = next
+                    ShizukuShell.setMode(next)
+                    onModeChanged(next)
+                },
+                onGrantShizuku = {
+                    // 服务没起来时 requestPermission() 什么都不做，要给个提示。
+                    if (ShizukuShell.isServiceAlive()) ShizukuShell.requestPermission()
+                    else Snackbars.show("Shizuku 没在运行：先打开 Shizuku App 启动服务，再回来点授权。")
+                },
+                onRecheckRoot = {
+                    RootShell.reset()
+                    rootRecheck++
+                },
+                anchor = Modifier.onGloballyPositioned { anchors[item] = it },
+            )
+
+            ChecklistItem.Install -> InstallAction(
+                targetLabel = targetLabel,
+                gamePackage = gamePackage,
+                granted = granted,
+                checking = checking,
+                installed = installed,
+                installing = installing,
+                onInstall = { install() },
+                anchor = Modifier.onGloballyPositioned { anchors[item] = it },
+            )
+        }
+    }
+
+    fun summary(item: ChecklistItem): String = when (item) {
+        ChecklistItem.Target -> "$targetLabel（$gamePackage）"
+        ChecklistItem.Privilege -> (if (mode == AppSettings.PrivilegeRoot) "Root" else "Shizuku") +
+            if (granted) " · 已就绪" else " · 未授权"
+        ChecklistItem.Install -> if (installed) "已安装到 $targetLabel" else "还没有安装"
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // —— 标题 + 进度环 ——
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("首次使用", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    SwapText(
+                        text = if (allSet) "全部就绪" else "开始之前",
+                        reducedMotion = reducedMotion,
+                    ) {
+                        Text(it, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    }
                     Text(
-                        "加载器要装进游戏自己的私有目录，所以先确认改的是哪个游戏。这一步只选一个，之后可以随时切换。",
-                        style = MaterialTheme.typography.bodyMedium,
+                        if (settled == null) "正在检查这台设备…" else "已完成 ${filled.size} / ${ChecklistItem.entries.size} 项",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    TargetChip(
-                        label = targetLabel,
-                        packageName = gamePackage,
-                        knownChannel = AndroidPaths.isGamePackage(gamePackage),
-                    )
-                    TargetAppList(
-                        repository = repository,
-                        currentPackage = gamePackage,
-                        onSelect = { select(it) },
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                    )
                 }
-
-                OnboardingStep.Privilege -> PrivilegeStep(
-                    mode = mode,
-                    granted = granted,
-                    onModeChanged = { next ->
-                        mode = next
-                        settings.privilegeMode = next
-                        ShizukuShell.setMode(next)
-                        onModeChanged(next)
-                    },
-                    onGrantShizuku = {
-                        // 服务没起来时 requestPermission() 什么都不做，要给个提示。
-                        if (ShizukuShell.isServiceAlive()) ShizukuShell.requestPermission()
-                        else Snackbars.show("Shizuku 没在运行：先打开 Shizuku App 启动服务，再回来点授权。")
-                    },
-                    onRecheckRoot = { RootShell.reset() },
+                SegmentedProgressRing(
+                    segments = ChecklistItem.entries.size,
+                    filled = filled.size,
+                    complete = allSet,
+                    reducedMotion = reducedMotion,
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .size(44.dp)
+                        .onGloballyPositioned { ringCoordinates = it },
                 )
-
-                OnboardingStep.Install -> InstallStep(
-                    targetLabel = targetLabel,
-                    gamePackage = gamePackage,
-                    checking = checking,
-                    installed = installed,
-                    installing = installing,
-                    onInstall = { install() },
-                )
-
-                OnboardingStep.Done -> DoneStep(targetLabel = targetLabel)
             }
-        }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            when (step) {
-                OnboardingStep.Welcome -> {
-                    EmphasisButton(primary = true, onClick = { step = OnboardingStep.Target }) { Text("开始") }
-                    TextButton(onClick = { finish() }) { Text("跳过引导") }
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(bottom = 8.dp),
+            ) {
+                item(key = "intro") {
+                    Text(
+                        "安卓版的 CesiumLoader 装在游戏的私有目录里，需要借 Shizuku 或 Root 身份才能写入。" +
+                            "同一时间只管理一个游戏，各渠道服的模组和配置互不影响。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = itemMotion(reducedMotion).padding(bottom = 6.dp),
+                    )
                 }
 
-                OnboardingStep.Target -> {
-                    EmphasisButton(primary = true, onClick = { step = OnboardingStep.Privilege }) { Text("下一步") }
-                    TextButton(onClick = { step = OnboardingStep.Welcome }) { Text("上一步") }
-                }
-
-                OnboardingStep.Privilege -> {
-                    EmphasisButton(primary = true, onClick = { step = OnboardingStep.Install }) { Text("下一步") }
-                    TextButton(onClick = { step = OnboardingStep.Target }) { Text("上一步") }
-                }
-
-                OnboardingStep.Install -> {
-                    if (installed) {
-                        EmphasisButton(primary = true, onClick = { step = OnboardingStep.Done }) { Text("已安装，下一步") }
+                item(key = "all-set") {
+                    AnimatedVisibility(
+                        visible = allSet,
+                        modifier = itemMotion(reducedMotion),
+                        enter = if (reducedMotion) EnterTransition.None else
+                            fadeIn(tween(220)) +
+                                expandVertically(framerSpring(420f, 34f, 0.8f)) +
+                                slideInVertically(framerSpring(420f, 34f, 0.8f)) { -it / 8 } +
+                                scaleIn(framerSpring(460f, 24f, 0.75f), initialScale = 0.92f),
+                        exit = if (reducedMotion) ExitTransition.None else
+                            fadeOut(tween(150)) + shrinkVertically() + scaleOut(targetScale = 0.96f),
+                    ) {
+                        AllSetCard(targetLabel = targetLabel, onEnter = { finish() })
                     }
-                    TextButton(onClick = { step = OnboardingStep.Privilege }) { Text("上一步") }
                 }
 
-                OnboardingStep.Done -> {
-                    EmphasisButton(primary = true, onClick = { finish() }) { Text("进入应用") }
+                pending.forEach { item ->
+                    item(key = item.name) {
+                        ChecklistRow(
+                            item = item,
+                            summary = summary(item),
+                            done = item in landing,
+                            busy = item == ChecklistItem.Install && (installing || checking),
+                            expanded = item == expanded,
+                            settledStyle = false,
+                            reducedMotion = reducedMotion,
+                            onToggle = { focus = if (item == expanded && focus == item) null else item },
+                            iconAnchor = Modifier.onGloballyPositioned { iconAnchors[item] = it },
+                            modifier = itemMotion(reducedMotion),
+                        ) { ItemBody(item, reopened = false) }
+                    }
+                }
+
+                if (settledList.isNotEmpty()) {
+                    item(key = "completed-header") {
+                        CompletedHeader(
+                            count = settledList.size,
+                            open = completedOpen,
+                            reducedMotion = reducedMotion,
+                            onToggle = { completedOpen = !completedOpen },
+                            modifier = itemMotion(reducedMotion).padding(top = 8.dp),
+                        )
+                    }
+                    if (completedOpen) {
+                        settledList.forEach { item ->
+                            item(key = item.name) {
+                                ChecklistRow(
+                                    item = item,
+                                    summary = summary(item),
+                                    done = true,
+                                    busy = item == ChecklistItem.Install && installing,
+                                    expanded = item == focus,
+                                    settledStyle = true,
+                                    reducedMotion = reducedMotion,
+                                    onToggle = { focus = if (focus == item) null else item },
+                                    iconAnchor = Modifier.onGloballyPositioned { iconAnchors[item] = it },
+                                    modifier = itemMotion(reducedMotion),
+                                ) { ItemBody(item, reopened = true) }
+                            }
+                        }
+                    }
                 }
             }
+
+            TextButton(onClick = { finish() }, modifier = Modifier.align(Alignment.Start)) {
+                Text(if (allSet) "稍后重启游戏" else "稍后再说")
+            }
         }
-        TextButton(onClick = { finish() }, modifier = Modifier.align(Alignment.Start)) {
-            Text(if (step == OnboardingStep.Done) "稍后重启游戏" else "稍后再说")
+
+        ParticleArcOverlay(state = particles)
+    }
+}
+
+/** 列表项的进出场与重排（项从待办移到「已完成」就是靠这个滑过去的）；减少动画时全部直接切换。 */
+private fun LazyItemScope.itemMotion(reducedMotion: Boolean): Modifier =
+    if (reducedMotion) {
+        Modifier.animateItem(fadeInSpec = null, placementSpec = null, fadeOutSpec = null)
+    } else {
+        Modifier.animateItem(
+            fadeInSpec = tween(200),
+            placementSpec = framerSpring(420f, 34f, 0.8f),
+            fadeOutSpec = tween(160),
+        )
+    }
+
+@Composable
+private fun ChecklistRow(
+    item: ChecklistItem,
+    summary: String,
+    done: Boolean,
+    busy: Boolean,
+    expanded: Boolean,
+    settledStyle: Boolean,
+    reducedMotion: Boolean,
+    onToggle: () -> Unit,
+    iconAnchor: Modifier,
+    modifier: Modifier = Modifier,
+    body: @Composable () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val highlighted = expanded || (done && !settledStyle)
+    val container by animateColorAsState(
+        targetValue = if (highlighted) scheme.surfaceContainerHigh else Color.Transparent,
+        animationSpec = tween(200),
+        label = "row-container",
+    )
+    val shape = RoundedCornerShape(16.dp)
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .then(if (reducedMotion) Modifier else Modifier.animateContentSize(framerSpring(420f, 34f, 0.8f))),
+        shape = shape,
+        color = container,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = if (highlighted) 12.dp else 10.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onToggle),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                StatusDot(
+                    done = done,
+                    busy = busy,
+                    reducedMotion = reducedMotion,
+                    small = settledStyle && !expanded,
+                    modifier = Modifier.padding(top = 1.dp).then(iconAnchor),
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        item.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = if (settledStyle && !expanded) FontWeight.Normal else FontWeight.SemiBold,
+                        color = if (settledStyle && !expanded) scheme.onSurfaceVariant else scheme.onSurface,
+                    )
+                    val detail = if (highlighted && !settledStyle) item.description else summary
+                    if (highlighted || settledStyle) {
+                        SwapText(text = detail, reducedMotion = reducedMotion) {
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = if (highlighted) 4 else 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                Text(
+                    when {
+                        settledStyle && expanded -> "收起"
+                        done -> "已完成"
+                        expanded -> ""
+                        else -> "去处理"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (done) scheme.primary else scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = if (reducedMotion) EnterTransition.None else
+                    fadeIn(tween(200)) + expandVertically(framerSpring(420f, 34f, 0.8f)),
+                exit = if (reducedMotion) ExitTransition.None else
+                    fadeOut(tween(150)) + shrinkVertically(framerSpring(420f, 34f, 0.8f)),
+            ) {
+                Column(modifier = Modifier.padding(top = 12.dp, start = 30.dp)) { body() }
+            }
+        }
+    }
+}
+
+/** 行首状态：虚线空圈 → 转圈（安装/检查中）→ 实心对勾（弹出）。 */
+@Composable
+private fun StatusDot(
+    done: Boolean,
+    busy: Boolean,
+    reducedMotion: Boolean,
+    small: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val active = scheme.primary
+    val onActive = scheme.onPrimary
+    val track = scheme.outline.copy(alpha = 0.55f)
+    val doneScale by animateFloatAsState(
+        targetValue = if (done) 1f else 0f,
+        animationSpec = if (reducedMotion) snap() else framerSpring(460f, 24f, 0.75f),
+        label = "dot-done",
+    )
+    val rotation = if (busy && !done && !reducedMotion) {
+        val transition = rememberInfiniteTransition(label = "dot-spin")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+            label = "dot-rotation",
+        ).value
+    } else {
+        0f
+    }
+    val sizeDp = if (small) 18.dp else 20.dp
+    Canvas(modifier = modifier.size(sizeDp)) {
+        val r = size.minDimension / 2f
+        val c = Offset(size.width / 2f, size.height / 2f)
+        if (doneScale < 0.999f) {
+            val idleAlpha = (1f - doneScale).coerceIn(0f, 1f)
+            if (busy) {
+                drawCircle(
+                    color = track,
+                    radius = r - 1.5f.dp.toPx(),
+                    center = c,
+                    alpha = idleAlpha,
+                    style = Stroke(1.6f.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))),
+                )
+                drawArc(
+                    color = active,
+                    startAngle = -90f + rotation,
+                    sweepAngle = 90f,
+                    useCenter = false,
+                    topLeft = Offset(c.x - r + 1.5f.dp.toPx(), c.y - r + 1.5f.dp.toPx()),
+                    size = androidx.compose.ui.geometry.Size((r - 1.5f.dp.toPx()) * 2, (r - 1.5f.dp.toPx()) * 2),
+                    alpha = idleAlpha,
+                    style = Stroke(1.8f.dp.toPx(), cap = StrokeCap.Round),
+                )
+            } else {
+                drawCircle(
+                    color = track,
+                    radius = r - 1.5f.dp.toPx(),
+                    center = c,
+                    alpha = idleAlpha,
+                    style = Stroke(1.5f.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.5f.dp.toPx(), 2.5f.dp.toPx()))),
+                )
+            }
+        }
+        if (doneScale > 0.001f) {
+            val s = 0.5f + 0.5f * doneScale
+            val alpha = doneScale.coerceIn(0f, 1f)
+            drawCircle(color = active, radius = r * s, center = c, alpha = alpha)
+            val u = r / 9f * s
+            val path = androidx.compose.ui.graphics.Path().apply {
+                moveTo(c.x - 3.6f * u, c.y + 0.2f * u)
+                lineTo(c.x - 1f * u, c.y + 2.8f * u)
+                lineTo(c.x + 3.8f * u, c.y - 2.4f * u)
+            }
+            drawPath(
+                path = path,
+                color = onActive,
+                alpha = alpha,
+                style = Stroke(width = 1.9f * u, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
         }
     }
 }
 
 @Composable
-private fun WelcomeStep() {
+private fun CompletedHeader(
+    count: Int,
+    open: Boolean,
+    reducedMotion: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val rotation by animateFloatAsState(
+        targetValue = if (open) 0f else 180f,
+        animationSpec = if (reducedMotion) snap() else framerSpring(520f, 36f, 0.72f),
+        label = "completed-chevron",
+    )
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "已完成（$count）",
+            style = MaterialTheme.typography.labelLarge,
+            color = scheme.onSurfaceVariant,
+        )
+        val chevron = scheme.onSurfaceVariant
+        Canvas(modifier = Modifier.size(14.dp).graphicsLayer { rotationZ = rotation }) {
+            val w = size.width
+            val h = size.height
+            val path = androidx.compose.ui.graphics.Path().apply {
+                moveTo(w * 0.25f, h * 0.38f)
+                lineTo(w * 0.5f, h * 0.62f)
+                lineTo(w * 0.75f, h * 0.38f)
+            }
+            drawPath(path, chevron, style = Stroke(1.6f.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        }
+    }
+}
+
+@Composable
+private fun AllSetCard(targetLabel: String, onEnter: () -> Unit) {
     Column(
-        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            "安卓版的 CesiumLoader 装在游戏的私有目录里，需要借 Shizuku 或 Root 身份才能写入。",
+            "$targetLabel 的加载器已就位。完全退出并重新启动游戏后生效，游戏内会出现悬浮窗。" +
+                "之后可以在「模组」页管理模组和配置，在「加载器」页切换目标游戏或更新加载器。",
             style = MaterialTheme.typography.bodyMedium,
         )
-        StepLine("1", "选一个目标游戏（渠道服也可以）")
-        StepLine("2", "授权 Shizuku 或 Root")
-        StepLine("3", "安装内置加载器，然后完全退出并重启游戏")
-        Text(
-            "同一时间只管理一个游戏。装完之后可以在「加载器」页或设置里换目标，各渠道服的模组和配置互不影响。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        EmphasisButton(
+            primary = true,
+            onClick = onEnter,
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+        ) { Text("进入应用") }
+    }
+}
+
+@Composable
+private fun TargetAction(
+    repository: InstalledAppRepository,
+    targetLabel: String,
+    gamePackage: String,
+    reopened: Boolean,
+    onSelect: (String) -> Unit,
+    onConfirm: () -> Unit,
+    anchor: Modifier,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        TargetChip(
+            label = targetLabel,
+            packageName = gamePackage,
+            knownChannel = AndroidPaths.isGamePackage(gamePackage),
         )
-    }
-}
-
-@Composable
-private fun StepLine(index: String, text: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Surface(
-            shape = RoundedCornerShape(999.dp),
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            modifier = Modifier.size(24.dp),
-        ) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    index,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-            }
+        // 清单本身在滚动，应用列表给个固定高度，在里面单独滚。
+        TargetAppList(
+            repository = repository,
+            currentPackage = gamePackage,
+            onSelect = onSelect,
+            modifier = Modifier.fillMaxWidth().height(360.dp),
+        )
+        EmphasisButton(primary = true, onClick = onConfirm, modifier = anchor) {
+            Text(if (reopened) "完成修改" else "就改这个游戏")
         }
-        Text(text, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
 @Composable
-private fun PrivilegeStep(
+private fun PrivilegeAction(
     mode: String,
     granted: Boolean,
     onModeChanged: (String) -> Unit,
     onGrantShizuku: () -> Unit,
     onRecheckRoot: () -> Unit,
+    anchor: Modifier,
 ) {
     val root = mode == AppSettings.PrivilegeRoot
-    Column(
-        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(
-            "写游戏私有目录只能借设备上的高权限身份，两种选一个：",
-            style = MaterialTheme.typography.bodyMedium,
-        )
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             EmphasisButton(primary = !root, onClick = { onModeChanged(AppSettings.PrivilegeShizuku) }) { Text("Shizuku") }
             EmphasisButton(primary = root, onClick = { onModeChanged(AppSettings.PrivilegeRoot) }) { Text("Root") }
@@ -314,9 +766,10 @@ private fun PrivilegeStep(
         EmphasisButton(
             primary = !granted,
             onClick = { if (root) onRecheckRoot() else onGrantShizuku() },
+            modifier = anchor,
         ) { Text(if (root) "重新检测 Root" else "授权 Shizuku") }
         Text(
-            if (granted) "已就绪。" else "还没有可用的提权：可以先往下走，但装不了加载器。",
+            if (granted) "已就绪。" else "还没有可用的提权：可以先看下一项，但装不了加载器。",
             style = MaterialTheme.typography.bodyMedium,
             color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
         )
@@ -324,28 +777,22 @@ private fun PrivilegeStep(
 }
 
 @Composable
-private fun InstallStep(
+private fun InstallAction(
     targetLabel: String,
     gamePackage: String,
+    granted: Boolean,
     checking: Boolean,
     installed: Boolean,
     installing: Boolean,
     onInstall: () -> Unit,
+    anchor: Modifier,
 ) {
-    Column(
-        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("安装目标", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         Text(
             "$targetLabel（$gamePackage）",
             style = MaterialTheme.typography.bodyMedium,
             fontFamily = FontFamily.Monospace,
-        )
-        Text(
-            "会写入托管 SDK、官方模组和引导程序，并把注入补丁写进游戏的热更缓存。已有的用户配置保留。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         when {
             checking -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -358,8 +805,14 @@ private fun InstallStep(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
+
+            !granted -> Text(
+                "还没有可用的提权，先完成「授权访问」，不然装不进去。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
-        EmphasisButton(primary = true, enabled = !installing && !checking, onClick = onInstall) {
+        EmphasisButton(primary = true, enabled = !installing && !checking, onClick = onInstall, modifier = anchor) {
             Text(if (installed) "重新安装" else "安装内置加载器")
         }
         Spacer(Modifier.height(2.dp))
@@ -371,21 +824,19 @@ private fun InstallStep(
     }
 }
 
+/** 文字换内容时上下轻轻交叉淡入（原版的 contentKey 过渡）；减少动画时直接换。 */
 @Composable
-private fun DoneStep(targetLabel: String) {
-    Column(
-        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text("已完成", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Text(
-            "$targetLabel 的加载器已就位。完全退出并重新启动游戏后生效，游戏内会出现悬浮窗。",
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Text(
-            "之后可以在「模组」页管理模组和配置，在「加载器」页切换目标游戏或更新加载器。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+private fun SwapText(text: String, reducedMotion: Boolean, content: @Composable (String) -> Unit) {
+    if (reducedMotion) {
+        content(text)
+        return
     }
+    AnimatedContent(
+        targetState = text,
+        transitionSpec = {
+            (fadeIn(tween(150)) + slideInVertically(tween(150)) { it / 4 }) togetherWith
+                (fadeOut(tween(150)) + androidx.compose.animation.slideOutVertically(tween(150)) { -it / 4 })
+        },
+        label = "swap-text",
+    ) { content(it) }
 }
