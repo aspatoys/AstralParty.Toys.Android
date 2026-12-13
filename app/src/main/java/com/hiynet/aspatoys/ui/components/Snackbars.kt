@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
@@ -166,7 +167,7 @@ fun ToysSnackbarHost(modifier: Modifier = Modifier) {
 private const val UndoStagger = 38
 
 /** demo-04 的 spring(360, 30)：阻尼比 ≈ 0.79，进场能看到一点点回弹。 */
-private fun <T> UndoBarSpring() = spring<T>(dampingRatio = 0.79f, stiffness = 360f)
+private fun <T> UndoBarSpring() = MotionSprings.Spec360x30.spec<T>()
 
 @Composable
 private fun AnimatedVisibilityScope.UndoBar(data: SnackbarData, reducedMotion: Boolean, onAction: () -> Unit) {

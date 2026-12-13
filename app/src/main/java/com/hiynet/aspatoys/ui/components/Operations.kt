@@ -16,7 +16,6 @@ import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -95,6 +94,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.data.updates.UpdateProgressListener
 import com.hiynet.aspatoys.ui.format.Formats
+import com.hiynet.aspatoys.ui.motion.MotionEasing
+import com.hiynet.aspatoys.ui.motion.MotionSprings
+import com.hiynet.aspatoys.ui.motion.shimmerSweep
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
@@ -440,8 +442,8 @@ private fun OperationPill(operation: Operations.Operation, onClick: () -> Unit) 
     }
 }
 
-/** demo-14 的 spring(350, 30, mass 0.95)：换算成 Compose 的阻尼比 ≈ 0.82、刚度 ≈ 368。 */
-private fun <T> morphSpring() = spring<T>(dampingRatio = 0.82f, stiffness = 368f)
+/** demo-14 的 spring(350, 30, mass 0.95)。 */
+private fun <T> morphSpring() = MotionSprings.CardMorph.spec<T>()
 
 /** 收敛成行之后停多久再把面板收下去：够看清「它变成了一行结果」，又不至于要用户等。 */
 private const val SettleHoldMillis = 900L
@@ -749,7 +751,7 @@ private const val InkStaggerBudget = 320
 /** 原版：透明度 220ms 显出，颜色 420ms 从虹彩褪成正文色，曲线 (0.22, 1, 0.36, 1)。 */
 private const val InkFadeMillis = 220
 private const val InkColorMillis = 420
-private val InkEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+private val InkEasing = MotionEasing.Standard
 
 /**
  * 逐词着墨的一行字：每个词按顺序先以主题的三种强调色（tertiary / primary / secondary，对应原版的粉蓝绿虹彩）
@@ -926,13 +928,13 @@ private fun GlyphDot(symbol: String, container: Color, content: Color, size: Dp 
     }
 }
 
-/** demo-03 的 spring(420, 34)：阻尼比 ≈ 0.83，展开收起不回弹、但有弹簧的跟手感。 */
-private fun <T> heightSpring() = spring<T>(dampingRatio = 0.83f, stiffness = 420f)
+/** demo-03 代码块高度用的 `smooth` 弹簧（420 / 34 / m.8）：展开收起不回弹、但有弹簧的跟手感。 */
+private fun <T> heightSpring() = MotionSprings.Smooth.spec<T>()
 
 /**
  * 详细日志（动效库 demo-03）：
  * - 展开 / 收起、展开时新日志把列表撑高，高度都用弹簧连续过渡，不跳；
- * - 每次「复制日志」（[sweepKey] 加一），整块日志区从左到右掠过一道主色淡光，确认复制的就是这些。
+ * - 每次「复制日志」（[sweepKey] 加一），整块日志区从左到右掠过一道主色淡光（公共基础件 shimmerSweep），确认复制的就是这些。
  */
 @Composable
 private fun LogSection(lines: List<String>, open: Boolean, sweepKey: Int, reducedMotion: Boolean, onToggle: () -> Unit) {
@@ -942,7 +944,8 @@ private fun LogSection(lines: List<String>, open: Boolean, sweepKey: Int, reduce
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(scheme.surfaceContainerHigh)
-            .copySweep(sweepKey, reducedMotion),
+            // 减弱动画时 shimmerSweep 自己不扫。
+            .shimmerSweep(sweepKey, shape = RoundedCornerShape(14.dp)),
     ) {
         Row(
             modifier = Modifier
@@ -988,6 +991,3 @@ private fun LogSection(lines: List<String>, open: Boolean, sweepKey: Int, reduce
         }
     }
 }
-
-// 临时：等公共基础件的扫光 Modifier 合进来后替换。
-private fun Modifier.copySweep(key: Int, reducedMotion: Boolean): Modifier = this
