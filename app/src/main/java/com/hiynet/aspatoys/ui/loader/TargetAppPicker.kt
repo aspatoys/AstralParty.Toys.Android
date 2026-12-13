@@ -54,7 +54,7 @@ import com.hiynet.aspatoys.data.apps.InstalledAppRepository
 import com.hiynet.aspatoys.data.apps.TargetApp
 import com.hiynet.aspatoys.data.apps.TargetApps
 import com.hiynet.aspatoys.ui.motion.shake
-import com.hiynet.aspatoys.ui.settings.ErrorCapsule
+import com.hiynet.aspatoys.ui.motion.ErrorCapsule
 import com.hiynet.cesiumloader.core.AndroidPaths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

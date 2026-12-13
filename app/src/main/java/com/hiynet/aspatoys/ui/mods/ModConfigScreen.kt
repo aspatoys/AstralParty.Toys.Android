@@ -1,31 +1,17 @@
 package com.hiynet.aspatoys.ui.mods
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.unit.IntSize
-import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.motion.GlidingSurfaceColumn
+import com.hiynet.aspatoys.ui.motion.ErrorCapsule
 import com.hiynet.aspatoys.ui.motion.MotionExpandable
-import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.rotateOnExpand
 import com.hiynet.aspatoys.ui.motion.shake
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -484,7 +470,7 @@ private fun ConfigFieldRow(
             }
         }
 
-        InvalidNumberPill(visible = invalid)
+        ErrorCapsule(if (invalid) "需要数字 · 未写入" else null)
 
         if (field.description.isNotBlank()) {
             // 收起时一行预览，展开时完整说明；两块一收一放，高度跟着弹簧过渡。
@@ -508,29 +494,3 @@ private fun ConfigFieldRow(
     }
 }
 
-/**
- * 「需要数字 · 未写入」态变胶囊：出现时从 0.84 弹到原大（demo-02 Verified 胶囊的 bouncy 弹簧），
- * 收起时缩回淡出。减弱动画时直接显隐，颜色文字照常。
- */
-@Composable
-private fun InvalidNumberPill(visible: Boolean) {
-    val reduced = rememberReducedMotion()
-    AnimatedVisibility(
-        visible = visible,
-        enter = if (reduced) EnterTransition.None else
-            expandVertically(MotionSprings.Smooth.spec(IntSize(1, 1)), expandFrom = Alignment.Top) +
-                scaleIn(MotionSprings.Bouncy.spec(), initialScale = 0.84f, transformOrigin = TransformOrigin(0f, 0.5f)) +
-                fadeIn(MotionSprings.Bouncy.spec()),
-        exit = if (reduced) ExitTransition.None else
-            shrinkVertically(MotionSprings.Smooth.spec(IntSize(1, 1)), shrinkTowards = Alignment.Top) +
-                scaleOut(MotionSprings.Smooth.spec(), targetScale = 0.84f, transformOrigin = TransformOrigin(0f, 0.5f)) +
-                fadeOut(MotionSprings.Smooth.spec()),
-        label = "config-invalid-pill",
-    ) {
-        Pill(
-            text = "需要数字 · 未写入",
-            container = MaterialTheme.colorScheme.errorContainer,
-            content = MaterialTheme.colorScheme.onErrorContainer,
-        )
-    }
-}

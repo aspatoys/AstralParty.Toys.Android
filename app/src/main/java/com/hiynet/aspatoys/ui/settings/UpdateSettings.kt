@@ -1,15 +1,9 @@
 package com.hiynet.aspatoys.ui.settings
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.VisibilityThreshold
@@ -40,6 +34,7 @@ import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import com.hiynet.aspatoys.ui.motion.MotionSprings
+import com.hiynet.aspatoys.ui.motion.ErrorCapsule
 import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
 import com.hiynet.aspatoys.ui.motion.shake
 
@@ -116,35 +111,6 @@ fun UpdateSettings() {
             errorCount++
         }
     }) { Text("使用自定义镜像") }
-}
-
-/**
- * 输入校验失败时的错误胶囊（demo-02 态变胶囊）：错误态从一行红字变成带底色的圆角胶囊，
- * 以回弹弹簧从 0.84 放大入场；消失时收缩淡出，期间保留最后一条文字。系统关闭动画时只淡入淡出。
- */
-@Composable
-internal fun ErrorCapsule(message: String?, modifier: Modifier = Modifier) {
-    val reducedMotion = rememberReducedMotion()
-    var lastMessage by remember { mutableStateOf(message.orEmpty()) }
-    if (message != null) lastMessage = message
-    AnimatedVisibility(
-        visible = message != null,
-        modifier = modifier,
-        enter = if (reducedMotion) fadeIn(tween(ToysMotion.Fast))
-        else fadeIn(tween(ToysMotion.Fast)) + scaleIn(MotionSprings.Bouncy.spec(), initialScale = 0.84f, transformOrigin = TransformOrigin(0f, 0.5f)),
-        exit = if (reducedMotion) fadeOut(tween(ToysMotion.Fast))
-        else fadeOut(tween(ToysMotion.Fast)) + scaleOut(tween(ToysMotion.Exit), targetScale = 0.9f, transformOrigin = TransformOrigin(0f, 0.5f)),
-    ) {
-        Text(
-            lastMessage,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onErrorContainer,
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(MaterialTheme.colorScheme.errorContainer)
-                .padding(horizontal = 12.dp, vertical = 5.dp),
-        )
-    }
 }
 
 @Composable
