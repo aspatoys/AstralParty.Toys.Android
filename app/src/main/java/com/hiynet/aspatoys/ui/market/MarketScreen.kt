@@ -136,6 +136,11 @@ import kotlinx.coroutines.withContext
  *
  * 下载边下边算 SHA-256，检查通过就直接经 Shizuku 写进加载器；检查没过则停在报告里，
  * 把「为什么没装」说清楚（哈希不符、包结构不对、SDK 门槛、降级）。
+ *
+ * 动效（系统关掉动画时全部退化为直接切换，颜色与文字照常）：
+ * - 市场切换、排序、类型 / 标签筛选用滑动胶囊分段器，计数、页码、下载百分比按位滚动（demo-05）；
+ * - 点卡片时封面和标题以共享元素「长」进详情卡片头，关闭时飞回原位；下载或安装失败时卡片横向告警抖动（demo-06）；
+ * - 安装成功后封面沿弧线飞进底部导航的「模组」（资源是「自定义」）图标，图标弹一下接住（demo-15，见 [com.hiynet.aspatoys.ui.DockFlights]）。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
@@ -1328,7 +1333,7 @@ private fun DetailLayer(
             Modifier
                 .fillMaxSize()
                 .background(scheme.scrim.copy(alpha = 0.32f))
-                .clickable(interactionSource = null, indication = null, onClick = onDismiss),
+                .clickable(interactionSource = null, indication = null, onClickLabel = "关闭详情", onClick = onDismiss),
         )
     }
 
