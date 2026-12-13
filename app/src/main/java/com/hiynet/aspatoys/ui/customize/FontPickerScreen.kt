@@ -25,7 +25,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.hiynet.aspatoys.ui.theme.ToysPageHeading
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -35,8 +34,8 @@ import kotlinx.coroutines.withContext
 internal fun FontPickerScreen(
     root: String,
     onOpenMarketMod: (String) -> Unit,
-    tabs: @Composable () -> Unit,
-    modifier: Modifier,
+    onBack: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current.applicationContext
     val catalog = remember { PhoneFonts(context) }
@@ -134,9 +133,14 @@ internal fun FontPickerScreen(
         faces.filter { (!chinese || it.chinese) && (it.aliases.contains(query.trim(), true) || it.name.contains(query.trim(), true)) }
     }
     Column(modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        ToysPageHeading("自定义", "选择游戏字体，或导入手机上的字体文件。")
-        CustomizeTabRow(tabs, busy || loading) { refresh++ }
-        LazyVerticalGrid(GridCells.Adaptive(152.dp), Modifier.weight(1f).customizeSwapIn(),
+        CustomizeSubHeader(
+            title = "游戏字体",
+            subtitle = "选择游戏字体，或导入手机上的字体文件。",
+            onBack = if (picked.isNotEmpty()) ({ pickedRaw = emptySet() }) else onBack,
+            busy = busy || loading,
+            onRefresh = { refresh++ },
+        )
+        LazyVerticalGrid(GridCells.Adaptive(152.dp), Modifier.weight(1f),
             contentPadding = PaddingValues(bottom = 88.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -178,21 +182,23 @@ internal fun FontPickerScreen(
                     }
                     if (!canImport) HintText("读取和导入字体需要 Android 10 或更高版本。")
                     else if (!canCheckCoverage) HintText("此系统无法检测中文覆盖范围，请查看字体预览。")
-                    SelectionTopBar(picked.size, onClear = { pickedRaw = emptySet() }, idle = {
-                        Text("当前配置 · ${selection?.label ?: "未读取"}", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall)
-                        Text("　显示 ", style = MaterialTheme.typography.bodySmall)
-                        RollingNumber("${visible.size}", style = MaterialTheme.typography.bodySmall)
-                        Text(" 个字面", style = MaterialTheme.typography.bodySmall)
-                    }) {
-                        TextButton({
-                            pendingDelete = picked.map { it.substringBeforeLast('#') }.distinct()
-                        }, enabled = !busy && !loading && picked.isNotEmpty(),
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("删除导入") }
-                    }
                     if (importedIds.isNotEmpty() && picked.isEmpty()) HintText("长按导入的字面可多选删除。")
                     if (busy || loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
                     if (visible.isEmpty() && !loading) Text("没有匹配的字面，可调整关键词或中文筛选。")
+                }
+            }
+            stickyHeader(key = "selection-bar") {
+                SelectionTopBar(picked.size, onClear = { pickedRaw = emptySet() }, idle = {
+                    Text("当前配置 · ${selection?.label ?: "未读取"}", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall)
+                    Text("　显示 ", style = MaterialTheme.typography.bodySmall)
+                    RollingNumber("${visible.size}", style = MaterialTheme.typography.bodySmall)
+                    Text(" 个字面", style = MaterialTheme.typography.bodySmall)
+                }) {
+                    TextButton({
+                        pendingDelete = picked.map { it.substringBeforeLast('#') }.distinct()
+                    }, enabled = !busy && !loading && picked.isNotEmpty(),
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("删除导入") }
                 }
             }
             items(visible, key = { it.id }) { face ->

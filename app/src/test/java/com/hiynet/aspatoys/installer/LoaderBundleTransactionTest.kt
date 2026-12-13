@@ -302,6 +302,34 @@ class LoaderBundleTransactionTest {
     }
 
     @Test
+    fun unknownBundleThatAlreadyHasLoaderEntryIsAdoptedInsteadOfRepatched() {
+        io.remote = unknown.copyOf()
+        val adoptTx = LoaderBundleTransaction(
+            workDir = work,
+            io = io,
+            originalBytes = { bundled },
+            patch = { _, _ -> error("legacy patcher must not run on an already patched bundle") },
+            deploy = { _ -> deployCalls++ },
+            originalSha256 = sha(original),
+            patchedSha256 = sha(patched),
+            adaptivePatch = { _, _ -> error("此缓存已包含加载器入口") },
+            useLegacyProfile = false,
+            alreadyPatched = { sha(it) == sha(unknown) },
+        )
+
+        adoptTx.install("/remote/__data") { }
+
+        assertEquals(1, deployCalls)
+        assertEquals(0, io.publishCount)
+        assertEquals(sha(unknown), sha(io.remote))
+        assertFalse("adopted bundle is not an original and must not become a backup", adoptTx.backupFile.exists())
+
+        adoptTx.enable("/remote/__data") { }
+        assertEquals("enable keeps the payload untouched", 1, deployCalls)
+        assertEquals(0, io.publishCount)
+    }
+
+    @Test
     fun damagedCanonicalBackupIsQuarantinedAndBundledOriginalIsUsed() {
         canonical().parentFile.mkdirs()
         canonical().writeBytes(unknown)

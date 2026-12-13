@@ -2,7 +2,9 @@ package com.hiynet.aspatoys.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -41,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -49,11 +52,25 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.hiynet.aspatoys.ui.motion.MotionSprings
+import com.hiynet.aspatoys.ui.motion.specOrSnap
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+
+/** 滑轨只映射数据行。列表触底时最后一行可能无法滚到顶部。 */
+internal fun scrollFraction(firstVisible: Int, headerCount: Int, count: Int, canScrollForward: Boolean): Float =
+    when {
+        count <= 1 -> 0f
+        !canScrollForward -> 1f
+        else -> ((firstVisible - headerCount).toFloat() / (count - 1)).coerceIn(0f, 1f)
+    }
+
+internal fun scrollIndex(fraction: Float, count: Int): Int =
+    (fraction.coerceIn(0f, 1f) * (count - 1).coerceAtLeast(0)).roundToInt()
 
 /**
  * 纤细主题色悬浮快滑条：
@@ -104,10 +121,7 @@ fun BoxScope.FastScroller(
 
     val scrollFraction by remember(listState, itemCount, firstItemIndex) {
         derivedStateOf {
-            val totalItems = listState.layoutInfo.totalItemsCount
-            val visibleCount = listState.layoutInfo.visibleItemsInfo.size
-            val maxFirst = (totalItems - visibleCount).coerceAtLeast(1)
-            (listState.firstVisibleItemIndex.toFloat() / maxFirst.toFloat()).coerceIn(0f, 1f)
+            scrollFraction(listState.firstVisibleItemIndex, firstItemIndex, itemCount, listState.canScrollForward)
         }
     }
 
@@ -126,7 +140,7 @@ fun BoxScope.FastScroller(
     val currentIdx = if (dragging) {
         activeItemIndex.coerceIn(0, (itemCount - 1).coerceAtLeast(0))
     } else {
-        (listState.firstVisibleItemIndex - firstItemIndex).coerceIn(0, (itemCount - 1).coerceAtLeast(0))
+        scrollIndex(scrollFraction, itemCount)
     }
     val bubbleLabel = remember(currentIdx, itemCount, labelForIndex) {
         if (itemCount > 0) labelForIndex(currentIdx) else ""
@@ -138,17 +152,17 @@ fun BoxScope.FastScroller(
     val scheme = MaterialTheme.colorScheme
     val pillWidth by animateDpAsState(
         targetValue = if (dragging) 10.dp else 6.dp,
-        animationSpec = tween(if (reducedMotion) 0 else ToysMotion.Fast),
+        animationSpec = MotionSprings.Snappy.specOrSnap(reducedMotion, 0.5.dp),
         label = "fast-scroll-pill-width",
     )
     val pillHeight by animateDpAsState(
         targetValue = if (dragging) 56.dp else 48.dp,
-        animationSpec = tween(if (reducedMotion) 0 else ToysMotion.Fast),
+        animationSpec = MotionSprings.Snappy.specOrSnap(reducedMotion, 0.5.dp),
         label = "fast-scroll-pill-height",
     )
     val pillColor by animateColorAsState(
         targetValue = if (dragging) scheme.primary else scheme.primary.copy(alpha = 0.68f),
-        animationSpec = tween(if (reducedMotion) 0 else ToysMotion.Fast),
+        animationSpec = if (reducedMotion) snap() else tween(ToysMotion.Fast),
         label = "fast-scroll-pill-color",
     )
 
@@ -161,14 +175,25 @@ fun BoxScope.FastScroller(
         // 拖动时在药丸左侧弹出与主题融合的分组胶囊气泡
         AnimatedVisibility(
             visible = dragging && bubbleLabel.isNotEmpty(),
-            enter = if (reducedMotion) fadeIn(tween(0)) else fadeIn(tween(110)) + scaleIn(tween(110), initialScale = 0.9f),
-            exit = if (reducedMotion) fadeOut(tween(0)) else fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.94f),
+            enter = if (reducedMotion) fadeIn(snap())
+            else fadeIn(tween(110)) + scaleIn(
+                animationSpec = MotionSprings.Spec520x36.spec(),
+                initialScale = 0.86f,
+                transformOrigin = TransformOrigin(1f, 0.5f),
+            ),
+            exit = if (reducedMotion) fadeOut(snap())
+            else fadeOut(tween(150)) + scaleOut(
+                animationSpec = MotionSprings.Snappy.spec(),
+                targetScale = 0.92f,
+                transformOrigin = TransformOrigin(1f, 0.5f),
+            ),
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .offset { IntOffset(x = 0, y = (thumbTopPx - with(density) { 4.dp.roundToPx() }).coerceAtLeast(0)) }
                 .padding(end = 30.dp),
         ) {
             Surface(
+                modifier = if (reducedMotion) Modifier else Modifier.animateContentSize(MotionSprings.Snappy.spec(IntSize(1, 1))),
                 shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
                 color = scheme.secondaryContainer.copy(alpha = 0.96f),
                 contentColor = scheme.onSecondaryContainer,
@@ -229,7 +254,7 @@ fun BoxScope.FastScroller(
                                 dragFraction = frac
                                 val count = latestItemCount
                                 if (count > 0) {
-                                    val idx = (frac * (count - 1)).roundToInt().coerceIn(0, count - 1)
+                                    val idx = scrollIndex(frac, count)
                                     activeItemIndex = idx
                                     lastHapticLabel = latestLabelForIndex(idx)
                                 }
@@ -250,7 +275,7 @@ fun BoxScope.FastScroller(
                                 dragFraction = frac
                                 val count = latestItemCount
                                 if (count > 0) {
-                                    val idx = (frac * (count - 1)).roundToInt().coerceIn(0, count - 1)
+                                    val idx = scrollIndex(frac, count)
                                     if (idx != activeItemIndex) {
                                         activeItemIndex = idx
                                         val label = latestLabelForIndex(idx)

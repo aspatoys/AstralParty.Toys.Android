@@ -1,7 +1,10 @@
 package com.hiynet.aspatoys.ui
 
+import com.hiynet.aspatoys.ui.components.Operations
+import com.hiynet.aspatoys.data.settings.AppSettings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -80,7 +83,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.hiynet.aspatoys.ui.account.AccountController
 import com.hiynet.aspatoys.ui.account.AccountScreen
-import com.hiynet.aspatoys.ui.loader.LoaderScreen
+import com.hiynet.aspatoys.ui.loader.OverviewScreen
 import com.hiynet.aspatoys.ui.market.MarketController
 import com.hiynet.aspatoys.ui.market.MarketScreen
 import com.hiynet.aspatoys.ui.mods.ModsController
@@ -129,19 +132,19 @@ import kotlin.math.sqrt
 
 /** 顶层目的地：窄屏悬浮 Dock 保留 5 项（遵循 Material 3 3–5 项规范），宽屏 NavigationRail 全部展示。 */
 enum class Destination(val label: String, val icon: Int) {
+    OVERVIEW("概览", R.drawable.ic_home),
     MODS("模组", R.drawable.ic_nav_mods),
     MARKET("市场", R.drawable.ic_nav_market),
     CUSTOMIZE("自定义", R.drawable.ic_nav_customize),
-    LOADER("加载器", R.drawable.ic_nav_loader),
     ACCOUNT("我的账号", R.drawable.ic_account_box),
     SETTINGS("设置", R.drawable.ic_nav_settings),
 }
 
 private val DockDestinations = listOf(
+    Destination.OVERVIEW,
     Destination.MODS,
     Destination.MARKET,
     Destination.CUSTOMIZE,
-    Destination.LOADER,
     Destination.SETTINGS,
 )
 
@@ -154,7 +157,92 @@ private val DockDestinations = listOf(
 @Composable
 fun ToysApp() {
     val appContext = LocalContext.current.applicationContext
-    val container = remember { AppContainer(appContext) }
+    val settings = remember { AppSettings(appContext) }
+    var workspace by remember { mutableStateOf(settings.workspace) }
+    DisposableEffect(settings) {
+        val unsubscribe = settings.observeWorkspace { workspace = it }
+        onDispose { unsubscribe() }
+    }
+    com.hiynet.aspatoys.ui.settings.UpdateAutomation()
+    OverlayAppearanceSync(settings)
+
+    val permissionVersion = ShizukuShell.permissionVersion
+
+    /**
+     * 首次使用引导：只在"还没走完引导"并且当前目标下确实没有加载器时出现。
+     *
+     * 老用户从旧版升上来时 `onboarding.completed` 还是 false，所以先问一次磁盘：
+     * 已经装了加载器就顺手补上标记，不再打扰。读不到状态（还没授权）时交给引导，
+     * 引导第一步可以跳过，不会把人卡住。
+     */
+    var onboarding by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(Unit) {
+        if (settings.onboardingCompleted) {
+            onboarding = false
+            return@LaunchedEffect
+        }
+        val status = withContext(Dispatchers.IO) {
+            runCatching { LoaderInstaller(appContext, settings.gamePackage).status() }.getOrNull()
+        }
+        val needed = status == null || !status.shizukuGranted || !status.loaderPayload
+        if (!needed) settings.onboardingCompleted = true
+        onboarding = needed
+    }
+
+    LaunchedEffect(permissionVersion, onboarding) {
+        // 引导在跑（或还没判定完）的时候不要自动改目标：那一步就是让用户自己选一个。
+        if (onboarding != false) return@LaunchedEffect
+        if (settings.selectedGamePackage != null) return@LaunchedEffect
+        val target = withContext(Dispatchers.IO) {
+            if (!ShizukuShell.isServiceAlive() || !ShizukuShell.hasPermission()) return@withContext null
+            val installed = runCatching { LoaderInstaller.installedGamePackages() }.getOrDefault(emptyList())
+            LoaderInstaller.autoSelectPackage(installed, settings.gamePackage, settings.selectedGamePackage)
+        }
+        if (target != null && settings.selectedGamePackage == null && !Operations.busy) {
+            settings.gamePackage = target
+        }
+    }
+
+    var selected by rememberSaveable { mutableStateOf(Destination.OVERVIEW) }
+    val reducedMotion = observeSystemReducedMotion()
+    if (onboarding == null) return
+    if (onboarding == true) {
+        CompositionLocalProvider(LocalSystemReducedMotion provides reducedMotion) {
+            Box(Modifier.fillMaxSize()) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    LoaderOnboarding(
+                        settings = settings,
+                        onModeChanged = {
+                            settings.privilegeMode = it
+                            ShizukuShell.setMode(it)
+                        },
+                        onFinished = {
+                            workspace = settings.workspace
+                            onboarding = false
+                        },
+                    )
+                }
+                ToysSnackbarHost(Modifier.align(Alignment.BottomCenter))
+                OperationHost(pillBottomPadding = 16.dp)
+            }
+        }
+        return
+    }
+    // 首次引导、手动切包、修改根目录共用同一个边界。旧队列和待删倒计时随作用域取消。
+    key(workspace) {
+        val container = remember { AppContainer(appContext, settings, workspace) }
+        WorkspaceApp(container, selected, { selected = it }, reducedMotion)
+    }
+}
+
+@Composable
+private fun WorkspaceApp(
+    container: AppContainer,
+    destination: Destination,
+    navigate: (Destination) -> Unit,
+    reducedMotion: Boolean,
+) {
+    val appContext = container.context
     val scope = rememberCoroutineScope()
     val market = remember { MarketController(container, scope) }
     val mods = remember { ModsController(container, scope, appContext) }
@@ -168,55 +256,23 @@ fun ToysApp() {
     DisposableEffect(Unit) {
         onDispose { account.disconnect() }
     }
-    com.hiynet.aspatoys.ui.settings.UpdateAutomation()
-    OverlayAppearanceSync(container.settings)
-
     val permissionVersion = ShizukuShell.permissionVersion
-
-    /**
-     * 首次使用引导：只在"还没走完引导"并且当前目标下确实没有加载器时出现。
-     *
-     * 老用户从旧版升上来时 `onboarding.completed` 还是 false，所以先问一次磁盘：
-     * 已经装了加载器就顺手补上标记，不再打扰。读不到状态（还没授权）时交给引导，
-     * 引导第一步可以跳过，不会把人卡住。
-     */
-    var onboarding by remember { mutableStateOf<Boolean?>(null) }
     LaunchedEffect(permissionVersion) {
-        if (container.settings.onboardingCompleted) {
-            onboarding = false
-            return@LaunchedEffect
-        }
-        val status = withContext(Dispatchers.IO) {
-            runCatching { LoaderInstaller(appContext, container.settings.gamePackage).status() }.getOrNull()
-        }
-        val needed = status == null || !status.shizukuGranted || !status.loaderPayload
-        if (!needed) container.settings.onboardingCompleted = true
-        onboarding = needed
+        mods.reloadWorkspace()
+        if (destination == Destination.ACCOUNT) account.onEnter()
     }
-
-    LaunchedEffect(permissionVersion, onboarding) {
-        // 引导在跑（或还没判定完）的时候不要自动改目标：那一步就是让用户自己选一个。
-        if (onboarding != false) return@LaunchedEffect
-        if (container.settings.selectedGamePackage != null) return@LaunchedEffect
-        val target = withContext(Dispatchers.IO) {
-            if (!ShizukuShell.isServiceAlive() || !ShizukuShell.hasPermission()) return@withContext null
-            val installed = runCatching { LoaderInstaller.installedGamePackages() }.getOrDefault(emptyList())
-            LoaderInstaller.autoSelectPackage(installed, container.settings.gamePackage, container.settings.selectedGamePackage)
-        }
-        if (target != null) {
-            container.settings.gamePackage = target
-            mods.reloadWorkspace()
+    val hasMods = mods.installed.isNotEmpty()
+    LaunchedEffect(destination, hasMods, market.consentGranted, market.baseUrl, market.sort) {
+        if (hasMods && destination in listOf(Destination.OVERVIEW, Destination.MODS, Destination.MARKET)) {
+            market.checkModUpdates()
         }
     }
-
-    var destination by rememberSaveable { mutableStateOf(Destination.MODS) }
-    val reducedMotion = observeSystemReducedMotion()
     val configuration = LocalConfiguration.current
     val dockFlights = remember(configuration.screenWidthDp, configuration.screenHeightDp, reducedMotion) { DockFlights() }
 
-    // 遵循 Android 导航规范：非首页顶层目的地按系统返回键先回到起始页（模组），子页面自带的 BackHandler 优先级更高。
-    BackHandler(enabled = onboarding != true && destination != Destination.MODS) {
-        destination = Destination.MODS
+    // 遵循 Android 导航规范：非首页顶层目的地按系统返回键先回到起始页（概览），子页面自带的 BackHandler 优先级更高。
+    BackHandler(enabled = destination != Destination.OVERVIEW) {
+        navigate(Destination.OVERVIEW)
     }
 
     CompositionLocalProvider(
@@ -250,12 +306,12 @@ fun ToysApp() {
                                 val interactions = remember { MutableInteractionSource() }
                                 NavigationRailItem(
                                     selected = item == destination,
-                                    onClick = { if (destination != item) destination = item },
+                                    onClick = { if (destination != item) navigate(item) },
                                     icon = {
                                         Icon(
                                             painterResource(item.icon),
                                             contentDescription = item.label,
-                                            modifier = Modifier.dockFlightTarget(dockFlights, item),
+                                            modifier = Modifier.size(24.dp).dockFlightTarget(dockFlights, item),
                                         )
                                     },
                                     label = { Text(item.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -295,12 +351,13 @@ fun ToysApp() {
                             skinChance = skinChance,
                             characters = characters,
                             container = container,
-                            onOpenSettings = { destination = Destination.SETTINGS },
-                            onOpenLoader = { destination = Destination.LOADER },
-                            onOpenAccount = { destination = Destination.ACCOUNT },
-                            onBackHome = { destination = Destination.MODS },
+                            onOpenSettings = { navigate(Destination.SETTINGS) },
+                            onOpenOverview = { navigate(Destination.OVERVIEW) },
+                            onOpenLoader = { navigate(Destination.MODS) },
+                            onOpenAccount = { navigate(Destination.ACCOUNT) },
+                            onBackHome = { navigate(Destination.OVERVIEW) },
                             onOpenMarketMod = { modId ->
-                                destination = Destination.MARKET
+                                navigate(Destination.MARKET)
                                 market.openDetail(modId)
                             },
                             modifier = if (destination == Destination.MARKET) Modifier.fillMaxSize()
@@ -327,12 +384,13 @@ fun ToysApp() {
                         skinChance = skinChance,
                         characters = characters,
                         container = container,
-                        onOpenSettings = { destination = Destination.SETTINGS },
-                        onOpenLoader = { destination = Destination.LOADER },
-                        onOpenAccount = { destination = Destination.ACCOUNT },
-                        onBackHome = { destination = Destination.MODS },
+                        onOpenSettings = { navigate(Destination.SETTINGS) },
+                        onOpenOverview = { navigate(Destination.OVERVIEW) },
+                        onOpenLoader = { navigate(Destination.MODS) },
+                        onOpenAccount = { navigate(Destination.ACCOUNT) },
+                        onBackHome = { navigate(Destination.OVERVIEW) },
                         onOpenMarketMod = { modId ->
-                            destination = Destination.MARKET
+                            navigate(Destination.MARKET)
                             market.openDetail(modId)
                         },
                         modifier = Modifier
@@ -354,7 +412,7 @@ fun ToysApp() {
                         MarketNavigation(modal, market::dismissDetails) {
                             ToysDock(
                                 destination = destination,
-                                onSelect = { destination = it },
+                                onSelect = navigate,
                                 flights = dockFlights,
                             )
                         }
@@ -363,22 +421,6 @@ fun ToysApp() {
                         Modifier
                             .align(Alignment.BottomCenter)
                             .padding(bottom = contentBottomPadding + 8.dp),
-                    )
-                }
-            }
-            if (onboarding == true) {
-                // 首次使用引导：整屏盖住外壳；进度面板画在它上面（下面那行 OperationHost）。
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    LoaderOnboarding(
-                        settings = container.settings,
-                        onModeChanged = { mode ->
-                            container.settings.privilegeMode = mode
-                            ShizukuShell.setMode(mode)
-                        },
-                        onFinished = {
-                            onboarding = false
-                            mods.reloadWorkspace()
-                        },
                     )
                 }
             }
@@ -424,40 +466,67 @@ private fun DestinationContent(
     container: AppContainer,
     onOpenSettings: () -> Unit,
     modifier: Modifier,
+    onOpenOverview: () -> Unit = {},
     onOpenLoader: () -> Unit = {},
     onOpenAccount: () -> Unit = {},
     onBackHome: () -> Unit = {},
     onOpenMarketMod: (String) -> Unit = {},
 ) {
+    val availableUpdates = remember(market.catalog, market.consentGranted, mods.installed, mods.pendingDeleteIds) {
+        market.updatesFor(mods.installed, mods.pendingDeleteIds)
+    }
     Box(modifier = modifier) {
+        val reducedMotion = rememberReducedMotion()
         AnimatedContent(
             targetState = destination,
             transitionSpec = {
-                val forward = targetState.ordinal > initialState.ordinal
-                val direction = if (forward) 1 else -1
-                (slideInHorizontally(
-                    animationSpec = tween(ToysMotion.Enter, easing = ToysMotion.Easing),
-                    initialOffsetX = { (it * 0.025f).toInt() * direction },
-                ) + fadeIn(tween(ToysMotion.Enter))) togetherWith
-                    (slideOutHorizontally(
-                        animationSpec = tween(ToysMotion.Exit, easing = ToysMotion.Easing),
-                        targetOffsetX = { -(it * 0.015f).toInt() * direction },
-                    ) + fadeOut(tween(ToysMotion.Fast)))
+                if (reducedMotion) {
+                    fadeIn(snap()) togetherWith fadeOut(snap())
+                } else {
+                    val forward = targetState.ordinal > initialState.ordinal
+                    val direction = if (forward) 1 else -1
+                    (slideInHorizontally(
+                        animationSpec = tween(ToysMotion.Enter, easing = ToysMotion.Easing),
+                        initialOffsetX = { (it * 0.025f).toInt() * direction },
+                    ) + fadeIn(tween(ToysMotion.Enter))) togetherWith
+                        (slideOutHorizontally(
+                            animationSpec = tween(ToysMotion.Exit, easing = ToysMotion.Easing),
+                            targetOffsetX = { -(it * 0.015f).toInt() * direction },
+                        ) + fadeOut(tween(ToysMotion.Fast)))
+                }
             },
             label = "destination",
         ) { target ->
             when (target) {
+                Destination.OVERVIEW -> OverviewScreen(
+                    mods = mods,
+                    settings = container.settings,
+                    updateCount = availableUpdates.size,
+                    onOpenUpdates = {
+                        mods.requestUpdates()
+                        onOpenLoader()
+                    },
+                    onModeChanged = { mode ->
+                        container.settings.privilegeMode = mode
+                        ShizukuShell.setMode(mode)
+                    },
+                    onOpenSettings = onOpenSettings,
+                )
+
                 Destination.MODS -> ModsScreen(
                     controller = mods,
-                    onOpenLoader = onOpenLoader,
+                    updates = availableUpdates,
+                    onOpenUpdate = onOpenMarketMod,
+                    onCheckUpdates = { market.checkModUpdates(force = true) },
+                    onOpenOverview = onOpenOverview,
                     onOpenAccount = onOpenAccount,
                 )
 
                 Destination.MARKET -> MarketScreen(controller = market)
 
                 Destination.CUSTOMIZE -> CustomizeScreen(
-                    gamePackage = container.settings.gamePackage,
-                    loaderRoot = container.settings.loaderRootPath,
+                    gamePackage = container.workspace.gamePackage,
+                    loaderRoot = container.workspace.loaderRootPath,
                     contentPatcher = contentPatcher,
                     cards = cards,
                     homeBackground = homeBackground,
@@ -469,21 +538,10 @@ private fun DestinationContent(
                     onOpenLoader = onOpenLoader,
                 )
 
-                Destination.LOADER -> LoaderScreen(
-                    mods = mods,
-                    settings = container.settings,
-                    onModeChanged = { mode ->
-                        container.settings.privilegeMode = mode
-                        ShizukuShell.setMode(mode)
-                    },
-                    onOpenSettings = onOpenSettings,
-                    onLoaderChanged = { container.loader.invalidate() },
-                )
-
                 Destination.ACCOUNT -> AccountScreen(
                     controller = account,
                     onOpenMarketMod = onOpenMarketMod,
-                    onOpenLoader = onOpenLoader,
+                    onOpenLoader = onOpenOverview,
                     onBack = if (wide) null else onBackHome,
                 )
 
@@ -491,7 +549,7 @@ private fun DestinationContent(
                     settings = container.settings,
                     onChanged = {
                         market.reloadSettings()
-                        mods.reloadWorkspace()
+                        if (container.workspace == container.settings.workspace) mods.reloadWorkspace()
                     },
                     onReviewConsent = { market.reviewConsent() },
                     onOpenAccount = onOpenAccount,

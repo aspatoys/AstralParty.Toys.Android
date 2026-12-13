@@ -119,11 +119,34 @@ data class MarketListItem(
     val summary: MarketModSummary,
     val installedVersion: String,
     val enabled: Boolean,
+    val builtIn: Boolean = false,
 ) {
     val installed: Boolean get() = installedVersion.isNotEmpty()
 
     /** 市场登记的最新版本比已装的新 → 可更新。 */
     val updatable: Boolean
-        get() = installed && summary.latestVersion.isNotEmpty() &&
-            com.hiynet.aspatoys.data.mods.SdkVersions.compare(summary.latestVersion, installedVersion) > 0
+        get() = !builtIn && installed && ModPlatforms.supportsAndroid(summary.platforms) &&
+            newerMarketVersion(summary.latestVersion, installedVersion)
+}
+
+/** 与桌面市场一致，忽略版本前缀 v，每段取开头的数字，未标版本不推送更新。 */
+internal fun marketVersion(value: String): String =
+    value.trim().replaceFirst(versionPrefix, "")
+
+private val versionPrefix = Regex("^[vV](?=[0-9])")
+
+private fun newerMarketVersion(latest: String, installed: String): Boolean {
+    val a = marketVersion(latest)
+    val b = marketVersion(installed)
+    if (a.firstOrNull()?.isDigit() != true || b.firstOrNull()?.isDigit() != true) return false
+    fun parts(value: String) = value.split('.', limit = 4).take(3).map { segment ->
+        segment.trimStart().takeWhile { it.isDigit() }.toLongOrNull() ?: 0L
+    }
+    val remote = parts(a)
+    val local = parts(b)
+    for (i in 0..2) {
+        val comparison = (remote.getOrNull(i) ?: 0L).compareTo(local.getOrNull(i) ?: 0L)
+        if (comparison != 0) return comparison > 0
+    }
+    return false
 }

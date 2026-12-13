@@ -1,5 +1,9 @@
 package com.hiynet.aspatoys.ui.settings
 
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.background
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.alpha
 import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
@@ -111,6 +115,7 @@ fun OverlaySettings(settings: AppSettings) {
     Text("六页侧栏与主框独立显示。透明度请在游戏悬浮窗侧栏的「设置」中调整。")
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        OverlayPreview(value)
         Text("统一大小 ${(value.width * 100).toInt()}%")
         Slider(value.width, { value = value.copy(width = it, height = it) }, enabled = !busy, valueRange = 0.65f..1.6f)
         OutlinedButton(enabled = !busy, onClick = { value = value.copy(width = 1f, height = 1f) }) { Text("恢复默认大小") }
@@ -194,6 +199,40 @@ fun OverlaySettings(settings: AppSettings) {
             OutlinedButton(enabled = !busy, onClick = { scope.launch { load() } }) { Text("重新读取") }
         }
         if (notice.isNotEmpty()) Text(notice)
+    }
+}
+
+/** 用固定画布预览滑杆草稿，避免拖动时改变下方滑杆位置或写入游戏。 */
+@Composable
+private fun OverlayPreview(options: OverlayOptions) {
+    val scheme = MaterialTheme.colorScheme
+    val idle = options.idleSeconds > 0f
+    val opacity = if (idle) options.idleOpacity else 1f
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            .background(scheme.surfaceContainerHigh).padding(12.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("悬浮窗预览", style = MaterialTheme.typography.labelLarge)
+            Text(if (idle) "闲置后" else "常显", style = MaterialTheme.typography.labelMedium, color = scheme.primary)
+        }
+        Box(Modifier.fillMaxWidth().height(108.dp), contentAlignment = Alignment.Center) {
+            Surface(
+                modifier = Modifier.width(168.dp * options.width).height(60.dp * options.height).alpha(opacity),
+                shape = RoundedCornerShape(14.dp),
+                color = scheme.primaryContainer,
+                contentColor = scheme.onPrimaryContainer,
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(8.dp).background(scheme.primary, CircleShape))
+                    Text("模组", fontSize = (14f * options.fontScale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
     }
 }
 
@@ -297,25 +336,38 @@ private fun OverlayGroupCard(
  */
 @Composable
 private fun Modifier.reorderPlacement(armedUntil: Long, enabled: Boolean): Modifier {
-    val scope = rememberCoroutineScope()
-    var target by remember { mutableStateOf<IntOffset?>(null) }
     val holder = remember { PlacementHolder() }
     val shift = remember { Animatable(IntOffset.Zero, IntOffset.VectorConverter) }
+    var reorderTick by remember { mutableIntStateOf(0) }
+    var pendingStart by remember { mutableStateOf<IntOffset?>(null) }
+
+    LaunchedEffect(reorderTick, enabled) {
+        if (!enabled) {
+            pendingStart = null
+            holder.immediate = null
+            shift.snapTo(IntOffset.Zero)
+            return@LaunchedEffect
+        }
+        val start = pendingStart ?: return@LaunchedEffect
+        shift.snapTo(start)
+        holder.immediate = null
+        pendingStart = null
+        shift.animateTo(IntOffset.Zero, ReorderSpring)
+    }
+
     return this
-        .onPlaced { target = it.positionInParent().round() }
-        .offset {
-            val current = target ?: return@offset IntOffset.Zero
+        .onPlaced { coords ->
+            val current = coords.positionInParent().round()
             val last = holder.lastTarget
             holder.lastTarget = current
             if (last != null && last != current && enabled && SystemClock.uptimeMillis() < armedUntil) {
                 val start = shift.value + (last - current)
                 holder.immediate = start
-                scope.launch {
-                    shift.snapTo(start)
-                    holder.immediate = null
-                    shift.animateTo(IntOffset.Zero, ReorderSpring)
-                }
+                pendingStart = start
+                reorderTick++
             }
+        }
+        .offset {
             holder.immediate ?: shift.value
         }
 }

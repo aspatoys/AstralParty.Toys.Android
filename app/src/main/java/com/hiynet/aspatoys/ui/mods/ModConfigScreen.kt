@@ -1,12 +1,15 @@
 package com.hiynet.aspatoys.ui.mods
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.unit.IntSize
+import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.motion.GlidingSurfaceColumn
 import com.hiynet.aspatoys.ui.motion.ErrorCapsule
-import com.hiynet.aspatoys.ui.motion.MotionExpandable
+import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.rotateOnExpand
 import com.hiynet.aspatoys.ui.motion.shake
 import androidx.compose.foundation.BorderStroke
@@ -58,7 +61,6 @@ import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.mods.ConfigField
 import com.hiynet.aspatoys.data.mods.ConfigKind
 import com.hiynet.aspatoys.data.mods.ModConfigText
-import com.hiynet.aspatoys.data.mods.ModEntry
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
 import com.hiynet.aspatoys.ui.components.MessageBanner
 import com.hiynet.aspatoys.ui.components.Pill
@@ -77,7 +79,7 @@ fun ModConfigScreen(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BackHandler { onDismiss() }
+    BackHandler(enabled = controller.configEditor?.modId == state.modId) { onDismiss() }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     val configRelativePath =
         (if (state.disabled) "disabled_mods" else "mods") + "/${state.modId}/config.json"
@@ -273,7 +275,7 @@ fun ModConfigScreen(
                 Text(if (state.saving) "保存中…" else "保存并生效")
             }
             OutlinedButton(
-                onClick = { controller.openConfig(placeholderEntry(state)) },
+                onClick = { controller.openConfig(state.entry) },
                 enabled = !state.saving,
                 shape = RoundedCornerShape(12.dp),
             ) {
@@ -297,13 +299,13 @@ fun ModConfigScreen(
             title = "删除模组「${state.title}」？",
             lines = listOf(
                 "删除这个模组的文件，包括它目录里的 config.json。",
-                "删除后不能撤销。只是暂时不想用的话，关掉模组开关就行。",
+                "确认后会返回列表并留有短暂撤销时间；超时后永久删除。",
             ),
             confirmLabel = "删除",
             danger = true,
             onConfirm = {
                 showDeleteConfirm = false
-                controller.deleteMod(state.entry)
+                controller.requestDeleteMod(state.entry)
             },
             onDismiss = { showDeleteConfirm = false },
         )
@@ -317,16 +319,6 @@ fun ModConfigSheet(
     state: ConfigEditorState,
     onDismiss: () -> Unit,
 ) = ModConfigScreen(controller = controller, state = state, onDismiss = onDismiss)
-
-/** 重新读取用：只需要 Id 与显示名，走一遍 [ModsController.openConfig] 的加载流程。 */
-private fun placeholderEntry(state: ConfigEditorState) = ModEntry(
-    name = state.modId,
-    fileName = "${state.modId}.dll",
-    directoryName = state.modId,
-    sizeBytes = 0,
-    modifiedEpochMs = 0,
-    displayName = state.title,
-)
 
 /**
  * 表单字段手风琴（demo-09）：所有字段放在一张卡里，当前展开的那一行身后有一块游走高亮底板，
@@ -472,23 +464,20 @@ private fun ConfigFieldRow(
         ErrorCapsule(if (invalid) "需要数字 · 未写入" else null)
 
         if (field.description.isNotBlank()) {
-            // 收起时一行预览，展开时完整说明；两块一收一放，高度跟着弹簧过渡。
-            MotionExpandable(expanded = !open) {
-                Text(
-                    text = field.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            MotionExpandable(expanded = open) {
-                Text(
-                    text = field.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                )
-            }
+            val reducedMotion = rememberReducedMotion()
+            Text(
+                text = field.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                maxLines = if (open) Int.MAX_VALUE else 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (reducedMotion) Modifier
+                        else Modifier.animateContentSize(MotionSprings.Surface.spec(IntSize(1, 1))),
+                    ),
+            )
         }
     }
 }

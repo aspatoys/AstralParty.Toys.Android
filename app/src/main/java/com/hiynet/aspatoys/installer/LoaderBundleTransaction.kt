@@ -27,6 +27,11 @@ class LoaderBundleTransaction(
     private val useLegacyProfile: Boolean = true,
     private val needsBundleUpgrade: (ByteArray) -> Boolean = { false },
     private val allowInPlaceUpgrade: (ByteArray) -> Boolean = { false },
+    /**
+     * 未知版本的缓存包里是否已经带了加载器入口。为 true 且不需要原地补织时，直接沿用当前缓存包，
+     * 而不是再交给补丁器——补丁器会以「此缓存已包含加载器入口」拒绝（换机、清数据、其他版本注入过）。
+     */
+    private val alreadyPatched: (ByteArray) -> Boolean = { false },
     private val verifiedOriginalHashes: Set<String> = emptySet(),
 ) {
     enum class State { ORIGINAL, INSTALLED, UNKNOWN }
@@ -135,6 +140,17 @@ class LoaderBundleTransaction(
                 throw error
             }
             log("已完成资源钩子补织及写回校验")
+            return
+        }
+
+        if (state == State.UNKNOWN && alreadyPatched(current)) {
+            // 没有这个缓存的恢复记录，所以不写记录、不备份（当前包不是原包），只部署文件并保留缓存。
+            log("缓存包已带加载器入口，但本机没有它的恢复记录（可能来自其他设备、旧版本或清过数据），直接沿用")
+            io.stopGame()
+            require(io.hash(remote) == currentSha) { "缓存包在操作期间发生变化，未修改游戏缓存" }
+            io.ensureAccessible(remote)
+            if (updatePayload) deploy(log)
+            log("已沿用现有加载器入口；如需还原官方原包，请在游戏内修复资源")
             return
         }
 

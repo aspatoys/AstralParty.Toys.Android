@@ -1,5 +1,8 @@
 package com.hiynet.aspatoys.ui.customize
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.SideEffect
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -103,6 +106,8 @@ internal fun SelectionTopBar(
     val reduced = rememberReducedMotion()
     val scheme = MaterialTheme.colorScheme
     val selecting = count > 0
+    var lastSelection by remember { mutableIntStateOf(count) }
+    SideEffect { if (selecting) lastSelection = count }
     val background by animateColorAsState(
         if (selecting) scheme.secondaryContainer else scheme.surfaceContainerLow, label = "selection-bar",
     )
@@ -127,9 +132,9 @@ internal fun SelectionTopBar(
             val row = if (active) Modifier.fillMaxWidth().horizontalScroll(scroll) else Modifier.fillMaxWidth()
             Row(row, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (active) {
-                    RollingNumber("$count", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = content)
+                    RollingNumber("${if (selecting) count else lastSelection}", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = scheme.onSecondaryContainer)
                     Text(" 已选", style = MaterialTheme.typography.titleMedium, color = content)
-                    actions()
+                    if (selecting) actions()
                     TextButton(onClick = onClear) { Text("取消") }
                 } else idle()
             }

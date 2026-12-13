@@ -271,7 +271,7 @@ class SkinChanceRepository(private val fs: LoaderFs, private val catalog: () -> 
     }
 
     private fun requireMod(root: String): ModLocation {
-        check(fs.isAvailable()) { "请先在加载器页连接 Shizuku 或 Root。" }
+        check(fs.isAvailable()) { "请先在「概览」页连接 Shizuku 或 Root。" }
         val mod = ModLocation.find(fs, root, ModId)
         check(mod.installed) { "还没有安装战损立绘模组。" }
         return mod

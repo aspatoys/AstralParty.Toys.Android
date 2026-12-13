@@ -1,5 +1,7 @@
 package com.hiynet.aspatoys.ui.market
 
+import com.hiynet.aspatoys.data.market.marketVersion
+import com.hiynet.aspatoys.ui.motion.shimmerSweep
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -18,6 +20,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.focusable
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -26,6 +29,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -104,10 +108,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -145,15 +149,16 @@ import com.hiynet.aspatoys.ui.components.SkeletonList
 import com.hiynet.aspatoys.ui.components.Snackbars
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.format.Formats
+import com.hiynet.aspatoys.ui.motion.MotionExpandable
 import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.RollingNumber
+import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.motion.SlidingHighlightBox
 import com.hiynet.aspatoys.ui.motion.SlidingHighlightDefaults
 import com.hiynet.aspatoys.ui.motion.SlidingHighlightScope
 import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
 import com.hiynet.aspatoys.ui.motion.shake
 import com.hiynet.aspatoys.ui.theme.ToysMotion
-import com.hiynet.aspatoys.ui.theme.ToysPageHeading
 import com.hiynet.aspatoys.ui.theme.toysPanel
 import com.hiynet.aspatoys.ui.theme.toysPressFeedback
 import kotlin.math.roundToInt
@@ -182,9 +187,17 @@ fun MarketScreen(
     var showReport by remember { mutableStateOf(false) }
     LaunchedEffect(controller.report) { showReport = controller.report != null }
 
+    val modRows = controller.displayedMods
+    LaunchedEffect(modRows, controller.mode, controller.consentGranted) {
+        if (controller.consentGranted && controller.mode == MarketController.Mode.MODS) {
+            controller.loadPinnedCovers(modRows)
+        }
+    }
+
     // 首次进入市场页：已同意就先拉一份目录，不必再点刷新。
     LaunchedEffect(Unit) {
         if (controller.consentGranted && controller.items.isEmpty() && !controller.loading) controller.refresh()
+        controller.syncInstalled()
     }
 
     val reducedMotion = rememberReducedMotion()
@@ -256,7 +269,12 @@ fun MarketScreen(
         val modal = detailOpen || resDetailOpen
         PullToRefreshBox(
             isRefreshing = controller.loading && !currentEmpty,
-            onRefresh = { if (controller.consentGranted && !modal) controller.refreshCurrent() },
+            onRefresh = {
+                        if (controller.consentGranted && !modal) {
+                            if (controller.mode == MarketController.Mode.MODS) controller.checkModUpdates(force = true)
+                            controller.refreshCurrent()
+                        }
+                    },
             modifier = Modifier.fillMaxSize(),
         ) {
         LazyColumn(
@@ -268,14 +286,51 @@ fun MarketScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item(key = "market-heading") {
-                ToysPageHeading(
-                    if (controller.mode == MarketController.Mode.RESOURCES) "资源市场" else "模组市场",
-                    if (controller.mode == MarketController.Mode.RESOURCES)
-                        "发现内容包、卡面、角色皮肤、音效与主页背景，多线程断点续传并自动导入 Content Patcher。"
-                    else
-                        "发现模组，查看详情并多线程下载安装。",
-                    Modifier.padding(horizontal = 20.dp),
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .padding(top = 8.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.clearAndSetSemantics { contentDescription = controller.mode.label },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RollingReel(
+                            targetState = controller.mode,
+                            direction = ::marketModeDirection,
+                            label = "market-title-reel",
+                        ) { mode ->
+                            Text(
+                                if (mode == MarketController.Mode.RESOURCES) "资源" else "模组",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Text(
+                            "市场",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    RollingReel(
+                        targetState = controller.mode,
+                        direction = ::marketModeDirection,
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.TopStart,
+                        label = "market-subtitle-reel",
+                    ) { mode ->
+                        Text(
+                            if (mode == MarketController.Mode.RESOURCES)
+                                "发现内容包、卡面、角色皮肤、音效与主页背景，多线程断点续传并自动导入 Content Patcher。"
+                            else
+                                "发现模组，查看详情并多线程下载安装。",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
             item(key = "market-mode") {
                 // demo-05 滑动胶囊分段器：模组 / 资源两个市场之间，胶囊以弹簧滑过去。
@@ -364,14 +419,14 @@ fun MarketScreen(
                             },
                             modifier = Modifier
                                 .padding(horizontal = 12.dp)
-                                .animateItem(),
+                                .then(if (reducedMotion) Modifier else Modifier.animateItem()),
                         )
                     }
                     item(key = "market-resource-pager") { ResourcePager(controller) }
                 }
 
                 else -> {
-                    items(controller.items, key = { "mod:${it.summary.id}" }) { item ->
+                    items(modRows, key = { "mod:${it.summary.id}" }) { item ->
                         MarketRow(
                             item = item,
                             coverPath = controller.covers[item.summary.id],
@@ -385,7 +440,7 @@ fun MarketScreen(
                             },
                             modifier = Modifier
                                 .padding(horizontal = 12.dp)
-                                .animateItem(),
+                                .then(if (reducedMotion) Modifier else Modifier.animateItem()),
                         )
                     }
                     item(key = "market-mod-pager") { MarketPager(controller) }
@@ -489,11 +544,7 @@ private fun MarketPager(controller: MarketController) {
             onClick = { controller.goToPage(controller.page - 1) },
             enabled = controller.page > 1 && !controller.loading,
         ) { Text("上一页") }
-        RollingNumber(
-            "  第 ${controller.page} / ${controller.pageCount} 页 · 共 ${controller.total} 个  ",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        PagerCounter(page = controller.page, pageCount = controller.pageCount, total = controller.total)
         OutlinedButton(
             onClick = { controller.goToPage(controller.page + 1) },
             enabled = controller.page < controller.pageCount && !controller.loading,
@@ -522,10 +573,29 @@ private fun MarketSearchBar(controller: MarketController) {
             onValueChange = controller::updateQuery,
             singleLine = true,
             placeholder = {
-                Text(
-                    if (controller.mode == MarketController.Mode.RESOURCES) "搜索资源名称或作者"
-                    else "搜索模组名称或作者",
-                )
+                Row(
+                    modifier = Modifier.clearAndSetSemantics {
+                        contentDescription = if (controller.mode == MarketController.Mode.RESOURCES) {
+                            "搜索资源名称或作者"
+                        } else {
+                            "搜索模组名称或作者"
+                        }
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("搜索", maxLines = 1)
+                    RollingReel(
+                        targetState = controller.mode,
+                        direction = ::marketModeDirection,
+                        label = "market-placeholder-reel",
+                    ) { mode ->
+                        Text(
+                            if (mode == MarketController.Mode.RESOURCES) "资源" else "模组",
+                            maxLines = 1,
+                        )
+                    }
+                    Text("名称或作者", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { submit() }),
@@ -540,38 +610,40 @@ private fun MarketFilters(controller: MarketController) {
     val isResources = controller.mode == MarketController.Mode.RESOURCES
     val activeTags = if (isResources) controller.resourceTags else controller.tags
     Column(modifier = Modifier.fillMaxWidth()) {
-        if (isResources) {
-            ChipStrip(selectedKey = controller.resourceType) {
-                FilterChip(
-                    selected = controller.resourceType.isEmpty(),
-                    onClick = { controller.updateResourceType("") },
-                    label = { Text("全部类型") },
-                    colors = slidingChipColors(),
-                    modifier = Modifier.highlightAnchor(""),
-                )
-                val typeOptions = if (controller.resourceTypes.isNotEmpty()) {
-                    controller.resourceTypes.map { it.type to it.displayName.ifBlank { resourceTypeLabel(it.type) } }
-                } else {
-                    listOf(
-                        "content_pack" to "内容包",
-                        "card_skin" to "卡面",
-                        "character_skin" to "角色",
-                        "audio_skin" to "音效",
-                        "home_background" to "主页背景",
-                        "rml_bundle" to "资源 MOD",
-                    )
-                }
-                typeOptions.forEach { (typeKey, label) ->
+        MotionExpandable(expanded = isResources) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                ChipStrip(selectedKey = controller.resourceType) {
                     FilterChip(
-                        selected = controller.resourceType == typeKey,
-                        onClick = { controller.updateResourceType(typeKey) },
-                        label = { Text(label) },
+                        selected = controller.resourceType.isEmpty(),
+                        onClick = { controller.updateResourceType("") },
+                        label = { Text("全部类型") },
                         colors = slidingChipColors(),
-                        modifier = Modifier.highlightAnchor(typeKey),
+                        modifier = Modifier.highlightAnchor(""),
                     )
+                    val typeOptions = if (controller.resourceTypes.isNotEmpty()) {
+                        controller.resourceTypes.map { it.type to it.displayName.ifBlank { resourceTypeLabel(it.type) } }
+                    } else {
+                        listOf(
+                            "content_pack" to "内容包",
+                            "card_skin" to "卡面",
+                            "character_skin" to "角色",
+                            "audio_skin" to "音效",
+                            "home_background" to "主页背景",
+                            "rml_bundle" to "资源 MOD",
+                        )
+                    }
+                    typeOptions.forEach { (typeKey, label) ->
+                        FilterChip(
+                            selected = controller.resourceType == typeKey,
+                            onClick = { controller.updateResourceType(typeKey) },
+                            label = { Text(label) },
+                            colors = slidingChipColors(),
+                            modifier = Modifier.highlightAnchor(typeKey),
+                        )
+                    }
                 }
+                Spacer(Modifier.height(6.dp))
             }
-            Spacer(Modifier.height(6.dp))
         }
         SortSwitch(controller)
         if (activeTags.isNotEmpty()) {
@@ -698,9 +770,9 @@ private fun MarketRow(
                 if (item.installed) {
                     Spacer(Modifier.width(6.dp))
                     Pill(
-                        if (item.updatable) "可更新 v${summary.latestVersion}" else if (!item.enabled) "已停用" else "已装",
-                        MaterialTheme.colorScheme.secondaryContainer,
-                        MaterialTheme.colorScheme.onSecondaryContainer,
+                        if (item.updatable) "↑ 可更新 v${marketVersion(summary.latestVersion)}" else if (!item.enabled) "已停用" else "已装",
+                        if (item.updatable) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+                        if (item.updatable) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
                     )
                 }
             }
@@ -708,7 +780,8 @@ private fun MarketRow(
             Text(
                 buildString {
                     if (summary.author.isNotBlank()) append(summary.author).append(" · ")
-                    append("v").append(summary.latestVersion.ifBlank { "?" })
+                    if (item.updatable) append("已装 v").append(marketVersion(item.installedVersion)).append(" → ")
+                    append("v").append(marketVersion(summary.latestVersion).ifBlank { "?" })
                     append(" · ").append(Formats.count(summary.downloads)).append(" 次下载")
                     if (summary.sizeBytes > 0) append(" · ").append(Formats.bytes(summary.sizeBytes))
                 },
@@ -813,13 +886,9 @@ private fun MarketDetailSheet(controller: MarketController, detail: MarketModDet
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    OutlinedButton(onClick = { openExternalLink(context, webUrl) }) {
-                        Text("在浏览器查看模组详情 ↗")
-                    }
+                    ExternalLinkButton(webUrl, "在浏览器查看模组详情 ↗")
                     if (isHttpUrl(detail.repositoryUrl)) {
-                        TextButton(onClick = { openExternalLink(context, detail.repositoryUrl) }) {
-                            Text("源码仓库 ↗")
-                        }
+                        ExternalLinkButton(detail.repositoryUrl, "源码仓库 ↗", outlined = false)
                     }
                 }
             }
@@ -1085,15 +1154,26 @@ private fun ResourcePager(controller: MarketController) {
             onClick = { controller.refreshResources(controller.resourcePage - 1) },
             enabled = controller.resourcePage > 1 && !controller.loading,
         ) { Text("上一页") }
-        RollingNumber(
-            "  第 ${controller.resourcePage} / ${controller.resourcePageCount} 页 · 共 ${controller.resourceTotal} 个  ",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        PagerCounter(page = controller.resourcePage, pageCount = controller.resourcePageCount, total = controller.resourceTotal)
         OutlinedButton(
             onClick = { controller.refreshResources(controller.resourcePage + 1) },
             enabled = controller.resourcePage < controller.resourcePageCount && !controller.loading,
         ) { Text("下一页") }
+    }
+}
+
+@Composable
+private fun PagerCounter(page: Int, pageCount: Int, total: Int) {
+    val style = MaterialTheme.typography.bodySmall
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("  第 ", style = style, color = color)
+        RollingNumber("$page", style = style, color = color)
+        Text(" / ", style = style, color = color)
+        RollingNumber("$pageCount", style = style, color = color)
+        Text(" 页 · 共 ", style = style, color = color)
+        RollingNumber("$total", style = style, color = color)
+        Text(" 个  ", style = style, color = color)
     }
 }
 
@@ -1166,7 +1246,6 @@ private fun ResourceRow(
 
 @Composable
 private fun ResourceDetailSheet(controller: MarketController, detail: ResourceDetail?, header: CardHeader?) {
-    val context = LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1241,13 +1320,9 @@ private fun ResourceDetailSheet(controller: MarketController, detail: ResourceDe
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    OutlinedButton(onClick = { openExternalLink(context, webUrl) }) {
-                        Text("在浏览器查看资源详情 ↗")
-                    }
+                    ExternalLinkButton(webUrl, "在浏览器查看资源详情 ↗")
                     if (isHttpUrl(detail.repositoryUrl)) {
-                        TextButton(onClick = { openExternalLink(context, detail.repositoryUrl) }) {
-                            Text("源码仓库 ↗")
-                        }
+                        ExternalLinkButton(detail.repositoryUrl, "源码仓库 ↗", outlined = false)
                     }
                 }
             }
@@ -1353,7 +1428,17 @@ private fun ResourceVersionRow(
 private fun isHttpUrl(url: String): Boolean =
     url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)
 
-private fun openExternalLink(context: Context, url: String) {
+@Composable
+private fun ExternalLinkButton(url: String, label: String, outlined: Boolean = true) {
+    val context = LocalContext.current
+    var copied by remember(url) { mutableIntStateOf(0) }
+    val modifier = Modifier.shimmerSweep(copied, shape = RoundedCornerShape(50))
+    val open = { openExternalLink(context, url) { copied++ } }
+    if (outlined) OutlinedButton(onClick = open, modifier = modifier) { Text(label) }
+    else TextButton(onClick = open, modifier = modifier) { Text(label) }
+}
+
+private fun openExternalLink(context: Context, url: String, onCopied: () -> Unit = {}) {
     val trimmed = url.trim()
     if (!isHttpUrl(trimmed)) return
     try {
@@ -1362,9 +1447,14 @@ private fun openExternalLink(context: Context, url: String) {
         }
         context.startActivity(intent)
     } catch (_: Exception) {
-        val clipboard = context.getSystemService(ClipboardManager::class.java)
-        clipboard?.setPrimaryClip(ClipData.newPlainText("URL", trimmed))
-        Snackbars.show("无法打开浏览器，已复制链接到剪贴板")
+        val copied = runCatching {
+            val clipboard = checkNotNull(context.getSystemService(ClipboardManager::class.java))
+            clipboard.setPrimaryClip(ClipData.newPlainText("URL", trimmed))
+        }.isSuccess
+        if (copied) {
+            onCopied()
+            Snackbars.show("无法打开浏览器，已复制链接到剪贴板")
+        } else Snackbars.show("无法打开浏览器或复制链接")
     }
 }
 
@@ -1409,7 +1499,21 @@ private fun Modifier.cardMorph(key: String, part: MorphPart): Modifier {
     return with(scope) {
         val state = rememberSharedContentState("${part.name}:$key")
         if (detailScope != null) {
-            this@cardMorph.sharedElement(state, detailScope, boundsTransform = CardMorphBounds, zIndexInOverlay = 1f)
+            when (part) {
+                MorphPart.Cover -> this@cardMorph.sharedElement(
+                    state,
+                    detailScope,
+                    boundsTransform = CardMorphBounds,
+                    zIndexInOverlay = 1f,
+                )
+                MorphPart.Title -> this@cardMorph.sharedBounds(
+                    state,
+                    detailScope,
+                    boundsTransform = CardMorphBounds,
+                    resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.FillHeight, Alignment.CenterStart),
+                    zIndexInOverlay = 1f,
+                )
+            }
         } else {
             this@cardMorph.sharedElementWithCallerManagedVisibility(
                 state,
@@ -1511,7 +1615,7 @@ private fun DetailLayer(
                         }
                     }
                 } else {
-                    DetailSheetSurface(onDismiss = onDismiss, reducedMotion = reducedMotion, content = content)
+                    DetailSheetSurface(visible = visible, onDismiss = onDismiss, reducedMotion = reducedMotion, content = content)
                 }
             }
         }
@@ -1522,6 +1626,7 @@ private fun DetailLayer(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DetailSheetSurface(
+    visible: Boolean,
     onDismiss: () -> Unit,
     reducedMotion: Boolean,
     content: @Composable () -> Unit,
@@ -1529,6 +1634,7 @@ private fun DetailSheetSurface(
     val dismissDistance = with(LocalDensity.current) { 96.dp.toPx() }
     var drag by remember { mutableFloatStateOf(0f) }
     var rebound by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(visible) { if (visible) { rebound?.cancel(); drag = 0f } }
     val scope = rememberCoroutineScope()
     fun move(delta: Float): Float {
         rebound?.cancel()
@@ -1660,15 +1766,31 @@ private fun VersionHeading(count: Int) {
  */
 @Composable
 private fun DownloadButtonLabel(progress: DownloadState?, idle: String) {
-    if (progress == null) {
-        Text(idle)
-        return
+    var lastPercent by remember { mutableIntStateOf(0) }
+    val currentPercent = progress?.percent
+    if (currentPercent != null) lastPercent = currentPercent.coerceIn(0, 100)
+    val stage = when {
+        progress == null -> -1 to idle
+        progress.phase == DownloadState.Phase.DOWNLOAD && currentPercent != null ->
+            progress.phase.ordinal to "__percent__"
+        else -> progress.phase.ordinal to progress.buttonText
     }
-    val percent = progress.percent
-    if (progress.phase == DownloadState.Phase.DOWNLOAD && percent != null) {
-        Text("下载中 ")
-        RollingNumber("${percent.coerceIn(0, 100)}%")
-    } else {
-        Text(progress.buttonText)
+    RollingReel(
+        targetState = stage,
+        direction = { from, to -> if (to.first >= from.first) 1 else -1 },
+        contentAlignment = Alignment.Center,
+        label = "market-download-label",
+    ) { (_, label) ->
+        if (label == "__percent__") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("下载中 ", maxLines = 1)
+                RollingNumber("$lastPercent%")
+            }
+        } else {
+            Text(label, maxLines = 1)
+        }
     }
 }
+
+private fun marketModeDirection(from: MarketController.Mode, to: MarketController.Mode): Int =
+    if (to.ordinal >= from.ordinal) 1 else -1

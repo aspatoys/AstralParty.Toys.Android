@@ -4,7 +4,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
@@ -29,9 +28,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.hiynet.aspatoys.ui.motion.MotionSprings
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.sqrt
 
 /**
  * 分段进度环：每一段代表一项任务，完成一项就把下一段沿弧线「画」满（pathLength 式填充）。
@@ -61,7 +60,7 @@ fun SegmentedProgressRing(
     val fills = (0 until count).map { index ->
         animateFloatAsState(
             targetValue = if (index < clampedFilled) 1f else 0f,
-            animationSpec = if (reducedMotion) snap() else framerSpring(300f, 28f),
+            animationSpec = if (reducedMotion) snap() else MotionSprings.RingFill.spec(),
             label = "segment-$index",
         )
     }
@@ -77,16 +76,16 @@ fun SegmentedProgressRing(
             return@LaunchedEffect
         }
         launch {
-            pulse.animateTo(1.1f, framerSpring(520f, 36f, 0.72f))
+            pulse.animateTo(1.1f, MotionSprings.Snappy.spec())
         }
         delay(170)
-        pulse.animateTo(1f, framerSpring(520f, 36f, 0.72f))
+        pulse.animateTo(1f, MotionSprings.Snappy.spec())
     }
 
     // 环 → 实心对勾：弹簧对应 spring(350, 32)，允许轻微过冲；对勾笔画单独 320ms 画出。
     val done by animateFloatAsState(
         targetValue = if (complete) 1f else 0f,
-        animationSpec = if (reducedMotion) snap() else framerSpring(350f, 32f),
+        animationSpec = if (reducedMotion) snap() else MotionSprings.Spec350x32.spec(),
         label = "ring-complete",
     )
     val checkStroke = remember { Animatable(if (complete) 1f else 0f) }
@@ -182,13 +181,4 @@ fun SegmentedProgressRing(
         }
     }
 }
-
-/**
- * 把 framer-motion 的 spring(stiffness, damping, mass) 换成 Compose 的 spring：
- * Compose 默认质量为 1，所以 stiffness 取 k/m，阻尼比 ζ = c / (2√(k·m))。
- */
-internal fun <T> framerSpring(stiffness: Float, damping: Float, mass: Float = 1f) = spring<T>(
-    dampingRatio = damping / (2f * sqrt(stiffness * mass)),
-    stiffness = stiffness / mass,
-)
 

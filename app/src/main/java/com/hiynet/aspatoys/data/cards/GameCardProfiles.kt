@@ -19,7 +19,7 @@ class GameCardProfiles(
 
     fun snapshot(root: String): Snapshot {
         if (!fs.isAvailable()) return Snapshot("", emptyList(), "连接 Shizuku 或 Root 后可读取和应用游戏卡面。")
-        if (!sdkExists(root)) return Snapshot("", emptyList(), "当前目录未安装加载器，请先到加载器页安装。")
+        if (!sdkExists(root)) return Snapshot("", emptyList(), "当前目录未安装加载器，请先到「模组」页安装。")
         val raw = readConfig(root)
         val config = parseJsonObjectOrNull(raw) ?: error("CardSkinMod 配置无法解析，已保留原文件。")
         val selected = if (!config.booleanOrDefault("Enabled", true)) CardPackageStore.GameDefault else config.string("ActiveSkin").ifBlank { "default" }
@@ -156,7 +156,7 @@ class GameCardProfiles(
     }
 
     private fun ready(root: String) {
-        check(fs.isAvailable()) { "请先在加载器页连接 Shizuku 或 Root。" }
+        check(fs.isAvailable()) { "请先在「概览」页连接 Shizuku 或 Root。" }
         check(sdkExists(root)) { "请先安装加载器，或在设置中选择正确的加载器目录。" }
     }
 

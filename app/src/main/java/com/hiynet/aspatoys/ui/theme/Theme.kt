@@ -42,6 +42,9 @@ internal val LightColorScheme = lightColorScheme(
     surfaceContainerHigh = Color(0xFFE9E8F0),
     surfaceContainerHighest = Color(0xFFE3E3ED),
     surfaceTint = Color.Transparent,
+    inverseSurface = Ink,
+    inverseOnSurface = Paper,
+    inversePrimary = RaspberryLight,
 )
 
 /** 备用深色配色。 */
@@ -72,6 +75,9 @@ internal val DarkColorScheme = darkColorScheme(
     surfaceContainerHigh = Color(0xFF282D45),
     surfaceContainerHighest = Color(0xFF323851),
     surfaceTint = Color.Transparent,
+    inverseSurface = Paper,
+    inverseOnSurface = Ink,
+    inversePrimary = Raspberry,
 )
 
 private val ToysShapes = Shapes(

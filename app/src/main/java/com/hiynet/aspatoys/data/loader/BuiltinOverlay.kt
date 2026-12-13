@@ -32,7 +32,7 @@ class BuiltinOverlay(
 
     /** Explicitly enable [ID] when the user chooses to restore a disabled overlay. */
     fun enableOverlay(root: String, log: (String) -> Unit = {}) {
-        check(fs.isAvailable()) { "请先在加载器页连接 Shizuku 或 Root" }
+        check(fs.isAvailable()) { "请先在「概览」页连接 Shizuku 或 Root" }
         ModStateStore(fs).setEnabled(root, ID, ID, enabled = true, log = log)
     }
 
@@ -48,7 +48,7 @@ class BuiltinOverlay(
         log: (String) -> Unit = {},
         tokens: () -> String = { "" },
     ): Outcome {
-        check(fs.isAvailable()) { "请先在加载器页连接 Shizuku 或 Root" }
+        check(fs.isAvailable()) { "请先在「概览」页连接 Shizuku 或 Root" }
         check(fs.exists("$root/sdk/CesiumLoader.SDK.dll") || fs.exists("$root/CesiumLoader.SDK.dll")) {
             "当前目录没有加载器 SDK，请先安装加载器或在设置中选择正确目录"
         }

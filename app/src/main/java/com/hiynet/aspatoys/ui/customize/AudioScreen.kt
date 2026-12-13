@@ -1,5 +1,6 @@
 package com.hiynet.aspatoys.ui.customize
 
+import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
@@ -54,17 +55,17 @@ import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.data.audio.AudioCatalog
 import com.hiynet.aspatoys.data.audio.AudioSchemes
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
-import com.hiynet.aspatoys.ui.theme.ToysPageHeading
 import com.hiynet.aspatoys.ui.theme.toysPanel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.motion.ValidatedField
 
 private val AudioTypes = arrayOf("audio/*", "application/ogg", "video/mp4", "application/octet-stream")
 
 @Composable
-fun AudioScreen(controller: AudioController, tabSelector: (@Composable () -> Unit)?, modifier: Modifier = Modifier) {
+fun AudioScreen(controller: AudioController, onBack: (() -> Unit)? = null, modifier: Modifier = Modifier) {
     LaunchedEffect(Unit) { controller.enter() }
     DisposableEffect(Unit) { onDispose { controller.stopPreview() } }
     var category by rememberSaveable { mutableStateOf("全部") }
@@ -99,9 +100,16 @@ fun AudioScreen(controller: AudioController, tabSelector: (@Composable () -> Uni
     val changed = controller.rows.count { it.rule != null }
 
     Column(modifier.fillMaxSize()) {
-        CustomizeLazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item { ToysPageHeading("自定义", "替换游戏里的音效、语音与背景音乐，方案可与 Win 版互相导入。") }
-            item { CustomizeTabRow(tabSelector, controller.busy, controller::refresh) }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item {
+                CustomizeSubHeader(
+                    title = "旧版音效",
+                    subtitle = "替换游戏里的音效、语音与背景音乐，方案可与 Win 版互相导入。",
+                    onBack = onBack,
+                    busy = controller.busy,
+                    onRefresh = controller::refresh,
+                )
+            }
             controller.problem?.let { item { CustomizePanel { HintText(it) } } }
             if (settings != null) {
                 item { ModPanel(controller, settings) }
@@ -129,11 +137,13 @@ fun AudioScreen(controller: AudioController, tabSelector: (@Composable () -> Uni
                                 FilterChip(selected = category == label, onClick = { category = label; if (label != "角色语音") character = "" }, label = { Text(label) })
                             }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("全部", "已改动", "已静音").forEach { label -> FilterChip(selected = status == label, onClick = { status = label }, label = { Text(label) }) }
-                            if (category == "角色语音") {
-                                PickerField("", listOf("" to "全部角色") + controller.voiceCharacters.map { it to it }, character, { character = it }, Modifier.weight(1f))
-                            }
+                        SlidingPillSegmentedRow(
+                            options = listOf("全部", "已改动", "已静音"),
+                            selected = status,
+                            onSelect = { status = it },
+                        ) { label, _ -> Text(label, style = MaterialTheme.typography.labelLarge) }
+                        if (category == "角色语音") {
+                            PickerField("角色", listOf("" to "全部角色") + controller.voiceCharacters.map { it to it }, character, { character = it }, Modifier.fillMaxWidth())
                         }
                         val focusManager = LocalFocusManager.current
                         val keyboardController = LocalSoftwareKeyboardController.current
@@ -302,7 +312,14 @@ private fun AudioRow(controller: AudioController, row: AudioController.Row, onRe
             }
         }
         if (row.action == "replace") TextButton(onClick = { controller.preview(row) }, enabled = !controller.busy || controller.playing == row.key) {
-            Text(if (controller.playing == row.key) "停止" else "试听")
+            RollingReel(
+                targetState = controller.playing == row.key,
+                direction = { _, playing -> if (playing) 1 else -1 },
+                contentAlignment = Alignment.Center,
+                label = "audio-preview-btn",
+            ) { playing ->
+                Text(if (playing) "停止" else "试听", maxLines = 1)
+            }
         }
         if (controller.editable) {
             TextButton(onClick = onReplace, enabled = !controller.busy) { Text("替换") }

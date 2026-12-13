@@ -1,5 +1,15 @@
 package com.hiynet.aspatoys.ui.customize
 
+import androidx.compose.ui.draw.rotate
+import androidx.compose.foundation.layout.size
+import com.hiynet.aspatoys.R
+import androidx.compose.ui.res.painterResource
+import androidx.compose.material3.Icon
+import com.hiynet.aspatoys.ui.motion.rotateOnExpand
+import com.hiynet.aspatoys.ui.motion.RollingNumber
+import com.hiynet.aspatoys.ui.motion.MotionExpandable
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.layout.FlowRow
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -13,14 +23,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -29,7 +36,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -51,7 +57,6 @@ import com.hiynet.aspatoys.data.contentpatcher.ContentPackSummary
 import com.hiynet.aspatoys.data.contentpatcher.LegacyMigrationCandidate
 import com.hiynet.aspatoys.ui.components.MessageBanner
 import com.hiynet.aspatoys.ui.components.Pill
-import com.hiynet.aspatoys.ui.theme.ToysPageHeading
 import com.hiynet.aspatoys.ui.theme.toysPanel
 
 /**
@@ -63,10 +68,11 @@ import com.hiynet.aspatoys.ui.theme.toysPanel
 fun ContentPatcherScreen(
     controller: ContentPatcherController,
     onOpenLoader: () -> Unit,
-    tabSelector: @Composable () -> Unit,
+    onBack: (() -> Unit)? = null,
+    loaderVersion: Int = 0,
     modifier: Modifier = Modifier,
 ) {
-    LaunchedEffect(Unit) { controller.enter() }
+    LaunchedEffect(loaderVersion) { controller.enter() }
 
     var deleteTarget by remember { mutableStateOf<ContentPackSummary?>(null) }
     var exportTarget by remember { mutableStateOf<ContentPackSummary?>(null) }
@@ -81,19 +87,19 @@ fun ContentPatcherScreen(
         if (uri != null && pack != null) controller.exportZip(pack, uri)
     }
 
-    CustomizeLazyColumn(
+    LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        skip = 1,
     ) {
         item {
-            ToysPageHeading(
-                "Content Patcher",
-                "统一管理卡面（含动态 .usm）、角色、音效与视频内容包；旧版皮肤包仍可在右侧旧版页签继续操作。",
+            CustomizeSubHeader(
+                title = "Content Patcher",
+                subtitle = "统一管理卡面（含动态 .usm）、角色、音效与视频内容包；旧版皮肤包仍可在旧版分类继续操作。",
+                onBack = onBack,
+                busy = controller.busy,
+                onRefresh = { controller.refresh() },
             )
-            Spacer(Modifier.height(10.dp))
-            tabSelector()
         }
 
         if (controller.busy && controller.progress.isNotBlank()) {
@@ -124,11 +130,11 @@ fun ContentPatcherScreen(
                 MessageBanner(problem)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onOpenLoader) { Text("前往加载器页") }
+                    Button(onClick = onOpenLoader) { Text("前往模组页") }
                     OutlinedButton(onClick = { controller.refresh() }) { Text("重试") }
                 }
             }
-            return@CustomizeLazyColumn
+            return@LazyColumn
         }
 
         if (controller.assetHooksInstalled == false) {
@@ -150,12 +156,12 @@ fun ContentPatcherScreen(
                         )
                     }
                     Text(
-                        "贴图、动态卡面 (.usm)、音效与视频替换依赖加载器资源钩子。请前往「加载器」页点击「安装内置加载器」原地补织钩子。",
+                        "贴图、动态卡面 (.usm)、音效与视频替换依赖加载器资源钩子。请前往「模组」页点击「安装内置加载器」原地补织钩子。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Button(onClick = onOpenLoader, enabled = !controller.busy) {
-                        Text("前往加载器页补织钩子")
+                        Text("前往模组页补织钩子")
                     }
                 }
             }
@@ -163,9 +169,9 @@ fun ContentPatcherScreen(
 
         if (!controller.settings.mod.installed) {
             item {
-                MessageBanner("当前游戏目录尚未部署 ContentPatcherMod（需要 CesiumLoader 4.1.15+）。请前往加载器页更新或重新安装内置加载器。")
+                MessageBanner("当前游戏目录尚未部署 ContentPatcherMod（需要 CesiumLoader 4.1.15+）。请前往模组页更新或重新安装内置加载器。")
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = onOpenLoader) { Text("前往加载器页更新") }
+                Button(onClick = onOpenLoader) { Text("前往模组页更新") }
             }
         }
 
@@ -433,7 +439,7 @@ private fun ContentPackCard(
             if (pack.description.isNotBlank()) {
                 Text(pack.description, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Pill("共 ${pack.totalRules} 条规则")
                 if (pack.cardRules > 0) Pill("卡面 ${pack.cardRules}")
                 if (pack.characterRules > 0) Pill("角色 ${pack.characterRules}")
@@ -442,23 +448,40 @@ private fun ContentPackCard(
             }
             if (pack.configSchema.isNotEmpty()) {
                 HorizontalDivider()
-                Text("内容包选项", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                pack.configSchema.forEach { (key, entry) ->
-                    val current = pack.packOptions[key] ?: entry.defaultValue
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            if (entry.description.isNotBlank()) "$key（${entry.description}）" else key,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        if (entry.allowValues.isNotEmpty()) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                entry.allowValues.take(6).forEach { value ->
-                                    FilterChip(
-                                        selected = current.equals(value, ignoreCase = true),
-                                        onClick = { onSetOption(key, value) },
-                                        label = { Text(value) },
-                                        enabled = !busy,
-                                    )
+                var expanded by rememberSaveable(pack.folderName) { mutableStateOf(pack.configSchema.size <= 2) }
+                val changed = pack.configSchema.count { (key, entry) ->
+                    !entry.defaultValue.equals(pack.packOptions[key] ?: entry.defaultValue, ignoreCase = true)
+                }
+                TextButton(onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth()) {
+                    Text("内容包选项", modifier = Modifier.weight(1f))
+                    RollingNumber("$changed", style = MaterialTheme.typography.labelMedium)
+                    Text(" 项已修改", style = MaterialTheme.typography.labelMedium)
+                    Icon(
+                        painterResource(R.drawable.ic_chevron_right),
+                        contentDescription = if (expanded) "收起" else "展开",
+                        modifier = Modifier.size(20.dp).rotate(90f).rotateOnExpand(expanded),
+                    )
+                }
+                MotionExpandable(expanded) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pack.configSchema.forEach { (key, entry) ->
+                            val current = pack.packOptions[key] ?: entry.defaultValue
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    if (entry.description.isNotBlank()) "$key（${entry.description}）" else key,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                                if (entry.allowValues.isNotEmpty()) {
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        entry.allowValues.take(6).forEach { value ->
+                                            FilterChip(
+                                                selected = current.equals(value, ignoreCase = true),
+                                                onClick = { onSetOption(key, value) },
+                                                label = { Text(value) },
+                                                enabled = !busy,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -29,22 +29,23 @@ data class LoaderSnapshot(
  * [version] 是数据变更计数：安装或启停成功后自增，页面据此决定要不要重新扫码。
  */
 class LoaderRepo(
-    private val layoutProvider: () -> ModLayout,
+    layoutProvider: () -> ModLayout,
     /** 安装时的中转目录：必须让 Shizuku 的 `shell` 读得到，见 [ModInstaller]。 */
     stagingRoot: File,
+    val fs: LoaderFs = ShizukuLoaderFs(),
 ) {
-
-    /** 所有操作共用一条 Shizuku 通道，顺手共享它的错误信息。 */
-    val fs: LoaderFs = ShizukuLoaderFs()
 
     private val installer = ModInstaller(fs, stagingRoot)
 
     var version by mutableIntStateOf(0)
         private set
 
-    private var cached: LoaderSnapshot? = null
+    private val cacheLock = Any()
+    @Volatile private var cached: LoaderSnapshot? = null
 
-    fun layout(): ModLayout = layoutProvider()
+    // 每个仓库只认创建时的根目录。切换包体时由外壳重建仓库，不能重定向已排队的操作。
+    private val workspaceLayout = layoutProvider()
+    fun layout(): ModLayout = workspaceLayout
 
     /** Shizuku 是否可用（服务在跑且已授权）。 */
     fun ready(): Boolean = fs.isAvailable() || ShizukuShell.awaitBinder()
@@ -60,7 +61,10 @@ class LoaderRepo(
      * 扫描加载器目录。不可用时退化成普通文件读取（读得到就读，读不到返回空并带原因），
      * 让界面至少能说清「为什么看不到模组」。
      */
+    // 阻塞 IO 只在后台执行。扫描与目录写入共用锁，主线程失效缓存不等待 IO。
+    @Synchronized
     fun scan(): LoaderSnapshot {
+        val revision = version
         val layout = layout()
         val usable = ready()
         if (!usable) {
@@ -73,7 +77,7 @@ class LoaderRepo(
                 viaShizuku = false,
                 error = if (entries.isEmpty()) unavailableReason() else null,
             )
-            cached = snapshot
+            synchronized(cacheLock) { if (revision == version) cached = snapshot }
             return snapshot
         }
 
@@ -87,7 +91,7 @@ class LoaderRepo(
             // 只有一条都没读到才把 Shizuku 的错误顶到界面上；读到一半的偶发失败不值得打断用户。
             error = if (entries.isEmpty()) fs.lastError else null,
         )
-        cached = snapshot
+        synchronized(cacheLock) { if (revision == version) cached = snapshot }
         return snapshot
     }
 
@@ -106,6 +110,7 @@ class LoaderRepo(
     }
 
     /** 启用/停用；成功后 [version] 自增。失败抛异常，消息可直接给用户看。 */
+    @Synchronized
     fun setEnabled(entry: ModEntry, enabled: Boolean, log: (String) -> Unit = {}): ModInstaller.ToggleResult {
         requireReady()
         val result = installer.setEnabled(layout(), entry.name, entry.directoryName, enabled, log)
@@ -113,9 +118,12 @@ class LoaderRepo(
         return result
     }
 
-    /** 删除已安装模组；只删本体，配置保留。 */
+    /** 删除已安装模组及其目录内的配置。 */
+    @Synchronized
     fun deleteMod(entry: ModEntry, log: (String) -> Unit = {}): Boolean {
         requireReady()
+        // 撤销倒计时期间可能已装入新版或移动过目录。
+        check(entry in InstalledMods.scanRemote(layout(), fs)) { "模组已变化，请重新确认删除" }
         val deleted = installer.delete(
             layout = layout(),
             modId = entry.name,
@@ -128,6 +136,7 @@ class LoaderRepo(
     }
 
     /** 把本地 ZIP 装进加载器；成功后 [version] 自增。 */
+    @Synchronized
     fun install(zip: File, log: (String) -> Unit = {}): ModInstaller.Result {
         requireReady()
         val result = installer.install(zip, layout(), log)
@@ -143,20 +152,22 @@ class LoaderRepo(
      * 读玩家配置：模组目录里的 `config.json`（启用 / 停用看目录）。
      * 旧版集中放的 `configs/<ModId>.json` 已在 4.0.0 废弃，不再读取。
      */
+    @Synchronized
     fun readConfig(modId: String, disabled: Boolean = false): String? {
         if (!ready()) return null
         return fs.readText(configPath(modId, disabled))?.takeIf { it.isNotBlank() }
     }
 
+    @Synchronized
     fun writeConfig(modId: String, text: String, disabled: Boolean = false) {
         requireReady()
         installer.writeConfig(layout(), modId, text, disabled)
     }
 
     /** 外部改动了加载器目录（装/还原加载器、导入模组）后调用，让各页面下次进入时重扫。 */
-    fun invalidate() {
+    fun invalidate() = synchronized(cacheLock) {
         cached = null
-        version++
+        version += 1
     }
 
     private fun requireReady() {

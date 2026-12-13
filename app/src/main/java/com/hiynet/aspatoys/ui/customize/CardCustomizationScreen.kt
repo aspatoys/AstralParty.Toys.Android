@@ -38,7 +38,6 @@ import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.data.cards.CardPackageStore
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
 import com.hiynet.aspatoys.ui.components.Operations
-import com.hiynet.aspatoys.ui.theme.ToysPageHeading
 import com.hiynet.aspatoys.ui.theme.toysPanel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -47,7 +46,7 @@ import java.io.File
 @Composable
 fun CardCustomizationScreen(
     controller: CardCustomizationController,
-    tabSelector: (@Composable () -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     LaunchedEffect(Unit) { controller.enter() }
@@ -80,17 +79,19 @@ fun CardCustomizationScreen(
     BackHandler(enabled = editing != null) { controller.closeEditor() }
     Column(modifier.fillMaxSize().testTag("customize.screen")) {
         if (editing == null) {
-            CustomizeLazyColumn(
+            LazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                item { ToysPageHeading("自定义", "导入 Win 版卡牌方案，或为卡牌换一张图。") }
                 item {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { if (tabSelector != null) tabSelector() else FilterChip(selected = true, onClick = {}, label = { Text("卡牌") }) }
-                        TextButton(onClick = controller::refresh, enabled = !controller.busy) { Text("刷新") }
-                    }
+                    CustomizeSubHeader(
+                        title = "旧版卡牌",
+                        subtitle = "导入 Win 版卡牌方案，或为卡牌换一张图。",
+                        onBack = onBack,
+                        busy = controller.busy,
+                        onRefresh = controller::refresh,
+                    )
                 }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

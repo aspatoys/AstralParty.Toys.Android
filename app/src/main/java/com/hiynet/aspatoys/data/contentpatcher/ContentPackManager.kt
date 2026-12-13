@@ -752,7 +752,7 @@ class ContentPackManager(
         overwrite: Boolean,
         progress: (String) -> Unit,
     ): ContentPackSummary {
-        check(fs.isAvailable()) { "请先在加载器页连接 Shizuku 或 Root。" }
+        check(fs.isAvailable()) { "请先在「概览」页连接 Shizuku 或 Root。" }
         val packsDir = packsRoot(root)
         var folder = makeSafePackId(packId)
         if (!overwrite && fs.exists("$packsDir/$folder")) {

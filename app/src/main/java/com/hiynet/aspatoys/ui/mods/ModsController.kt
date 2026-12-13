@@ -1,5 +1,9 @@
 package com.hiynet.aspatoys.ui.mods
 
+import com.hiynet.aspatoys.data.updates.Updates
+import com.hiynet.aspatoys.installer.LoaderInstaller
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.CancellationException
 import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.getValue
@@ -71,12 +75,8 @@ class ModsController(
     private val settings = container.settings
     private val repo = container.loader
 
-    var loaderRootPath by mutableStateOf(settings.loaderRootPath)
-        private set
-
-    /** 当前正在管理的包名；模组页标题上的目标标记要跟着它变。 */
-    var gamePackage by mutableStateOf(settings.gamePackage)
-        private set
+    val loaderRootPath = container.workspace.loaderRootPath
+    val gamePackage = container.workspace.gamePackage
 
     var downloadsPath by mutableStateOf(settings.downloadsDir.path)
         private set
@@ -97,11 +97,28 @@ class ModsController(
         private set
 
     val visibleInstalled: List<ModEntry>
-        get() = ModListFilter.apply(installed, query, sortBy, sortAscending)
+        get() = ModListFilter.apply(
+            installed.filterNot { it.name in pendingDeleteIds },
+            query,
+            sortBy,
+            sortAscending,
+        )
 
     fun updateQuery(value: String) {
         query = value
     }
+
+    var focusUpdates by mutableStateOf(false)
+        private set
+
+    fun requestUpdates() {
+        // 有未保存的编辑时保留草稿，退出配置页后再定位更新列表。
+        if (configEditor?.dirty != true && configEditor?.saving != true) closeConfig()
+        clearQuery()
+        focusUpdates = true
+    }
+
+    fun consumeUpdatesFocus() { focusUpdates = false }
 
     fun clearQuery() {
         query = ""
@@ -154,9 +171,43 @@ class ModsController(
     var scanError by mutableStateOf<String?>(null)
         private set
 
-    /** 正在切换启用状态的模组名；只锁那一行的开关。 */
-    var busyModId by mutableStateOf<String?>(null)
+    /** 正在执行或排队等待启停的模组名集合；按行显示各自状态徽章转圈。 */
+    var busyModIds by mutableStateOf<Set<String>>(emptySet())
         private set
+
+    private val toggleQueue = SerialModToggleCoordinator(
+        scope = scope,
+        execute = { targetEntry, enabled ->
+            withContext(Dispatchers.IO) {
+                if (settings.workspace != container.workspace) throw CancellationException("工作区已切换")
+                repo.setEnabled(targetEntry, enabled)
+            }
+        },
+        onSuccess = { targetEntry, enabled ->
+            Snackbars.show(
+                if (enabled) "${targetEntry.shownName} 已启用" else "${targetEntry.shownName} 已停用",
+                actionLabel = "撤销",
+                onAction = {
+                    if (scope.isActive && targetEntry.name !in busyModIds && targetEntry.name !in pendingDeleteIds) {
+                        installed.firstOrNull { it == targetEntry }?.let { setEnabled(it, !enabled) }
+                    }
+                },
+            )
+        },
+        onFailure = { confirmed, _, failure ->
+            installed = installed.map {
+                if (it.name == confirmed.name) confirmed else it
+            }
+            val text = failure.message ?: failure::class.java.simpleName
+            message = "切换状态失败：$text"
+            Snackbars.show("切换失败：$text")
+        },
+        onBusyChanged = { busyModIds = it },
+        onSettled = {
+            scanSafely()
+            refreshStatus()
+        },
+    )
 
     /** 刚检查过的包：报告里可以直接装进加载器。 */
     var checkedPackage by mutableStateOf<File?>(null)
@@ -174,23 +225,78 @@ class ModsController(
     /** 上一次扫描对应的数据版本；市场装完模组后版本会变，再进这一页需要重扫。 */
     private var scannedVersion = -1
 
-    /** 进入页面时调用：只有数据变了或从没扫过才真的去扫。 */
+    var loaderStatus by mutableStateOf<LoaderInstaller.Status?>(null)
+        private set
+    var loaderBusy by mutableStateOf(false)
+        private set
+    var loaderExpanded by mutableStateOf<Boolean?>(null)
+    private var statusJob: Job? = null
+
+    private fun refreshStatus() {
+        statusJob?.cancel()
+        statusJob = scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { synchronized(repo) { LoaderInstaller(context, gamePackage).status() } }
+                    .getOrDefault(LoaderInstaller.Status(note = "状态读取失败"))
+            }
+            loaderStatus = result
+        }
+        Updates.get(context).refreshInstalled()
+    }
+
+    /** 列表项离屏或收起操作面板时，任务仍由工作区持有。 */
+    fun runLoader(action: String, block: ((String) -> Unit) -> LoaderInstaller.Status) {
+        if (loaderBusy || Updates.get(context).loaderBusy || busyModIds.isNotEmpty() ||
+            pendingDeleteIds.isNotEmpty() || !scope.isActive
+        ) return
+        val operation = Operations.start(action) ?: return
+        loaderBusy = true
+        statusJob?.cancel()
+        scope.launch {
+            try {
+                loaderStatus = withContext(Dispatchers.IO) {
+                    synchronized(repo) { block { operation.log(it) } }
+                }
+                operation.succeed("已完成。完全退出并重新启动游戏后生效。")
+            } catch (cancelled: CancellationException) {
+                operation.fail("操作已中断，请重新检测加载器状态。")
+                throw cancelled
+            } catch (error: Exception) {
+                operation.fail("没有完成：" + (error.message ?: error.toString()))
+            } finally {
+                loaderBusy = false
+                if (isActive) reloadWorkspace()
+            }
+        }
+    }
+
+    /** 进入页面时刷新加载器状态，只有清单失效时才重扫目录。 */
     fun onEnter() {
         if (scannedVersion != repo.version) refresh()
+        else if (!loaderBusy) refreshStatus()
     }
 
     fun refresh() {
-        if (refreshJob?.isActive == true) return
+        if (refreshJob?.isActive == true || loaderBusy) return
+        refreshStatus()
         scanning = true
         refreshJob = scope.launch {
             try {
-                scanNow()
-            } catch (failure: Exception) {
-                scanError = "读取模组目录失败：${failure.message ?: failure::class.java.simpleName}"
-                message = scanError
+                scanSafely()
             } finally {
-                scanning = false
+                if (isActive) scanning = false
             }
+        }
+    }
+
+    private suspend fun scanSafely() {
+        try {
+            scanNow()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            scanError = "读取模组目录失败：${failure.message ?: failure::class.java.simpleName}"
+            message = scanError
         }
     }
 
@@ -203,24 +309,28 @@ class ModsController(
      */
     private suspend fun scanNow() {
         val ticket = ++scanTicket
-        loaderRootPath = container.settings.loaderRootPath
-        gamePackage = container.settings.gamePackage
+        val version = repo.version
         downloadsPath = container.settings.downloadsDir.path
         storageAccessGranted = StorageAccess.hasAccess(context)
-        val loaderRoot = container.settings.loaderRoot
+        val loaderRoot = File(loaderRootPath)
         loaderRootAccess = withContext(Dispatchers.IO) { StorageAccess.describe(loaderRoot) }
 
         val snapshot = withContext(Dispatchers.IO) { repo.scan() }
         if (ticket != scanTicket) return
 
-        installed = snapshot.entries
+        // 若扫描期间仍有模组处于排队或搬移途中，保留乐观状态，防止旧快照把刚翻好的开关顶回去。
+        installed = snapshot.entries.map { item ->
+            val pending = toggleQueue.targetOrInFlight(item.name)
+            if (pending != null) item.copy(enabled = pending, disabledFolder = !pending) else item
+        }
         installedSdkVersion = snapshot.sdkVersion
         issues = snapshot.issues
         scanMode = if (snapshot.viaShizuku) ShizukuShell.modeName() else "直读（无提权）"
         scanError = snapshot.error
-        packages = withContext(Dispatchers.IO) { listPackages() }
-        // 版本在扫描途中可能又变了；以扫完那一刻为准，避免多扫一次。
-        scannedVersion = repo.version
+        val downloads = withContext(Dispatchers.IO) { listPackages() }
+        if (ticket != scanTicket) return
+        packages = downloads
+        scannedVersion = version
     }
 
     /** 只重新检测存储权限与目录可读性（从系统设置授权回来后点一下）。 */
@@ -228,16 +338,16 @@ class ModsController(
         scope.launch {
             storageAccessGranted = StorageAccess.hasAccess(context)
             loaderRootAccess = withContext(Dispatchers.IO) {
-                StorageAccess.describe(container.settings.loaderRoot)
+                StorageAccess.describe(File(loaderRootPath))
             }
             if (storageAccessGranted) refresh()
         }
     }
 
     fun reloadWorkspace() {
-        loaderRootPath = settings.loaderRootPath
-        gamePackage = settings.gamePackage
+        if (!scope.isActive) return
         downloadsPath = settings.downloadsDir.path
+        toggleQueue.cancelSettle()
         repo.invalidate()
         refreshJob?.cancel()
         refreshJob = null
@@ -323,7 +433,8 @@ class ModsController(
                 })
                 checkedPackage = null
                 report = null
-                scanNow()
+                refreshStatus()
+                scanSafely()
             } catch (failure: Exception) {
                 val reason = (failure.message ?: failure::class.java.simpleName).trimEnd('。', '.', ' ')
                 operation.fail("安装到加载器失败：$reason。点「完成」后可以在检查报告里重试。")
@@ -334,42 +445,21 @@ class ModsController(
     }
 
     /**
-     * 启用/停用。
+     * 启用/停用（串行队列 + 乐观更新）：
      *
-     * 先把开关就地翻过去（点一下立刻跟手），再真的搬目录，最后后台对齐一次；
-     * 失败就翻回去并提示原因，绝不让界面停在一个假的开关位置上。
+     * 先把开关就地翻过去并作废旧的扫描票据，再由单协程串行搬移目录，避免快速连点多个模组或
+     * 同一模组时发生 `mv` 与 `repo.scan()` 并发踩踏；全部完成后再统一校准一次。
      */
     fun setEnabled(entry: ModEntry, enabled: Boolean) {
-        if (entry.enabled == enabled) return
-        if (busyModId == entry.name) return
-        busyModId = entry.name
+        if (entry.name in pendingDeleteIds || loaderBusy || Operations.busy || !scope.isActive) return
+        val current = installed.firstOrNull { it.name == entry.name } ?: return
+        if (current.enabled == enabled && !toggleQueue.hasQueued(entry.name)) return
 
-        val before = installed
+        scanTicket++
         installed = installed.map {
             if (it.name == entry.name) it.copy(enabled = enabled, disabledFolder = !enabled) else it
         }
-
-        scope.launch {
-            try {
-                withContext(Dispatchers.IO) { repo.setEnabled(entry, enabled) }
-                Snackbars.show(
-                    if (enabled) "${entry.shownName} 已启用" else "${entry.shownName} 已停用",
-                    actionLabel = "撤销",
-                ) {
-                    // 撤销时以最新扫描结果为准（目录可能已经搬过了）。
-                    installed.firstOrNull { it.name == entry.name }?.let { setEnabled(it, !enabled) }
-                }
-                // 搬完再扫一次：以磁盘为准，顺便把别的模组的变化一起收进来。
-                scanNow()
-            } catch (failure: Exception) {
-                installed = before
-                val text = failure.message ?: failure::class.java.simpleName
-                message = "切换状态失败：$text"
-                Snackbars.show("切换失败：$text")
-            } finally {
-                busyModId = null
-            }
-        }
+        toggleQueue.enqueue(current, enabled)
     }
 
     fun clearMessage() {
@@ -386,6 +476,14 @@ class ModsController(
     var deletingModId by mutableStateOf<String?>(null)
         private set
 
+    /** 已请求删除、等待撤销条结束或被撤销的模组 Id（demo-04 软删除离场）。 */
+    var pendingDeleteIds by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    /** 刚刚通过「撤销」回到列表的模组 Id，用于触发短促的恢复强调。 */
+    var recentlyRestoredModId by mutableStateOf<String?>(null)
+        private set
+
     /**
      * 原始文本的防抖校验任务。
      *
@@ -396,19 +494,24 @@ class ModsController(
 
     /** 打开某个模组的配置面板。 */
     fun openConfig(entry: ModEntry) {
+        if (entry.name in busyModIds || entry.name in pendingDeleteIds) {
+            Snackbars.show("请等待模组操作完成")
+            return
+        }
         configTextJob?.cancel()
         val path = repo.configPath(entry.name, entry.disabledFolder)
-        configEditor = ConfigEditorState(
+        val loading = ConfigEditorState(
             entry = entry,
             modId = entry.name,
             title = entry.shownName,
             path = path,
             loading = true,
         )
+        configEditor = loading
         scope.launch {
             val text = withContext(Dispatchers.IO) { repo.readConfig(entry.name, entry.disabledFolder) }
             val current = configEditor ?: return@launch
-            if (current.modId != entry.name) return@launch
+            if (current !== loading) return@launch
             if (text == null) {
                 configEditor = current.copy(
                     loading = false,
@@ -420,6 +523,7 @@ class ModsController(
             val parsed = withContext(Dispatchers.Default) {
                 ModConfigText.parse(text, settings.language())
             }
+            if (configEditor !== loading) return@launch
             configEditor = current.copy(
                 loading = false,
                 text = text,
@@ -436,27 +540,50 @@ class ModsController(
         configEditor = null
     }
 
-    /** 删除当前配置面板对应的模组；成功后关闭面板并重扫。 */
-    fun deleteMod(entry: ModEntry) {
-        if (deletingModId != null) return
-        // 确认过后进进度面板：日志原来收集了又丢掉，现在给用户看。
-        val operation = Operations.start("删除模组「${entry.shownName}」") ?: return
-        operation.status("正在删除模组文件…")
-        deletingModId = entry.name
+    /** 只在当前工作区完整展示撤销条之后提交。离开工作区会取消等待。 */
+    fun requestDeleteMod(entry: ModEntry) {
+        if (deletingModId != null || entry.name in pendingDeleteIds || entry.name in busyModIds || loaderBusy) return
+        if (configEditor?.entry != entry || entry !in installed) {
+            Snackbars.show("模组已变化，请重新打开配置")
+            return
+        }
+        closeConfig()
+        pendingDeleteIds = pendingDeleteIds + entry.name
         scope.launch {
             try {
-                withContext(Dispatchers.IO) {
-                    repo.deleteMod(entry) { line -> operation.log(line) }
+                if (Snackbars.awaitUndo("已删除 ${entry.shownName}") ||
+                    settings.workspace != container.workspace || entry !in installed
+                ) {
+                    undoDeleteMod(entry.name)
+                    return@launch
                 }
-                configTextJob?.cancel()
-                configEditor = null
-                scanNow()
-                operation.succeed("已删除 ${entry.shownName}。它目录里的 config.json 一起删掉了。")
-            } catch (failure: Throwable) {
-                operation.fail("删除失败：" + (failure.message ?: failure.toString()))
+                deletingModId = entry.name
+                val deleted = withContext(Dispatchers.IO) {
+                    settings.workspace == container.workspace && repo.deleteMod(entry)
+                }
+                if (!deleted) return@launch
+                installed = installed.filterNot { it.name == entry.name }
+                refreshStatus()
+                scanSafely()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Snackbars.show("删除失败：" + (failure.message ?: failure.toString()))
+                scanSafely()
             } finally {
-                deletingModId = null
+                pendingDeleteIds = pendingDeleteIds - entry.name
+                if (deletingModId == entry.name) deletingModId = null
             }
+        }
+    }
+
+    private fun undoDeleteMod(modId: String) {
+        if (modId !in pendingDeleteIds) return
+        pendingDeleteIds = pendingDeleteIds - modId
+        recentlyRestoredModId = modId
+        scope.launch {
+            delay(750L)
+            if (recentlyRestoredModId == modId) recentlyRestoredModId = null
         }
     }
 
@@ -522,22 +649,23 @@ class ModsController(
     /** 保存到模组目录里的 `config.json`（停用模组写它当前所在的 `disabled_mods`）；加载器会热重载。 */
     fun saveConfig() {
         val current = configEditor ?: return
-        if (current.saving) return
+        if (current.saving || current.modId in busyModIds || current.modId in pendingDeleteIds) return
         // 保存时自己会校验，别让防抖任务稍后再把旧结论盖回来。
         configTextJob?.cancel()
         if (ModConfigText.parse(current.text, settings.language()) == null) {
             configEditor = current.copy(error = "不是合法 JSON，没保存。")
             return
         }
-        configEditor = current.copy(saving = true)
+        val saving = current.copy(saving = true)
+        configEditor = saving
         scope.launch {
             try {
                 withContext(Dispatchers.IO) { repo.writeConfig(current.modId, current.text, current.disabled) }
-                configEditor = configEditor?.copy(saving = false, dirty = false, error = null)
+                if (configEditor === saving) configEditor = saving.copy(saving = false, dirty = false, error = null)
                 Snackbars.show("${current.title} 配置已保存")
             } catch (failure: Exception) {
                 val text = "保存失败：${failure.message ?: failure::class.java.simpleName}"
-                configEditor = configEditor?.copy(saving = false, error = text)
+                if (configEditor === saving) configEditor = saving.copy(saving = false, error = text)
                 Snackbars.show(text)
             }
         }

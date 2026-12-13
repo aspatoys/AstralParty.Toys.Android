@@ -10,9 +10,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.hiynet.aspatoys.ui.motion.FilmRevealImage
+import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.motion.rememberFilmRevealState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -75,10 +78,17 @@ internal fun BackgroundSettings(settings: AppSettings) {
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            if (selected.isEmpty()) "当前使用默认背景" else "当前使用自选背景",
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("当前使用", style = MaterialTheme.typography.bodyMedium)
+            RollingReel(
+                targetState = selected.isNotEmpty(),
+                direction = { _, to -> if (to) 1 else -1 },
+                label = "bg-mode-status",
+            ) { custom ->
+                Text(if (custom) "自选" else "默认", style = MaterialTheme.typography.bodyMedium)
+            }
+            Text("背景", style = MaterialTheme.typography.bodyMedium)
+        }
         Text("选择图片作为应用背景，保留原有主题色与背景模糊效果。支持最大 30 MB 的图片。",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         preview?.let { (_, bitmap) ->
@@ -96,7 +106,16 @@ internal fun BackgroundSettings(settings: AppSettings) {
             onClick = { picker.launch(arrayOf("image/*")) },
             enabled = !busy,
             modifier = Modifier.fillMaxWidth().testTag("appearance.background.pick"),
-        ) { Text(if (busy) "正在保存背景…" else "更换背景") }
+        ) {
+            RollingReel(
+                targetState = busy,
+                direction = { _, to -> if (to) 1 else -1 },
+                contentAlignment = Alignment.Center,
+                label = "bg-pick-btn",
+            ) { saving ->
+                Text(if (saving) "正在保存背景…" else "更换背景", maxLines = 1)
+            }
+        }
         OutlinedButton(
             onClick = {
                 busy = true

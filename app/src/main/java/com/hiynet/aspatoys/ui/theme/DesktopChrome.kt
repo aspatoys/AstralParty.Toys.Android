@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.settings.AppSettings
 import com.hiynet.aspatoys.data.settings.BackgroundImages
@@ -134,6 +135,7 @@ fun ToysBrandHeader(page: String, modifier: Modifier = Modifier) {
 /** Cosmetic only: leaves click handling, hit targets and accessibility semantics with the caller. */
 @Composable
 fun Modifier.toysPressFeedback(interactionSource: MutableInteractionSource): Modifier {
+    if (rememberReducedMotion()) return this
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.97f else 1f,

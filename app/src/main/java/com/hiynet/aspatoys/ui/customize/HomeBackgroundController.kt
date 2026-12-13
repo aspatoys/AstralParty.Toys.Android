@@ -52,7 +52,7 @@ class HomeBackgroundController(
     private var lastLoaderVersion = -1
 
     fun enter() {
-        val root = container.settings.loaderRootPath
+        val root = container.workspace.loaderRootPath
         val version = container.loader.version
         if (lastRoot != root || lastLoaderVersion != version) {
             refresh(quiet = lastRoot == "")
@@ -77,7 +77,7 @@ class HomeBackgroundController(
         scope.launch {
             try {
                 status = withContext(Dispatchers.IO) { repo.inspect() }
-                lastRoot = container.settings.loaderRootPath
+                lastRoot = container.workspace.loaderRootPath
                 lastLoaderVersion = container.loader.version
             } catch (error: Exception) {
                 if (!quiet) {
@@ -127,7 +127,7 @@ class HomeBackgroundController(
                     op.status("正在写入加载器目录…")
                     repo.setImage(pngTemp)
                     status = repo.inspect()
-                    lastRoot = container.settings.loaderRootPath
+                    lastRoot = container.workspace.loaderRootPath
                     lastLoaderVersion = container.loader.version
                 }
                 notice = "已更换主页背景图片（回到游戏主页或重启游戏后生效）。"
@@ -184,7 +184,7 @@ class HomeBackgroundController(
                     op.progress(null, null)
                     repo.setVideo(mp4Temp)
                     status = repo.inspect()
-                    lastRoot = container.settings.loaderRootPath
+                    lastRoot = container.workspace.loaderRootPath
                     lastLoaderVersion = container.loader.version
                 }
                 notice = "背景视频已导入（${targetHeight}p H.264），完全重启游戏后生效。"
@@ -237,7 +237,7 @@ class HomeBackgroundController(
                 withContext(Dispatchers.IO) {
                     action()
                     status = repo.inspect()
-                    lastRoot = container.settings.loaderRootPath
+                    lastRoot = container.workspace.loaderRootPath
                     lastLoaderVersion = container.loader.version
                 }
             } catch (error: Exception) {

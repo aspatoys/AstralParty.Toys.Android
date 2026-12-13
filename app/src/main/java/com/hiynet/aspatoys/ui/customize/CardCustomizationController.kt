@@ -55,12 +55,12 @@ class CardCustomizationController(private val container: AppContainer, private v
     var connectionProblem by mutableStateOf<String?>(null); private set
     var editing by mutableStateOf<String?>(null); private set
     var editorCards by mutableStateOf<List<EditorCard>>(emptyList()); private set
-    var rootPath by mutableStateOf(container.settings.loaderRootPath); private set
+    var rootPath by mutableStateOf(container.workspace.loaderRootPath); private set
     private var catalog = emptyList<CatalogCard>()
     private var lastRoot = ""
 
     fun enter() {
-        if (lastRoot != container.settings.loaderRootPath || profiles.isEmpty()) refresh()
+        if (lastRoot != container.workspace.loaderRootPath || profiles.isEmpty()) refresh()
     }
     fun refresh() = operation("正在读取卡牌方案") { refreshNow() }
     fun clearNotice() { notice = null }
@@ -70,7 +70,7 @@ class CardCustomizationController(private val container: AppContainer, private v
     fun cover(id: String) = if (hasLocal(id)) store.cards(id).firstOrNull { it.file?.isFile == true }?.file else null
 
     private suspend fun refreshNow() {
-        val root = container.settings.loaderRootPath
+        val root = container.workspace.loaderRootPath
         val local = withContext(Dispatchers.IO) { store.profiles() }
         val snapshot = withContext(Dispatchers.IO) { runCatching { game.snapshot(root) }.getOrElse { GameCardProfiles.Snapshot("", emptyList(), it.message ?: "读取游戏方案失败。") } }
         profiles = (local + snapshot.profiles.filterNot { remote -> local.any { it.id == remote.id } }).sortedBy { it.name }
@@ -102,14 +102,14 @@ class CardCustomizationController(private val container: AppContainer, private v
         "正在应用卡面",
         title = if (id == CardPackageStore.GameDefault) "恢复游戏默认卡面" else "应用卡牌方案「${profileName(id)}」",
     ) {
-        val root = container.settings.loaderRootPath
+        val root = container.workspace.loaderRootPath
         withContext(Dispatchers.IO) { game.apply(root, id) { step(it) } }
         refreshNow()
         notice = if (id == CardPackageStore.GameDefault) "已选择游戏默认卡面。请完全重启游戏。" else "方案已写入游戏。请完全重启游戏后使用。"
     }
 
     fun edit(id: String) = operation("正在打开卡牌方案") {
-        if (!hasLocal(id)) withContext(Dispatchers.IO) { game.fetch(container.settings.loaderRootPath, id) { step(it) } }
+        if (!hasLocal(id)) withContext(Dispatchers.IO) { game.fetch(container.workspace.loaderRootPath, id) { step(it) } }
         editing = id; loadEditor(id)
     }
 
@@ -165,7 +165,7 @@ class CardCustomizationController(private val container: AppContainer, private v
     fun remove(id: String) = operation("正在删除方案", title = "删除卡牌方案「${profileName(id)}」") {
         require(selected != id) { "请先切换到游戏默认卡面，再删除当前方案。" }
         withContext(Dispatchers.IO) {
-            if (game.snapshot(container.settings.loaderRootPath).profiles.any { it.id == id }) game.remove(container.settings.loaderRootPath, id)
+            if (game.snapshot(container.workspace.loaderRootPath).profiles.any { it.id == id }) game.remove(container.workspace.loaderRootPath, id)
             if (store.directory(id).exists()) store.delete(id)
         }
         if (editing == id) closeEditor()
@@ -173,7 +173,7 @@ class CardCustomizationController(private val container: AppContainer, private v
     }
 
     fun export(id: String, uri: Uri) = operation("正在导出 Win 兼容 ZIP", title = "导出卡牌方案「${profileName(id)}」") {
-        if (!hasLocal(id)) withContext(Dispatchers.IO) { game.fetch(container.settings.loaderRootPath, id) { step(it) } }
+        if (!hasLocal(id)) withContext(Dispatchers.IO) { game.fetch(container.workspace.loaderRootPath, id) { step(it) } }
         val temp = File(store.root.apply { mkdirs() }, ".export-${UUID.randomUUID()}.zip")
         try {
             withContext(Dispatchers.IO) {

@@ -17,7 +17,7 @@ internal class ChannelRuntimeCompatibility(
     fun patch(input: ByteArray, force: Boolean, log: (String) -> Unit): ByteArray {
         val sha = LoaderBundleTransaction.sha256(input)
         val known = references.firstOrNull { it.originalSha256 == sha }
-        require(force || known != null) { "渠道资源未收录。可在加载器页开启「实验性强制兼容渠道资源」。" }
+        require(force || known != null) { "渠道资源未收录，当前未开启强制兼容。" }
         try {
             return edit(input)
         } catch (error: UnsupportedRuntimeEdit) {

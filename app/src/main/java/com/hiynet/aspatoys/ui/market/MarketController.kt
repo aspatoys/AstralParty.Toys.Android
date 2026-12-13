@@ -1,5 +1,11 @@
 package com.hiynet.aspatoys.ui.market
 
+import androidx.compose.runtime.derivedStateOf
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import com.hiynet.aspatoys.data.mods.ModPlatforms
+import com.hiynet.aspatoys.data.mods.ModEntry
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -167,7 +173,118 @@ class MarketController(
 
     val hasMore: Boolean get() = items.size < total
 
+    // 独立拉取公共目录，永远不把本地模组清单发给市场，也不沿用当前搜索条件。
+    private data class CatalogKey(val source: String, val language: String, val sort: String)
+    private var catalogKey: CatalogKey? = null
+    private var catalogExpires = 0L
+    private var loadedCatalogKey by mutableStateOf<CatalogKey?>(null)
+    private var unfilteredPageKey by mutableStateOf<CatalogKey?>(null)
+    private var installedVersions by mutableStateOf<Map<String, Pair<String, Boolean>>>(emptyMap())
+
+    // 无筛选时先在全目录稳定置顶，再切页。搜索和标签保留服务端返回的匹配范围。
+    val displayedMods by derivedStateOf {
+        if (items.isNotEmpty() && catalog.size == total && loadedCatalogKey != null &&
+            loadedCatalogKey == unfilteredPageKey && items.size <= PageSize
+        ) {
+            catalog.values.map { toListItem(it, installedVersions) }
+                .sortedByDescending { it.updatable }
+                .drop((page - 1) * PageSize).take(PageSize)
+        } else items.sortedByDescending { it.updatable }
+    }
+
+    fun loadPinnedCovers(rows: List<MarketListItem>) {
+        val pageIds = items.mapTo(mutableSetOf()) { it.summary.id }
+        loadCovers(rows.map { it.summary }.filter { it.id !in pageIds && it.id !in covers })
+    }
+
+    private var catalogJob: Job? = null
+    private var catalogRequest: HttpCancellation? = null
+    var catalog by mutableStateOf<Map<String, MarketModSummary>>(emptyMap())
+        private set
+
+    fun checkModUpdates(force: Boolean = false) {
+        val key = if (consentGranted && settings.marketConsentGranted) CatalogKey(baseUrl, settings.language(), sort) else null
+        if (catalogKey != key) {
+            catalogRequest?.cancel()
+            catalogJob?.cancel()
+            if (catalogKey?.source != key?.source || catalogKey?.language != key?.language) catalog = emptyMap()
+            catalogExpires = 0L
+            catalogKey = key
+        }
+        if (key == null || catalogJob?.isActive == true || (!force && SystemClock.elapsedRealtime() < catalogExpires)) return
+        val token = HttpCancellation()
+        catalogRequest = token
+        catalogJob = scope.launch {
+            val timeout = launch {
+                delay(25_000)
+                token.cancel()
+            }
+            try {
+                val index = withContext(Dispatchers.IO) {
+                    val all = linkedMapOf<String, MarketModSummary>()
+                    var pageIndex = 1
+                    while (true) {
+                        ensureActive()
+                        token.throwIfCancelled()
+                        val batch = client.list(key.source, key.language, null, null, key.sort, pageIndex, 60, token)
+                        val before = all.size
+                        for (summary in batch.items) {
+                            val id = summary.id.trim().lowercase()
+                            if (id.isNotEmpty()) all.putIfAbsent(id, summary)
+                        }
+                        if (all.size == before || pageIndex.toLong() * batch.pageSize >= batch.total) break
+                        pageIndex++
+                    }
+                    all
+                }
+                if (catalogKey == key && settings.marketConsentGranted && !token.isCancelled) {
+                    loadedCatalogKey = key
+                    catalog = index
+                    catalogExpires = SystemClock.elapsedRealtime() + 120_000L
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // 被动查询失败不影响本地管理，沿用同一来源的最近一次成功结果。
+                if (catalogKey == key) catalogExpires = SystemClock.elapsedRealtime() + 15_000L
+            } finally {
+                timeout.cancel()
+                if (catalogRequest === token) catalogRequest = null
+            }
+        }
+    }
+
+    /** 以本地目录名为键供已装列表定位，详情始终使用市场返回的原始 ID。 */
+    fun updatesFor(entries: List<ModEntry>, pending: Set<String>): Map<String, MarketListItem> = buildMap {
+        if (!consentGranted || catalog.isEmpty()) return@buildMap
+        for (entry in entries) {
+            if (entry.name in pending || entry.name.lowercase() in container.builtInModIds ||
+                !ModPlatforms.supportsAndroid(entry.platforms)) continue
+            val id = entry.id.trim().ifBlank { entry.name }.lowercase()
+            val summary = catalog[id] ?: continue
+            val item = MarketListItem(summary, entry.version, entry.enabled, id in container.builtInModIds)
+            if (item.updatable) put(entry.name, item)
+        }
+    }
+
     // ============================== 目录 ==============================
+
+    private suspend fun fetchModPage(number: Int): com.hiynet.aspatoys.data.market.MarketPage {
+        val key = CatalogKey(baseUrl, settings.language(), sort)
+        val search = query
+        val selectedTag = tag
+        val pageData = withContext(Dispatchers.IO) {
+            client.list(key.source, key.language, search, selectedTag, key.sort, number, PageSize)
+        }
+        val installed = withContext(Dispatchers.IO) { installedIndex() }
+        if (!consentGranted || key.source != baseUrl || key.language != settings.language()) {
+            throw HttpCancelledException()
+        }
+        unfilteredPageKey = key.takeIf { search.isBlank() && selectedTag.isBlank() }
+        installedVersions = installed
+        items = pageData.items.map { toListItem(it, installed) }
+        return pageData
+    }
 
     fun refresh() {
         if (loading) return
@@ -176,11 +293,7 @@ class MarketController(
         error = null
         scope.launch {
             try {
-                val result = withContext(Dispatchers.IO) {
-                    client.list(baseUrl, settings.language(), query, tag, sort, 1, PageSize)
-                }
-                val installed = withContext(Dispatchers.IO) { installedIndex() }
-                items = result.items.map { summary -> toListItem(summary, installed) }
+                val result = fetchModPage(1)
                 tags = result.tags
                 total = result.total
                 loadedPage = 1
@@ -233,11 +346,7 @@ class MarketController(
         error = null
         scope.launch {
             try {
-                val result = withContext(Dispatchers.IO) {
-                    client.list(baseUrl, settings.language(), query, tag, sort, next, PageSize)
-                }
-                val installed = withContext(Dispatchers.IO) { installedIndex() }
-                items = result.items.map { summary -> toListItem(summary, installed) }
+                val result = fetchModPage(next)
                 tags = result.tags
                 total = result.total
                 loadedPage = next
@@ -295,7 +404,7 @@ class MarketController(
                     )
                 }
                 val installed = withContext(Dispatchers.IO) {
-                    runCatching { container.resourceInstaller.loadInstalled(settings.loaderRootPath) }.getOrDefault(emptyMap())
+                    runCatching { container.resourceInstaller.loadInstalled(container.workspace.loaderRootPath) }.getOrDefault(emptyMap())
                 }
                 resourceItems = result.items.map { s ->
                     ResourceListItem(
@@ -403,8 +512,8 @@ class MarketController(
 
                 val outcome = withContext(Dispatchers.IO) {
                     container.resourceInstaller.install(
-                        root = settings.loaderRootPath,
-                        gamePackage = settings.gamePackage,
+                        root = container.workspace.loaderRootPath,
+                        gamePackage = container.workspace.gamePackage,
                         detail = target,
                         version = version,
                         zipFile = zipFile,
@@ -434,7 +543,7 @@ class MarketController(
 
     private suspend fun refreshResourceInstalledBadges() {
         val installed = withContext(Dispatchers.IO) {
-            runCatching { container.resourceInstaller.loadInstalled(settings.loaderRootPath) }.getOrDefault(emptyMap())
+            runCatching { container.resourceInstaller.loadInstalled(container.workspace.loaderRootPath) }.getOrDefault(emptyMap())
         }
         resourceItems = resourceItems.map { item ->
             item.copy(installedVersion = installed[item.summary.id.lowercase()]?.version.orEmpty())
@@ -525,6 +634,7 @@ class MarketController(
         if (baseUrlChanged) dismissDetails()
         baseUrl = newBaseUrl
         consentGranted = settings.marketConsentGranted
+        checkModUpdates()
         if (!consentGranted) {
             showConsent = true
             return
@@ -547,6 +657,7 @@ class MarketController(
     // ============================== 详情 ==============================
 
     fun openDetail(id: String) {
+        if (mode != Mode.MODS) switchMode(Mode.MODS)
         if (!requireConsent()) {
             pendingDetailId = id
             return
@@ -715,8 +826,23 @@ class MarketController(
     }
 
     /** 装完之后重算目录里每个模组的「已装」角标。 */
+    suspend fun syncInstalled() {
+        if (!consentGranted) return
+        if (items.isNotEmpty()) {
+            try {
+                refreshInstalledBadges()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                message = "已装模组状态读取失败：${failure.message.orEmpty()}"
+            }
+        }
+        if (resourceItems.isNotEmpty()) refreshResourceInstalledBadges()
+    }
+
     private suspend fun refreshInstalledBadges() {
         val installed = withContext(Dispatchers.IO) { container.loader.installedIndex() }
+        installedVersions = installed
         items = items.map { item ->
             val entry = installed[item.summary.id.lowercase()]
             item.copy(installedVersion = entry?.first ?: "", enabled = entry?.second ?: true)
@@ -851,6 +977,7 @@ class MarketController(
             summary = summary,
             installedVersion = entry?.first ?: "",
             enabled = entry?.second ?: true,
+            builtIn = summary.id.lowercase() in container.builtInModIds,
         )
     }
 

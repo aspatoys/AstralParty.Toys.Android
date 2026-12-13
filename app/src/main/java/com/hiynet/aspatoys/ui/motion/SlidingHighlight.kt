@@ -7,6 +7,7 @@ import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,6 +56,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.ui.theme.AstralPartyToysTheme
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 
 /*
@@ -81,6 +86,7 @@ interface SlidingHighlightScope {
 @Stable
 internal class SlidingHighlightState {
     val anchors = mutableStateMapOf<Any, Rect>()
+    val nodes = mutableSetOf<HighlightAnchorNode>()
     var container: LayoutCoordinates? = null
 }
 
@@ -152,29 +158,47 @@ fun SlidingHighlightBox(
         val goal = if (visible) 1f else 0f
         alpha.animateTo(goal, if (reduced) snap() else tween(MotionDurations.Swap))
     }
-    LaunchedEffect(selectedKey, target, reduced) {
-        if (target == null) {
+    LaunchedEffect(selectedKey, reduced) {
+        if (selectedKey == null) {
             tracker.shown = false
             return@LaunchedEffect
         }
+        val firstTarget = snapshotFlow { state.anchors[selectedKey] }
+            .filterNotNull()
+            .first()
         when {
             // 第一次出现 / 减弱动画：直接到位。
             !tracker.shown || reduced -> {
-                rect.snapTo(target)
+                rect.snapTo(firstTarget)
                 tracker.shown = true
                 tracker.settledKey = selectedKey
             }
-            // 换了选中项（或正在滑向它的途中目标又变了）：弹簧滑过去。
+            // 换了选中项：弹簧滑过去，不被后续同 key 高度微调打断协程。
             tracker.settledKey != selectedKey -> {
-                rect.animateTo(target, spring.spec(Rect.VisibilityThreshold))
+                rect.animateTo(firstTarget, spring.spec(Rect.VisibilityThreshold))
                 tracker.settledKey = selectedKey
             }
-            // 同一项自身尺寸 / 位置变化：贴合。
-            else -> rect.snapTo(target)
+            else -> rect.snapTo(firstTarget)
+        }
+        snapshotFlow { state.anchors[selectedKey] }.collect { next ->
+            if (next == null) {
+                tracker.shown = false
+            } else {
+                tracker.shown = true
+                if (rect.targetValue != next || !rect.isRunning) {
+                    rect.snapTo(next)
+                }
+            }
         }
     }
 
-    Box(modifier.onPlaced { state.container = it }, contentAlignment = contentAlignment) {
+    Box(
+        modifier.onPlaced { coords ->
+            state.container = coords
+            state.nodes.forEach { it.recompute() }
+        },
+        contentAlignment = contentAlignment,
+    ) {
         // 底板：matchParentSize 不撑大容器；在布局阶段读动画值，滑移时不触发重组。
         Box(
             Modifier
@@ -206,9 +230,16 @@ private data class HighlightAnchorElement(
     override fun create() = HighlightAnchorNode(key, state)
 
     override fun update(node: HighlightAnchorNode) {
-        if (node.key != key || node.state !== state) node.state.anchors.remove(node.key)
+        if (node.state !== state) {
+            node.state.nodes.remove(node)
+            node.state.anchors.remove(node.key)
+            node.state = state
+            state.nodes.add(node)
+        } else if (node.key != key) {
+            node.state.anchors.remove(node.key)
+        }
         node.key = key
-        node.state = state
+        node.recompute()
     }
 
     override fun InspectorInfo.inspectableProperties() {
@@ -217,11 +248,23 @@ private data class HighlightAnchorElement(
     }
 }
 
-private class HighlightAnchorNode(
+internal class HighlightAnchorNode(
     var key: Any,
     var state: SlidingHighlightState,
 ) : Modifier.Node(), GlobalPositionAwareModifierNode {
+    private var lastCoords: LayoutCoordinates? = null
+
+    override fun onAttach() {
+        state.nodes.add(this)
+    }
+
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
+        lastCoords = coordinates
+        recompute()
+    }
+
+    fun recompute() {
+        val coordinates = lastCoords ?: return
         val container = state.container ?: return
         if (!container.isAttached || !coordinates.isAttached) return
         val rect = container.localBoundingBoxOf(coordinates, clipBounds = false)
@@ -229,6 +272,8 @@ private class HighlightAnchorNode(
     }
 
     override fun onDetach() {
+        lastCoords = null
+        state.nodes.remove(this)
         state.anchors.remove(key)
     }
 }
@@ -295,6 +340,7 @@ fun <T : Any> SlidingPillSegmentedRow(
 ) {
     val trackShape = RoundedCornerShape(14.dp)
     val pillShape = RoundedCornerShape(10.dp)
+    val reduced = rememberMotionReduced()
     SlidingHighlightBox(
         selectedKey = selected,
         modifier = modifier.clip(trackShape).background(trackColor).padding(4.dp),
@@ -306,13 +352,14 @@ fun <T : Any> SlidingPillSegmentedRow(
         ) {
             options.forEach { option ->
                 val isSelected = option == selected
+                val interactionSource = remember(option) { MutableInteractionSource() }
                 val contentColor by animateColorAsState(
                     targetValue = when {
                         !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
                         isSelected -> MaterialTheme.colorScheme.onSurface
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    animationSpec = tween(MotionDurations.Enter),
+                    animationSpec = if (reduced) snap() else tween(MotionDurations.Enter),
                     label = "segment-color",
                 )
                 Box(
@@ -320,7 +367,14 @@ fun <T : Any> SlidingPillSegmentedRow(
                         .then(if (equalWidth) Modifier.weight(1f) else Modifier)
                         .highlightAnchor(option)
                         .clip(pillShape)
-                        .selectable(selected = isSelected, enabled = enabled, role = Role.Tab, onClick = { onSelect(option) })
+                        .selectable(
+                            selected = isSelected,
+                            enabled = enabled,
+                            role = Role.Tab,
+                            interactionSource = interactionSource,
+                            indication = null,
+                            onClick = { onSelect(option) },
+                        )
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
