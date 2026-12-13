@@ -6,6 +6,7 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.AnimationVector
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.TwoWayConverter
 import androidx.compose.animation.core.VectorizedFiniteAnimationSpec
@@ -19,6 +20,8 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -42,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -171,14 +175,14 @@ private fun AnimatedVisibilityScope.UndoBar(data: SnackbarData, reducedMotion: B
     Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.BottomCenter) {
         Surface(
             modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(16.dp),
             color = scheme.inverseSurface,
             contentColor = scheme.inverseOnSurface,
             shadowElevation = 8.dp,
         ) {
             Row(
                 modifier = Modifier
-                    .heightIn(min = 52.dp)
+                    .heightIn(min = 54.dp)
                     .padding(start = 18.dp, end = if (visuals.actionLabel != null) 8.dp else 18.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -193,9 +197,19 @@ private fun AnimatedVisibilityScope.UndoBar(data: SnackbarData, reducedMotion: B
                         .then(staggered(index = 0, reducedMotion = reducedMotion)),
                 )
                 visuals.actionLabel?.let { label ->
+                    // 按下时轻轻缩一下（原版 whileTap scale 0.94）。
+                    val interaction = remember { MutableInteractionSource() }
+                    val pressed by interaction.collectIsPressedAsState()
+                    val pressScale by animateFloatAsState(
+                        targetValue = if (pressed && !reducedMotion) 0.94f else 1f,
+                        animationSpec = UndoBarSpring(),
+                        label = "snackbar.press",
+                    )
                     Surface(
                         onClick = onAction,
-                        modifier = staggered(index = 1, reducedMotion = reducedMotion),
+                        modifier = staggered(index = 1, reducedMotion = reducedMotion)
+                            .graphicsLayer { scaleX = pressScale; scaleY = pressScale },
+                        interactionSource = interaction,
                         shape = RoundedCornerShape(50),
                         // 实心反色主色胶囊：在深条上最醒目的那一个点。
                         color = scheme.inversePrimary,
