@@ -121,7 +121,7 @@ private const val AllSetDelayMillis = 340L
  * 弹出「进入应用」。已完成的项点一下能重新展开修改。
  *
  * 这一步只允许选**一个**目标（安卓版一次只管理一个游戏），之后随时能在加载器页或设置里换。
- * 任何时候都能退出：退出会把 [AppSettings.onboardingCompleted] 标上，不反复弹。
+ * 未在安装时可随时退出，退出会把 [AppSettings.onboardingCompleted] 标上，不反复弹。
  */
 @Composable
 fun LoaderOnboarding(
@@ -148,16 +148,26 @@ fun LoaderOnboarding(
     var installing by remember { mutableStateOf(false) }
 
     fun finish() {
+        if (installing) return
         settings.onboardingCompleted = true
         onFinished()
     }
 
     fun select(next: String) {
+        if (installing) return
+        if (next == gamePackage) {
+            settings.gamePackage = next
+            return
+        }
+        installed = false
+        targetConfirmed = false
+        checking = true
         settings.gamePackage = next
         gamePackage = next
     }
 
     LaunchedEffect(permissionVersion, mode, rootRecheck) {
+        grantChecked = false
         granted = withContext(Dispatchers.IO) {
             runCatching {
                 if (mode == AppSettings.PrivilegeRoot) RootShell.isAvailable()
@@ -169,7 +179,7 @@ fun LoaderOnboarding(
 
     // 看一眼目标包名下是不是已经有加载器：装过就直接算完成，不用重装一遍。
     // 等提权检查先出结果——有的设备没提权读不到状态，先查会把"已安装"误判成"未安装"再跳回来。
-    LaunchedEffect(gamePackage, permissionVersion, granted, grantChecked) {
+    LaunchedEffect(gamePackage, permissionVersion, granted, grantChecked, installing) {
         if (!grantChecked || installing) return@LaunchedEffect
         checking = true
         installed = withContext(Dispatchers.IO) {
@@ -181,13 +191,14 @@ fun LoaderOnboarding(
     }
 
     fun install() {
-        if (installing || checking) return
+        if (installing || checking || !grantChecked || !targetConfirmed || !granted) return
+        val targetPackage = gamePackage
         val operation = Operations.start("安装内置加载器 → $targetLabel") ?: return
         installing = true
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    LoaderInstaller(context.applicationContext, gamePackage).install { line -> operation.log(line) }
+                    LoaderInstaller(context.applicationContext, targetPackage).install { line -> operation.log(line) }
                 }
                 installed = result.loaderPayload
                 settings.onboardingCompleted = true
@@ -219,6 +230,7 @@ fun LoaderOnboarding(
     var completedOpen by remember { mutableStateOf(true) }
 
     val particles = rememberParticleArcState()
+    LaunchedEffect(reducedMotion) { if (reducedMotion) particles.particles.clear() }
     val anchors = remember { mutableMapOf<ChecklistItem, LayoutCoordinates>() }
     val iconAnchors = remember { mutableMapOf<ChecklistItem, LayoutCoordinates>() }
     var ringCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -232,7 +244,9 @@ fun LoaderOnboarding(
     }
 
     val initialResolved = installChecked
-    LaunchedEffect(initialResolved) {
+    LaunchedEffect(initialResolved, reducedMotion) {
+        landing = emptySet()
+        jobs.clear()
         if (!initialResolved) return@LaunchedEffect
         snapshotFlow { ChecklistItem.entries.filter { isDone(it) }.toSet() }.collect { current ->
             val shown = settled
@@ -251,6 +265,7 @@ fun LoaderOnboarding(
                 filled = filled - gone
             }
             val added = current - settled.orEmpty().toSet() - landing
+            if (reducedMotion) filled = current
             added.forEach { item ->
                 jobs[item] = launch {
                     landing = landing + item
@@ -271,8 +286,8 @@ fun LoaderOnboarding(
 
     val settledList = settled.orEmpty()
     val pending = ChecklistItem.entries.filter { it !in settledList }
-    val visuallyComplete = settled != null && settledList.size == ChecklistItem.entries.size
-    LaunchedEffect(visuallyComplete) {
+    val visuallyComplete = settledList.size == ChecklistItem.entries.size && ChecklistItem.entries.all(::isDone)
+    LaunchedEffect(visuallyComplete, reducedMotion) {
         if (visuallyComplete) {
             if (!reducedMotion) delay(AllSetDelayMillis)
             allSet = true
@@ -292,7 +307,12 @@ fun LoaderOnboarding(
                 reopened = reopened,
                 onSelect = { select(it) },
                 onConfirm = {
-                    if (targetConfirmed) focus = null else targetConfirmed = true
+                    if (targetConfirmed) {
+                        focus = null
+                    } else {
+                        settings.gamePackage = gamePackage
+                        targetConfirmed = true
+                    }
                 },
                 anchor = Modifier.onGloballyPositioned { anchors[item] = it },
             )
@@ -301,10 +321,12 @@ fun LoaderOnboarding(
                 mode = mode,
                 granted = granted,
                 onModeChanged = { next ->
-                    mode = next
-                    settings.privilegeMode = next
-                    ShizukuShell.setMode(next)
-                    onModeChanged(next)
+                    if (!installing && next != mode) {
+                        grantChecked = false
+                        granted = false
+                        mode = next
+                        onModeChanged(next)
+                    }
                 },
                 onGrantShizuku = {
                     // 服务没起来时 requestPermission() 什么都不做，要给个提示。
@@ -312,8 +334,10 @@ fun LoaderOnboarding(
                     else Snackbars.show("Shizuku 没在运行：先打开 Shizuku App 启动服务，再回来点授权。")
                 },
                 onRecheckRoot = {
-                    RootShell.reset()
-                    rootRecheck++
+                    if (!installing) {
+                        RootShell.reset()
+                        rootRecheck++
+                    }
                 },
                 anchor = Modifier.onGloballyPositioned { anchors[item] = it },
             )
@@ -322,7 +346,8 @@ fun LoaderOnboarding(
                 targetLabel = targetLabel,
                 gamePackage = gamePackage,
                 granted = granted,
-                checking = checking,
+                checking = checking || !grantChecked,
+                targetConfirmed = targetConfirmed,
                 installed = installed,
                 installing = installing,
                 onInstall = { install() },
@@ -395,7 +420,7 @@ fun LoaderOnboarding(
 
                 item(key = "all-set") {
                     AnimatedVisibility(
-                        visible = allSet,
+                        visible = allSet && visuallyComplete,
                         modifier = itemMotion(reducedMotion),
                         enter = if (reducedMotion) EnterTransition.None else
                             fadeIn(tween(220)) +
@@ -405,7 +430,7 @@ fun LoaderOnboarding(
                         exit = if (reducedMotion) ExitTransition.None else
                             fadeOut(tween(150)) + shrinkVertically() + scaleOut(targetScale = 0.96f),
                     ) {
-                        AllSetCard(targetLabel = targetLabel, onEnter = { finish() })
+                        AllSetCard(targetLabel = targetLabel, onEnter = { if (ChecklistItem.entries.all(::isDone)) finish() })
                     }
                 }
 
@@ -457,7 +482,7 @@ fun LoaderOnboarding(
                 }
             }
 
-            TextButton(onClick = { finish() }, modifier = Modifier.align(Alignment.Start)) {
+            TextButton(onClick = { finish() }, enabled = !installing, modifier = Modifier.align(Alignment.Start)) {
                 Text(if (allSet) "稍后重启游戏" else "稍后再说")
             }
         }
@@ -782,6 +807,7 @@ private fun InstallAction(
     gamePackage: String,
     granted: Boolean,
     checking: Boolean,
+    targetConfirmed: Boolean,
     installed: Boolean,
     installing: Boolean,
     onInstall: () -> Unit,
@@ -800,6 +826,7 @@ private fun InstallAction(
                 Text("正在检查这台设备上的加载器状态…", style = MaterialTheme.typography.bodySmall)
             }
 
+            !targetConfirmed -> Text("请先确认目标游戏。", style = MaterialTheme.typography.bodySmall)
             installed -> Text(
                 "这个包名下已经有加载器。要重新装一遍也可以。",
                 style = MaterialTheme.typography.bodyMedium,
@@ -812,7 +839,7 @@ private fun InstallAction(
                 color = MaterialTheme.colorScheme.error,
             )
         }
-        EmphasisButton(primary = true, enabled = !installing && !checking, onClick = onInstall, modifier = anchor) {
+        EmphasisButton(primary = true, enabled = targetConfirmed && granted && !installing && !checking, onClick = onInstall, modifier = anchor) {
             Text(if (installed) "重新安装" else "安装内置加载器")
         }
         Spacer(Modifier.height(2.dp))

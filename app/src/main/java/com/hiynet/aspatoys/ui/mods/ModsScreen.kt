@@ -10,16 +10,8 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.expandVertically
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.Stable
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
@@ -174,9 +166,10 @@ fun ModsScreen(
                 onDismiss = controller::closeConfig,
             )
         } else {
-            // 从列表里消失的卡片先留一会儿，播完向上收敛再真正移走；同一个模组回来时原位弹回。
-            val departing = rememberDepartingMods()
-            val rows = departing.merge(controller.visibleInstalled)
+            // 离场只保留绘制层，离屏项目无需等回调清理，也不会再接收点击。
+            val rows = remember(controller.installed, controller.query, controller.sortBy, controller.sortAscending) {
+                controller.visibleInstalled
+            }
 
             // 准备清单走完时不立刻消失：先让环填满、换成对勾，停一下再收起（demo-01 完成项收起）。
             val readinessScanned = controller.scanMode.isNotBlank()
@@ -184,7 +177,7 @@ fun ModsScreen(
                 controller.installedSdkVersion != null
             val readinessVisibility = remember { MutableTransitionState(readinessScanned && !readinessReady) }
             var readinessLingering by remember { mutableStateOf(false) }
-            LaunchedEffect(readinessScanned, readinessReady) {
+            LaunchedEffect(readinessScanned, readinessReady, reducedMotion) {
                 when {
                     readinessScanned && !readinessReady -> {
                         readinessLingering = false
@@ -192,7 +185,7 @@ fun ModsScreen(
                     }
                     readinessReady && readinessVisibility.currentState -> {
                         readinessLingering = true
-                        delay(READINESS_LINGER_MS)
+                        if (!reducedMotion) delay(READINESS_LINGER_MS)
                         readinessVisibility.targetState = false
                     }
                     else -> readinessVisibility.targetState = false
@@ -235,7 +228,7 @@ fun ModsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                val visibleCount = controller.visibleInstalled.size
+                                val visibleCount = rows.size
                                 val filtered = controller.query.isNotBlank()
                                 Text(
                                     if (filtered) "已装模组（匹配 $visibleCount / ${controller.installed.size}）"
@@ -392,26 +385,19 @@ fun ModsScreen(
                             }
                         }
                     } else {
-                        items(rows, key = { it.key }) { row ->
-                            ModListRow(
-                                row = row,
+                        items(rows, key = { "mod:${it.name}" }) { entry ->
+                            InstalledModCard(
+                                entry = entry,
+                                busy = controller.busyModId == entry.name,
                                 reducedMotion = reducedMotion,
-                                onGone = { departing.forget(row.key) },
-                                modifier = Modifier.animateItem(
-                                    fadeInSpec = null,
-                                    fadeOutSpec = null,
-                                    placementSpec = if (reducedMotion) null else listSpring(),
+                                onToggle = { enabled -> controller.setEnabled(entry, enabled) },
+                                onConfig = { controller.openConfig(entry) },
+                                modifier = if (reducedMotion) Modifier else Modifier.animateItem(
+                                    fadeInSpec = listSpring(),
+                                    placementSpec = listSpring(IntOffset.VisibilityThreshold),
+                                    fadeOutSpec = listSpring(),
                                 ),
-                            ) {
-                                InstalledModCard(
-                                    entry = row.entry,
-                                    busy = controller.busyModId == row.entry.name,
-                                    reducedMotion = reducedMotion,
-                                    // 正在离场的卡片对应的模组已经没了，点了也没东西可开。
-                                    onToggle = { enabled -> if (row.present) controller.setEnabled(row.entry, enabled) },
-                                    onConfig = { if (row.present) controller.openConfig(row.entry) },
-                                )
-                            }
+                            )
                         }
                     }
                 }
@@ -890,110 +876,6 @@ private fun ModsSearchAndSortBar(
 
 /** demo-04 的 spring(360, 30)。 */
 private fun <T> listSpring(visibilityThreshold: T? = null) = MotionSprings.Spec360x30.spec(visibilityThreshold)
-
-/**
- * 列表里的一行。
- *
- * [present] 为 false：这个模组已经不在列表里了（删掉、被搜索滤掉），卡片正在播离场动画；
- * [appearing] 为 true：这一行是列表建好之后才新出现的，要播进场动画。
- */
-@Immutable
-private class ModRow(val key: String, val entry: ModEntry, val present: Boolean, val appearing: Boolean)
-
-/**
- * 把「刚从列表里消失的模组」多留一会儿，等离场动画播完再移走。
- *
- * LazyColumn 自己的 `animateItem` 只会淡出，做不了 demo-04 那种轻缩上收；所以先把消失的那一行
- * 按原来的位置插回去，标成 [ModRow.present] = false 让卡片自己收起，收完调 [forget] 才真正去掉。
- * 同一个模组在收起途中又回来了（撤销、重新安装、清空搜索），就是同一个 key，原位弹回。
- *
- * 账本是普通字段，不是快照状态：[merge] 在组合里跑，写快照状态会触发多余的重组；
- * 只有 [forget] 需要通知界面，用 [version] 计个数。
- */
-@Stable
-private class DepartingMods {
-    private var version by mutableIntStateOf(0)
-    private var previous: List<ModEntry>? = null
-    private val leaving = LinkedHashMap<String, Pair<ModEntry, Int>>()
-    private val known = HashSet<String>()
-
-    fun merge(current: List<ModEntry>): List<ModRow> {
-        version // 读一下：forget 之后重新合并
-        val currentKeys = current.mapTo(HashSet()) { keyOf(it) }
-        val before = previous
-        if (before != null) {
-            before.forEachIndexed { index, entry ->
-                val key = keyOf(entry)
-                if (key !in currentKeys && key !in leaving) leaving[key] = entry to index
-            }
-        }
-        leaving.keys.removeAll(currentKeys)
-        val firstPass = before == null
-        previous = current
-
-        val rows = current.mapTo(ArrayList(current.size + leaving.size)) { entry ->
-            val key = keyOf(entry)
-            val firstSeen = known.add(key)
-            ModRow(key, entry, present = true, appearing = !firstPass && firstSeen)
-        }
-        leaving.entries.sortedBy { it.value.second }.forEach { (key, value) ->
-            val row = ModRow(key, value.first, present = false, appearing = false)
-            rows.add(value.second.coerceIn(0, rows.size), row)
-        }
-        return rows
-    }
-
-    fun forget(key: String) {
-        if (leaving.remove(key) != null) {
-            known.remove(key)
-            version++
-        }
-    }
-
-    private fun keyOf(entry: ModEntry) = entry.name.lowercase()
-}
-
-@Composable
-private fun rememberDepartingMods() = remember { DepartingMods() }
-
-/**
- * 一行卡片的进出场：新出现的从上方轻缩落下，离场的轻缩上收（高度一起收拢，下面的卡片顺势补位），
- * 离场途中又回来的原位弹回。减少动态效果时直接出现/消失。
- */
-@Composable
-private fun ModListRow(
-    row: ModRow,
-    reducedMotion: Boolean,
-    onGone: () -> Unit,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
-    val visibility = remember { MutableTransitionState(!row.appearing) }
-    visibility.targetState = row.present
-    val latestOnGone by rememberUpdatedState(onGone)
-    LaunchedEffect(visibility.isIdle, visibility.currentState) {
-        if (visibility.isIdle && !visibility.currentState) latestOnGone()
-    }
-    val density = LocalDensity.current
-    AnimatedVisibility(
-        visibleState = visibility,
-        modifier = modifier,
-        enter = if (reducedMotion) EnterTransition.None else {
-            fadeIn(listSpring()) +
-                scaleIn(listSpring(), initialScale = 0.94f, transformOrigin = TransformOrigin(0.5f, 0f)) +
-                slideInVertically(listSpring(IntOffset.VisibilityThreshold)) { -with(density) { 14.dp.roundToPx() } } +
-                expandVertically(listSpring(IntSize.VisibilityThreshold), expandFrom = Alignment.Top)
-        },
-        exit = if (reducedMotion) ExitTransition.None else {
-            fadeOut(listSpring()) +
-                scaleOut(listSpring(), targetScale = 0.92f, transformOrigin = TransformOrigin(0.5f, 0f)) +
-                slideOutVertically(listSpring(IntOffset.VisibilityThreshold)) { -with(density) { 18.dp.roundToPx() } } +
-                shrinkVertically(listSpring(IntSize.VisibilityThreshold), shrinkTowards = Alignment.Top)
-        },
-    ) {
-        content()
-    }
-}
 
 // ============================== 动效：态变状态徽章（demo-10） ==============================
 

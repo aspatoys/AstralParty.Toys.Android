@@ -65,6 +65,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -370,22 +371,24 @@ fun BoxScope.OperationHost(pillBottomPadding: Dp) {
     }
 
     if (operation == null || Operations.collapsed) return
-    val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    fun hideThen(action: () -> Unit) {
-        scope.launch { sheetState.hide() }.invokeOnCompletion { action() }
-    }
-    ModalBottomSheet(
-        // 下拉 / 点外面 / 返回：进行中收起成胶囊，结束后等于「完成」。
-        onDismissRequest = { Operations.collapse() },
-        sheetState = sheetState,
-    ) {
-        OperationPanel(
-            operation = operation,
-            reducedMotion = reducedMotion,
-            onCollapse = { hideThen(Operations::collapse) },
-            onClose = { hideThen(Operations::dismiss) },
-        )
+    key(operation) {
+        val scope = rememberCoroutineScope()
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        suspend fun hideThen(action: () -> Unit) {
+            sheetState.hide()
+            if (!sheetState.isVisible && Operations.current === operation) action()
+        }
+        ModalBottomSheet(
+            onDismissRequest = { if (Operations.current === operation) Operations.collapse() },
+            sheetState = sheetState,
+        ) {
+            OperationPanel(
+                operation = operation,
+                reducedMotion = reducedMotion,
+                onCollapse = { scope.launch { hideThen(Operations::collapse) } },
+                onClose = { hideThen(Operations::dismiss) },
+            )
+        }
     }
 }
 
@@ -461,18 +464,23 @@ private fun OperationPanel(
     operation: Operations.Operation,
     reducedMotion: Boolean,
     onCollapse: () -> Unit,
-    onClose: () -> Unit,
+    onClose: suspend () -> Unit,
 ) {
     var settling by remember(operation) { mutableStateOf(false) }
-    LaunchedEffect(settling) {
+    LaunchedEffect(operation, settling, reducedMotion) {
         if (!settling) return@LaunchedEffect
-        delay(SettleHoldMillis)
-        onClose()
+        if (!reducedMotion) delay(SettleHoldMillis)
+        try {
+            onClose()
+        } finally {
+            // 下拉被用户中途打断时恢复详情，允许再次点击完成。
+            settling = false
+        }
     }
 
     SharedTransitionLayout {
         AnimatedContent(
-            targetState = settling,
+            targetState = settling && !reducedMotion,
             transitionSpec = {
                 if (reducedMotion) {
                     EnterTransition.None togetherWith ExitTransition.None
@@ -494,7 +502,7 @@ private fun OperationPanel(
                         shared = shared,
                         reducedMotion = reducedMotion,
                         onCollapse = onCollapse,
-                        onDone = { if (reducedMotion) onClose() else settling = true },
+                        onDone = { settling = true },
                     )
                 }
             }
@@ -707,7 +715,8 @@ private fun Headline(operation: Operations.Operation, reducedMotion: Boolean) {
     }
 
     AnimatedContent(
-        targetState = shown,
+        // 终态与操作按钮同步，不能让最后一条进度占用 260ms 的节流窗口。
+        targetState = if (operation.running) shown else operation.headline,
         contentKey = ::headlineIdentity,
         transitionSpec = {
             if (reducedMotion) {

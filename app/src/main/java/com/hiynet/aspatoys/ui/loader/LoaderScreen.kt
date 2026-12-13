@@ -720,7 +720,7 @@ private fun FolderPackagePickerDialog(
                                 query = trimmed,
                                 currentPackage = currentPackage,
                                 recognizedPackages = recognizedPackages,
-                                enabled = !loading,
+                                enabled = !loading && page.path == currentPath,
                                 onSelect = onSelect,
                                 onOpen = { folder ->
                                     navigate(if (page.path == "/") "/$folder" else "${page.path.trimEnd('/')}/$folder")
