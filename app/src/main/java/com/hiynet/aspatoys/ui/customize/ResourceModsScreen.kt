@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -158,14 +160,13 @@ internal fun ResourceModsScreen(pkg: String, tabs: @Composable () -> Unit, modif
     val known = controller.packs.map { it.id }.toSet()
     var editing by remember { mutableStateOf<String?>(null) }
     // 多选：长按或点行首圆圈进入；资源目录刷新后只保留仍然存在的项。
-    var pickedRaw by remember(pkg) { mutableStateOf(emptySet<String>()) }
-    var confirmBatchDelete by remember { mutableStateOf(false) }
+    var pickedRaw by remember(pkg, controller.catalog) { mutableStateOf(emptySet<String>()) }
+    var pendingDelete by remember(pkg, controller.catalog) { mutableStateOf<List<String>?>(null) }
     val present = known + active
     val picked = pickedRaw intersect present
     BackHandler(enabled = picked.isNotEmpty()) { pickedRaw = emptySet() }
     fun togglePick(id: String) { pickedRaw = if (id in picked) picked - id else picked + id }
-    if (confirmBatchDelete) {
-        val deletable = picked.filter { it in known }
+    pendingDelete?.let { deletable ->
         ConfirmDialog(
             title = "删除 ${deletable.size} 个资源 MOD？",
             lines = listOf(
@@ -173,8 +174,13 @@ internal fun ResourceModsScreen(pkg: String, tabs: @Composable () -> Unit, modif
                 "然后删除工具箱里导入的副本和转换缓存。删除后找不回来，想再用需要重新导入。",
             ) + if (deletable.size < picked.size) listOf("所选里有 ${picked.size - deletable.size} 个不在导入库中，只能禁用，不会被删除。") else emptyList(),
             confirmLabel = "删除", danger = true,
-            onConfirm = { confirmBatchDelete = false; controller.deleteMany(deletable); pickedRaw = emptySet() },
-            onDismiss = { confirmBatchDelete = false },
+            onConfirm = {
+                pendingDelete = null
+                if (controller.busy || !known.containsAll(deletable)) return@ConfirmDialog
+                controller.deleteMany(deletable)
+                pickedRaw = emptySet()
+            },
+            onDismiss = { pendingDelete = null },
         )
     }
     editing?.let { id ->
@@ -207,7 +213,7 @@ internal fun ResourceModsScreen(pkg: String, tabs: @Composable () -> Unit, modif
                 }) {
                     TextButton(onClick = { controller.toggleMany(picked, true); pickedRaw = emptySet() }, enabled = ready) { Text("启用") }
                     TextButton(onClick = { controller.toggleMany(picked, false); pickedRaw = emptySet() }, enabled = ready) { Text("禁用") }
-                    TextButton(onClick = { confirmBatchDelete = true }, enabled = !controller.busy && picked.any { it in known },
+                    TextButton(onClick = { pendingDelete = picked.filter { it in known } }, enabled = !controller.busy && picked.any { it in known },
                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("删除") }
                 }
             }
@@ -240,15 +246,16 @@ private fun ResourceModRow(
         if (picked) MaterialTheme.colorScheme.primary else Color.Transparent, label = "resource-row-outline",
     )
     CustomizePanel(Modifier.clip(RoundedCornerShape(20.dp)).border(2.dp, outline, RoundedCornerShape(20.dp))
-        .combinedClickable(onLongClick = onPick, onClick = { if (selecting) onPick() })) {
+        .semantics { selected = picked }
+        .combinedClickable(enabled = !controller.busy, onLongClick = onPick, onClick = { if (selecting) onPick() })) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            DrawnCheck(picked, Modifier.clip(CircleShape).clickable(onClick = onPick).padding(2.dp))
+            DrawnCheck(picked, Modifier.clip(CircleShape).clickable(enabled = !controller.busy, onClickLabel = "选择$title", onClick = onPick).padding(2.dp))
             Column(Modifier.weight(1f)) {
                 PanelTitle(title, detail)
                 if (ready) HintText(if (enabled) "已启用" else "未启用")
             }
-            if (onEdit != null) TextButton(onClick = onEdit, enabled = !controller.busy) { Text("编辑") }
-            OutlinedButton(onClick = { controller.toggle(id, !enabled) }, enabled = ready && !controller.busy) {
+            if (!selecting && onEdit != null) TextButton(onClick = onEdit, enabled = !controller.busy) { Text("编辑") }
+            if (!selecting) OutlinedButton(onClick = { controller.toggle(id, !enabled) }, enabled = ready && !controller.busy) {
                 Text(if (enabled) "禁用" else "启用")
             }
         }

@@ -11,6 +11,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -121,10 +123,12 @@ internal fun SelectionTopBar(
             },
             label = "selection-bar-content",
         ) { active ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            val scroll = rememberScrollState()
+            val row = if (active) Modifier.fillMaxWidth().horizontalScroll(scroll) else Modifier.fillMaxWidth()
+            Row(row, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (active) {
                     RollingNumber("$count", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = content)
-                    Text(" 已选", style = MaterialTheme.typography.titleMedium, color = content, modifier = Modifier.weight(1f))
+                    Text(" 已选", style = MaterialTheme.typography.titleMedium, color = content)
                     actions()
                     TextButton(onClick = onClear) { Text("取消") }
                 } else idle()

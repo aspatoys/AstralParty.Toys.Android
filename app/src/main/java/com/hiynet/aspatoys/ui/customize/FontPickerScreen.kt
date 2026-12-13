@@ -1,5 +1,6 @@
 package com.hiynet.aspatoys.ui.customize
 
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
@@ -10,6 +11,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.graphics.Color
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
 import com.hiynet.aspatoys.ui.motion.RollingNumber
@@ -41,7 +44,9 @@ internal fun FontPickerScreen(
     val scope = rememberCoroutineScope()
     var faces by remember { mutableStateOf(emptyList<PhoneFace>()) }
     var query by rememberSaveable { mutableStateOf("") }
-    var chinese by rememberSaveable { mutableStateOf(true) }
+    val canImport = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+    val canCheckCoverage = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    var chinese by rememberSaveable { mutableStateOf(canCheckCoverage) }
     var titles by rememberSaveable(root) { mutableStateOf(true) }
     var selection by remember(root) { mutableStateOf<GameFontPicker.Selection?>(null) }
     var message by remember(root) { mutableStateOf("") }
@@ -93,13 +98,12 @@ internal fun FontPickerScreen(
     }
     // 多选只针对导入的字面（系统字体删不掉）；批量操作是删除导入的字体文件。
     var pickedRaw by remember { mutableStateOf(emptySet<String>()) }
-    var confirmDelete by remember { mutableStateOf(false) }
+    var pendingDelete by remember(root) { mutableStateOf<List<String>?>(null) }
     val importedIds = remember(faces) { faces.filter { it.imported }.map { it.id }.toSet() }
     val picked = pickedRaw intersect importedIds
     BackHandler(enabled = picked.isNotEmpty()) { pickedRaw = emptySet() }
     fun togglePick(id: String) { pickedRaw = if (id in picked) picked - id else picked + id }
-    if (confirmDelete) {
-        val sources = picked.map { it.substringBeforeLast('#') }.distinct()
+    pendingDelete?.let { sources ->
         ConfirmDialog(
             title = "删除 ${sources.size} 个导入的字体文件？",
             lines = listOf(
@@ -108,18 +112,22 @@ internal fun FontPickerScreen(
             ),
             confirmLabel = "删除", danger = true,
             onConfirm = {
-                confirmDelete = false
+                pendingDelete = null
+                if (busy || loading) return@ConfirmDialog
                 pickedRaw = emptySet()
                 busy = true
                 scope.launch {
                     try {
                         withContext(Dispatchers.IO) { runCatching { catalog.deleteImports(sources); catalog.catalog() } }
                             .onSuccess { faces = it; message = "已删除 ${sources.size} 个导入的字体文件" }
-                            .onFailure { message = "删除失败：${it.message}" }
+                            .onFailure {
+                                message = "删除失败：${it.message}"
+                                refresh++
+                            }
                     } finally { busy = false }
                 }
             },
-            onDismiss = { confirmDelete = false },
+            onDismiss = { pendingDelete = null },
         )
     }
     val visible = remember(faces, query, chinese) {
@@ -150,7 +158,7 @@ internal fun FontPickerScreen(
                     OutlinedTextField(query, { query = it }, singleLine = true, label = { Text("搜索中文名、英文名或文件名") },
                         modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(chinese, { chinese = !chinese }, { Text("支持中文") })
+                        if (canCheckCoverage) FilterChip(chinese, { chinese = !chinese }, { Text("支持中文") })
                         FilterChip(titles, {
                             val next = !titles
                             busy = true
@@ -164,17 +172,21 @@ internal fun FontPickerScreen(
                         }, { Text("替换标题 / 数字") }, enabled = !busy)
                     }
                     Row {
-                        TextButton({ importer.launch(arrayOf("*/*")) }, enabled = !busy && !loading) { Text("导入字体") }
+                        TextButton({ importer.launch(arrayOf("*/*")) }, enabled = canImport && !busy && !loading) { Text("导入字体") }
                         TextButton({ apply("theme") }, enabled = !busy) { Text("跟随主题") }
                         TextButton({ apply("default") }, enabled = !busy) { Text("恢复默认") }
                     }
+                    if (!canImport) HintText("读取和导入字体需要 Android 10 或更高版本。")
+                    else if (!canCheckCoverage) HintText("此系统无法检测中文覆盖范围，请查看字体预览。")
                     SelectionTopBar(picked.size, onClear = { pickedRaw = emptySet() }, idle = {
                         Text("当前配置 · ${selection?.label ?: "未读取"}", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall)
                         Text("　显示 ", style = MaterialTheme.typography.bodySmall)
                         RollingNumber("${visible.size}", style = MaterialTheme.typography.bodySmall)
                         Text(" 个字面", style = MaterialTheme.typography.bodySmall)
                     }) {
-                        TextButton({ confirmDelete = true }, enabled = !busy,
+                        TextButton({
+                            pendingDelete = picked.map { it.substringBeforeLast('#') }.distinct()
+                        }, enabled = !busy && !loading && picked.isNotEmpty(),
                             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("删除导入") }
                     }
                     if (importedIds.isNotEmpty() && picked.isEmpty()) HintText("长按导入的字面可多选删除。")
@@ -186,8 +198,8 @@ internal fun FontPickerScreen(
             items(visible, key = { it.id }) { face ->
                 val isPicked = face.id in picked
                 val outline by animateColorAsState(if (isPicked) MaterialTheme.colorScheme.primary else Color.Transparent, label = "font-outline")
-                Card(Modifier.fillMaxWidth().clip(CardDefaults.shape).border(2.dp, outline, CardDefaults.shape).combinedClickable(
-                    enabled = !busy,
+                Card(Modifier.fillMaxWidth().semantics { if (face.imported) selected = isPicked }.clip(CardDefaults.shape).border(2.dp, outline, CardDefaults.shape).combinedClickable(
+                    enabled = !busy && !loading,
                     onLongClick = if (face.imported) ({ togglePick(face.id) }) else null,
                     onClick = { if (picked.isNotEmpty()) { if (face.imported) togglePick(face.id) } else apply("manual", face) },
                 )) {
@@ -200,7 +212,7 @@ internal fun FontPickerScreen(
                         Spacer(Modifier.height(8.dp))
                         Text(face.name, style = MaterialTheme.typography.labelLarge)
                         Text(listOfNotNull(if (selection?.id == face.id) "已选" else null,
-                            if (face.imported) "已导入" else null, if (!face.chinese) "中文需回退" else null, "字重 ${face.font.style.weight}",
+                            if (face.imported) "已导入" else null, if (canCheckCoverage && !face.chinese) "中文需回退" else null, "字重 ${face.font.style.weight}",
                             "字面 ${face.font.ttcIndex}").joinToString(" · "), style = MaterialTheme.typography.labelSmall)
                     }
                     }
