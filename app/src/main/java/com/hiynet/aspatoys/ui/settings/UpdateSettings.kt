@@ -94,7 +94,7 @@ fun UpdateSettings() {
     SlidingPillSegmentedRow(
         options = mirrors.map { it.first },
         selected = updates.mirrorType,
-        onSelect = { type -> updates.mirror(type, custom) },
+        onSelect = { type -> updates.mirror(type, updates.customMirror); error = "" },
         enabled = !updates.appBusy && !updates.loaderBusy,
         equalWidth = false,
         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -106,7 +106,10 @@ fun UpdateSettings() {
         enabled = !updates.appBusy && !updates.loaderBusy)
     ErrorCapsule(error.ifEmpty { null })
     OutlinedButton(enabled = !updates.appBusy && !updates.loaderBusy, onClick = {
-        runCatching { updates.mirror("custom", custom) }.onSuccess { error = "" }.onFailure {
+        runCatching {
+            require(validServerPrefix(custom, mirror = true)) { "请输入 HTTPS 镜像前缀，不含账号、查询参数或片段。" }
+            updates.mirror("custom", custom)
+        }.onSuccess { error = "" }.onFailure {
             error = it.message.orEmpty().ifEmpty { "镜像地址无效。" }
             errorCount++
         }

@@ -504,6 +504,7 @@ private fun SettingsDetailView(
                         value = baseUrlDraft,
                         onValueChange = {
                             baseUrlDraft = it
+                            notice = null
                             urlError = null
                         },
                         label = { Text("市场地址") },
@@ -518,9 +519,8 @@ private fun SettingsDetailView(
                     ) {
                         Button(onClick = {
                             // 和 AppSettings 同一套规则：非空却会被打回默认值的地址，先拦下来提示，免得悄悄存成默认。
-                            val typed = baseUrlDraft.trim().trimEnd('/')
-                            if (typed.isNotEmpty() && MarketClient.normalizeBaseUrl(typed) != typed) {
-                                urlError = "地址需以 http:// 或 https:// 开头，并带上主机名。"
+                            if (!validServerPrefix(baseUrlDraft, mirror = false)) {
+                                urlError = "请输入含主机名的 HTTP 或 HTTPS 地址，不含账号、查询参数或片段。"
                                 urlErrorCount++
                                 return@Button
                             }
@@ -1149,6 +1149,18 @@ private val LanguageOptions = listOf(
 )
 
 private const val DefaultHint = MarketClient.DefaultBaseUrl
+
+/** 两个客户端都会在前缀后拼接路径。市场留空恢复默认，镜像允许省略 https://。 */
+internal fun validServerPrefix(input: String, mirror: Boolean): Boolean {
+    val raw = input.trim()
+    if (raw.isEmpty()) return !mirror
+    val prefix = if (mirror && "://" !in raw) "https://$raw" else raw
+    val text = prefix.trimEnd('/')
+    val uri = runCatching { java.net.URI(text) }.getOrNull() ?: return false
+    if (uri.host.isNullOrBlank() || uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return false
+    if (uri.rawAuthority.endsWith(':') || (uri.port != -1 && uri.port !in 1..65535)) return false
+    return if (mirror) uri.scheme == "https" else MarketClient.normalizeBaseUrl(text) == text
+}
 
 /** 列表 ↔ 详情穿梭与面包屑的位移弹簧（demo-12：520 / 36）。 */
 private val ShuttleSpring = MotionSprings.Spec520x36.spec(IntOffset.VisibilityThreshold)
