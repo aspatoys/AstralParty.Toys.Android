@@ -1,0 +1,193 @@
+package com.hiynet.aspatoys.data.account
+
+import com.hiynet.aspatoys.data.market.MarketClient
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Base64
+
+class AccountProtocolTest {
+
+    @Test
+    fun marketWebUrlsAreNormalizedAndEncoded() {
+        assertEquals(
+            "https://forge.hiynet.com/mods/AccountCredentialMod",
+            MarketClient.modWebUrl("https://forge.hiynet.com/", "AccountCredentialMod"),
+        )
+        assertEquals(
+            "https://forge.hiynet.com/resources/pack%20one",
+            MarketClient.resourceWebUrl("https://forge.hiynet.com", "pack one"),
+        )
+    }
+
+    @Test
+    fun frameHeaderRoundTrips35BytesBigEndian() {
+        val payload = byteArrayOf(0x08, 0x2A, 0x10, 0x01)
+        val encoded = AccountTransport.encodeFrame(
+            sessionId = 0x0102030405060708L,
+            command = 5001,
+            upsn = 101L,
+            payload = payload,
+            version1 = 2,
+            version2 = 3,
+            error = 0,
+        )
+        assertEquals(35 + payload.size, encoded.size)
+        val decoded = AccountTransport.readFrame(ByteArrayInputStream(encoded))
+        assertEquals(0x0102030405060708L, decoded.sessionId)
+        assertEquals(5001, decoded.command)
+        assertEquals(2, decoded.version1)
+        assertEquals(3, decoded.version2)
+        assertEquals(101L, decoded.upsn)
+        assertEquals(0, decoded.error)
+        assertTrue(payload.contentEquals(decoded.payload))
+    }
+
+    @Test
+    fun credentialParsesAbroadJwtExpiryAndRejectsDev() {
+        val jwtPayload = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("""{"sub":"123","exp":1700000000}""".toByteArray())
+        val jwt = "eyJhbGciOiJIUzI1NiJ9.$jwtPayload.sig"
+
+        val abroadInfo = ProtoWriter().apply {
+            writeVarintField(1, 1L)
+            writeBytesField(2, jwt.toByteArray())
+        }.toByteArray()
+        val connectBytes = ProtoWriter().apply {
+            writeVarintField(2, 3L) // AuthType.Abroad
+            writeBytesField(7, abroadInfo)
+        }.toByteArray()
+        val b64 = Base64.getEncoder().encodeToString(connectBytes)
+        val json = """
+            {
+              "region": "abroad",
+              "host": "game-int-01.star-engine.com",
+              "port": 8800,
+              "clientVersion": "3.3.0",
+              "connectRequestBase64": "$b64",
+              "protocolVersion1": 2,
+              "protocolVersion2": 0,
+              "protocolVersion3": 0
+            }
+        """.trimIndent()
+
+        val cred = AccountCredentials.parse(123456L, json)
+        assertEquals("abroad", cred.region)
+        assertEquals(1700000000L, cred.jwtExpiresAtEpochSec)
+        assertTrue(cred.summary(nowEpochSec = 1700000100L).jwtExpired)
+        assertFalse(cred.summary(nowEpochSec = 1699999900L).jwtExpired)
+
+        // Dev 凭据必须被拒绝
+        val devConnect = ProtoWriter().apply {
+            writeVarintField(2, 0L)
+            writeBytesField(4, byteArrayOf(0x0A, 0x01, 0x61))
+        }.toByteArray()
+        val devJson = json.replace(b64, Base64.getEncoder().encodeToString(devConnect))
+        try {
+            AccountCredentials.parse(123456L, devJson)
+            fail("Expected unsupported_auth for Dev credential")
+        } catch (e: AccountQueryException) {
+            assertEquals("unsupported_auth", e.reason)
+        }
+    }
+
+    @Test
+    fun parseConnectS2CDecodesPlayerAndZigZagCreateTime() {
+        val roleCard = ProtoWriter().apply {
+            writeFixed32Field(1, 101)
+            writeFixed32Field(3, 5)
+            writeFixed32Field(6, 42)
+            writeBoolField(5, true)
+        }.toByteArray()
+        val roleMapEntry = ProtoWriter().apply {
+            writeFixed32Field(1, 101)
+            writeBytesField(2, roleCard)
+        }.toByteArray()
+        val winMapEntry = ProtoWriter().apply {
+            writeFixed32Field(1, 81003)
+            writeFixed32Field(2, 12)
+        }.toByteArray()
+        val credit = ProtoWriter().apply {
+            writeFixed32Field(1, 7) // deduct 7 -> credit 93
+        }.toByteArray()
+
+        val createEpoch = 1700000000L
+        val zigZagCreate = (createEpoch shl 1) xor (createEpoch shr 63)
+
+        val playerBytes = ProtoWriter().apply {
+            writeFixed64Field(1, 987654321L)
+            writeBytesField(2, "星际测试员".toByteArray())
+            writeBytesField(19, roleMapEntry)
+            writeFixed32Field(25, 48)
+            writeFixed32Field(26, 1200)
+            writeVarintField(28, zigZagCreate)
+            writeFixed64Field(47, 1730000000L)
+            writeFixed32Field(66, 99)
+            writeBytesField(80, winMapEntry)
+            writeBytesField(99, credit)
+        }.toByteArray()
+
+        val connectS2C = ProtoWriter().apply {
+            writeFixed64Field(2, 555666777L)
+            writeBytesField(4, playerBytes)
+        }.toByteArray()
+
+        val parsed = AccountSession.parseConnectS2C(connectS2C)
+        assertEquals(555666777L, parsed.sessionId)
+        assertEquals(987654321L, parsed.player.id)
+        assertEquals("星际测试员", parsed.player.nick)
+        assertEquals(48, parsed.player.level)
+        assertEquals(createEpoch, parsed.player.createTimeSec)
+        assertEquals(7, parsed.player.deductScore)
+        assertEquals(12, parsed.player.winMaps[81003])
+        assertEquals(1, parsed.player.roles.size)
+        assertEquals(101, parsed.player.roles[0].heroId)
+        assertEquals(42, parsed.player.roles[0].fightCount)
+        assertTrue(parsed.player.roles[0].breakthrough)
+    }
+
+    @Test
+    fun extractMapIdFromReplay1003Frame() {
+        val room = ProtoWriter().apply {
+            writeFixed32Field(5, 81007)
+        }.toByteArray()
+        val runningGame = ProtoWriter().apply {
+            writeBytesField(1, room)
+        }.toByteArray()
+
+        val buf = ByteBuffer.allocate(6 + runningGame.size).order(ByteOrder.BIG_ENDIAN)
+        buf.putShort(1003.toShort())
+        buf.putInt(runningGame.size)
+        buf.put(runningGame)
+        assertEquals(81007, AccountSession.extractMapIdFromReplayPrefix(buf.array()))
+    }
+
+    @Test
+    fun bundledGameDataBinsParseRealCharactersMapsAchievesLevels() {
+        val dir = File("src/main/assets/account/gamedata")
+        assertTrue("Expected bundled gamedata at ${dir.absolutePath}", dir.isDirectory)
+
+        val charStr = AccountGameCatalog.parseStringTable(File(dir, "STRCharacter.bin").readBytes())
+        val chars = AccountGameCatalog.parseCharacterTable(File(dir, "Character.bin").readBytes(), charStr)
+        assertTrue("Expected >= 30 characters, got ${chars.size}", chars.size >= 30)
+        assertNotNull(chars[101]?.pick("zh-Hans")?.takeIf { it.isNotBlank() })
+
+        val mapStr = AccountGameCatalog.parseStringTable(File(dir, "STRMap.bin").readBytes())
+        val maps = AccountGameCatalog.parseMapTable(File(dir, "Map.bin").readBytes(), mapStr)
+        assertTrue("Expected >= 10 maps, got ${maps.size}", maps.size >= 10)
+
+        val achStr = AccountGameCatalog.parseStringTable(File(dir, "STRAchieve.bin").readBytes())
+        val achieves = AccountGameCatalog.parseAchieveTable(File(dir, "Achieve.bin").readBytes(), achStr)
+        assertTrue("Expected >= 20 achieves, got ${achieves.size}", achieves.size >= 20)
+
+        val levels = AccountGameCatalog.parsePlayerLevelTable(File(dir, "Player.bin").readBytes())
+        assertTrue("Expected >= 50 player levels, got ${levels.size}", levels.size >= 50)
+    }
+}

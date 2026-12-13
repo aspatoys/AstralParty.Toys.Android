@@ -34,6 +34,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
@@ -46,6 +48,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,12 +58,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hiynet.aspatoys.BuildConfig
 import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.apps.InstalledAppRepository
@@ -106,11 +115,22 @@ fun SettingsScreen(
     onChanged: () -> Unit,
     onReviewConsent: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenAccount: (() -> Unit)? = null,
 ) {
     var currentSection by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
     val selectedTheme by rememberThemeMode(settings)
     val context = LocalContext.current
     var accessGranted by remember { mutableStateOf(StorageAccess.hasAccess(context)) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                accessGranted = StorageAccess.hasAccess(context)
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
 
     AnimatedContent(
         targetState = currentSection,
@@ -132,6 +152,7 @@ fun SettingsScreen(
                 selectedTheme = selectedTheme,
                 accessGranted = accessGranted,
                 onSelectSection = { currentSection = it },
+                onOpenAccount = onOpenAccount,
             )
         } else {
             BackHandler { currentSection = null }
@@ -156,6 +177,7 @@ private fun SettingsCategoryList(
     selectedTheme: ThemeMode,
     accessGranted: Boolean,
     onSelectSection: (SettingsSection) -> Unit,
+    onOpenAccount: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -165,6 +187,68 @@ private fun SettingsCategoryList(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         ToysPageHeading("设置", "选择分类以调整相关配置与选项。")
+
+        if (onOpenAccount != null) {
+            val accountInteractions = remember { MutableInteractionSource() }
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .toysPressFeedback(accountInteractions)
+                    .clickable(
+                        role = Role.Button,
+                        interactionSource = accountInteractions,
+                        indication = androidx.compose.foundation.LocalIndication.current,
+                        onClick = onOpenAccount,
+                    ),
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_account_box),
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "我的账号",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "连接游戏服务器查看生涯、角色、好友、战绩与查玩家",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(
+                        painter = painterResource(R.drawable.ic_chevron_right),
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+        }
 
         SettingsSection.entries.forEach { section ->
             val interactions = remember { MutableInteractionSource() }
@@ -282,6 +366,8 @@ private fun SettingsDetailView(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val openUrl: (String) -> Unit = { url ->
         try {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
@@ -313,10 +399,11 @@ private fun SettingsDetailView(
             val backInteractions = remember { MutableInteractionSource() }
             Surface(
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(48.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .toysPressFeedback(backInteractions)
                     .clickable(
+                        role = Role.Button,
                         interactionSource = backInteractions,
                         indication = androidx.compose.foundation.LocalIndication.current,
                         onClick = onBack,
@@ -406,6 +493,15 @@ private fun SettingsDetailView(
                         onValueChange = { baseUrlDraft = it },
                         label = { Text("市场地址") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = {
+                            settings.marketBaseUrl = baseUrlDraft
+                            baseUrlDraft = settings.marketBaseUrl
+                            notice = "市场地址已保存。"
+                            onChanged()
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                        }),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     FlowRow(
@@ -557,6 +653,16 @@ private fun SettingsDetailView(
                         value = loaderRootDraft,
                         onValueChange = { loaderRootDraft = it },
                         label = { Text("根目录路径") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = {
+                            settings.loaderRootPath = loaderRootDraft
+                            loaderRootDraft = settings.loaderRootPath
+                            notice = "加载器根目录已保存。"
+                            onChanged()
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                        }),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     FlowRow(
@@ -594,6 +700,16 @@ private fun SettingsDetailView(
                         value = downloadsDraft,
                         onValueChange = { downloadsDraft = it },
                         label = { Text("下载路径") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = {
+                            settings.downloadsPath = downloadsDraft
+                            downloadsDraft = settings.downloadsPath
+                            notice = "下载目录已保存。"
+                            onChanged()
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                        }),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     FlowRow(
@@ -650,7 +766,7 @@ private fun SettingsDetailView(
 
                 ToysSection("问题排查与诊断") {
                     Text(
-                        "将设备环境、Shizuku/Root 状态、加载器目录权限、热更缓存列表以及游戏与工具箱运行日志打包为 ZIP，通过系统分享发送排查。不包含模组配置文件与游戏资源包。",
+                        "将设备环境、Shizuku/Root 状态、加载器目录权限、热更缓存列表、已装模组与配置（敏感凭据自动脱敏）以及分离的游戏与工具箱日志打包为 ZIP，通过系统分享发送排查。不包含 DLL 与游戏资源包。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

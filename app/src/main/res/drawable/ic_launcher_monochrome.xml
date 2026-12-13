@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Android 13+ 单色主题图标：居中置于 66dp 安全区内。 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,24 L61.6,43.4 L82,45.2 L66.5,58.6 L71.2,78.6 L54,68 L36.8,78.6 L41.5,58.6 L26,45.2 L46.4,43.4 Z" />
+</vector>

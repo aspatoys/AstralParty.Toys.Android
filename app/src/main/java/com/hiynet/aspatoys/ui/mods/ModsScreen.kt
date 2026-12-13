@@ -38,6 +38,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -54,6 +56,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -67,9 +70,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.apps.InstalledAppRepository
 import com.hiynet.aspatoys.data.mods.ModEntry
@@ -103,6 +109,7 @@ fun ModsScreen(
     controller: ModsController,
     modifier: Modifier = Modifier,
     onOpenLoader: () -> Unit = {},
+    onOpenAccount: (() -> Unit)? = null,
 ) {
     var showReport by remember { mutableStateOf(false) }
     LaunchedEffect(controller.report) { showReport = controller.report != null }
@@ -150,24 +157,52 @@ fun ModsScreen(
                 onDismiss = controller::closeConfig,
             )
         } else {
+            PullToRefreshBox(
+                isRefreshing = controller.scanning && controller.installed.isNotEmpty(),
+                onRefresh = controller::refresh,
+                modifier = Modifier.fillMaxSize(),
+            ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 item {
-                    ToysPageHeading(
-                        title = "模组管理",
-                        subtitle = "管理已装模组，或从本地导入模组包。",
-                        target = {
-                            TargetChip(
-                                label = targetLabel,
-                                packageName = controller.gamePackage,
-                                knownChannel = AndroidPaths.isGamePackage(controller.gamePackage),
-                                onClick = onOpenLoader,
-                            )
-                        },
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        ToysPageHeading(
+                            title = "模组管理",
+                            subtitle = "管理已装模组，或从本地导入模组包。",
+                            modifier = Modifier.weight(1f),
+                            target = {
+                                TargetChip(
+                                    label = targetLabel,
+                                    packageName = controller.gamePackage,
+                                    knownChannel = AndroidPaths.isGamePackage(controller.gamePackage),
+                                    onClick = onOpenLoader,
+                                )
+                            },
+                        )
+                        if (onOpenAccount != null) {
+                            OutlinedButton(
+                                onClick = onOpenAccount,
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(top = 8.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_account_box),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("我的账号", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    }
                 }
                 item {
                     Surface(
@@ -206,8 +241,7 @@ fun ModsScreen(
                                 onClick = controller::refresh,
                                 enabled = !controller.scanning,
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                modifier = Modifier.height(34.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             ) {
                                 Text(if (controller.scanning) "刷新中…" else "刷新", style = MaterialTheme.typography.labelMedium)
                             }
@@ -344,6 +378,7 @@ fun ModsScreen(
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -719,8 +754,7 @@ private fun InstalledModCard(
                 OutlinedButton(
                     onClick = onConfig,
                     shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    modifier = Modifier.height(32.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_nav_settings),
@@ -748,6 +782,8 @@ private fun ModsSearchAndSortBar(
     onClearQuery: () -> Unit,
     onSelectSort: (ModSort) -> Unit,
 ) {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -758,6 +794,11 @@ private fun ModsSearchAndSortBar(
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
             placeholder = { Text("搜索模组名称、ID、作者或说明") },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = {
+                focusManager.clearFocus()
+                keyboardController?.hide()
+            }),
             trailingIcon = if (query.isNotEmpty()) {
                 {
                     TextButton(onClick = onClearQuery) {

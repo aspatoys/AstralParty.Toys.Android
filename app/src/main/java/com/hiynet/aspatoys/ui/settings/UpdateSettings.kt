@@ -1,11 +1,21 @@
 package com.hiynet.aspatoys.ui.settings
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -38,6 +48,8 @@ fun UpdateSettings() {
     val context = LocalContext.current
     val updates = remember { Updates.get(context) }
     val uri = LocalUriHandler.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var custom by remember { mutableStateOf(updates.customMirror) }
     var error by remember { mutableStateOf("") }
     Text("软件更新", style = MaterialTheme.typography.titleLarge)
@@ -72,8 +84,20 @@ fun UpdateSettings() {
             FilterChip(selected = updates.mirrorType == type, enabled = !updates.appBusy && !updates.loaderBusy, onClick = { updates.mirror(type, custom) }, label = { Text(label) })
         }
     }
-    OutlinedTextField(custom, { custom = it }, label = { Text("自定义 HTTPS 镜像前缀") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
-        enabled = !updates.appBusy && !updates.loaderBusy)
+    OutlinedTextField(
+        custom,
+        { custom = it },
+        label = { Text("自定义 HTTPS 镜像前缀") },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = {
+            runCatching { updates.mirror("custom", custom) }.onSuccess { error = "" }.onFailure { error = it.message.orEmpty() }
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }),
+        enabled = !updates.appBusy && !updates.loaderBusy,
+    )
     OutlinedButton(enabled = !updates.appBusy && !updates.loaderBusy, onClick = {
         runCatching { updates.mirror("custom", custom) }.onSuccess { error = "" }.onFailure { error = it.message.orEmpty() }
     }) { Text("使用自定义镜像") }
@@ -82,9 +106,18 @@ fun UpdateSettings() {
 
 @Composable
 private fun UpdateToggle(title: String, detail: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .toggleable(value = value, role = Role.Switch, onValueChange = onChange)
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(Modifier.weight(1f)) { Text(title); Text(detail, style = MaterialTheme.typography.bodySmall) }
-        Switch(value, onCheckedChange = onChange)
+        Switch(checked = value, onCheckedChange = null)
     }
 }
 

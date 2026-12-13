@@ -1,5 +1,10 @@
 package com.hiynet.aspatoys.ui.market
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,12 +14,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,6 +30,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -38,6 +47,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,11 +58,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.hiynet.aspatoys.data.market.MarketClient
 import com.hiynet.aspatoys.data.market.MarketListItem
 import com.hiynet.aspatoys.data.market.MarketModDetail
 import com.hiynet.aspatoys.data.market.MarketModVersion
@@ -68,6 +84,7 @@ import com.hiynet.aspatoys.ui.components.PackageReportContent
 import com.hiynet.aspatoys.ui.components.Pill
 import com.hiynet.aspatoys.ui.components.SkeletonDetail
 import com.hiynet.aspatoys.ui.components.SkeletonList
+import com.hiynet.aspatoys.ui.components.Snackbars
 import com.hiynet.aspatoys.ui.format.Formats
 import com.hiynet.aspatoys.ui.theme.ToysPageHeading
 import com.hiynet.aspatoys.ui.theme.toysPanel
@@ -94,7 +111,7 @@ fun MarketScreen(
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val wide = maxWidth >= 900.dp
+        val wide = maxWidth >= 840.dp
         val detail = controller.detail
         val detailOpen = detail != null || controller.detailLoading || controller.detailError != null
         val resDetail = controller.resourceDetail
@@ -102,6 +119,11 @@ fun MarketScreen(
 
         val currentEmpty = if (controller.mode == MarketController.Mode.RESOURCES) controller.resourceItems.isEmpty() else controller.items.isEmpty()
 
+        PullToRefreshBox(
+            isRefreshing = controller.loading && !currentEmpty,
+            onRefresh = { if (controller.consentGranted) controller.refreshCurrent() },
+            modifier = Modifier.fillMaxSize(),
+        ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp),
@@ -222,6 +244,7 @@ fun MarketScreen(
                     item(key = "market-mod-pager") { MarketPager(controller) }
                 }
             }
+        }
         }
 
         if (controller.showConsent) {
@@ -384,6 +407,13 @@ private fun MarketPager(controller: MarketController) {
 
 @Composable
 private fun MarketSearchBar(controller: MarketController) {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val submit: () -> Unit = {
+        controller.submitSearch()
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -395,10 +425,17 @@ private fun MarketSearchBar(controller: MarketController) {
             value = controller.query,
             onValueChange = controller::updateQuery,
             singleLine = true,
-            placeholder = { Text("搜索模组名称或作者") },
+            placeholder = {
+                Text(
+                    if (controller.mode == MarketController.Mode.RESOURCES) "搜索资源名称或作者"
+                    else "搜索模组名称或作者",
+                )
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { submit() }),
             modifier = Modifier.weight(1f),
         )
-        FilledTonalButton(onClick = controller::submitSearch) { Text("搜索") }
+        FilledTonalButton(onClick = submit) { Text("搜索") }
     }
 }
 
@@ -574,10 +611,12 @@ private fun MarketRow(
 
 @Composable
 private fun MarketDetailSheet(controller: MarketController, detail: MarketModDetail?) {
+    val context = LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
             .padding(horizontal = 20.dp)
             .padding(bottom = 28.dp),
     ) {
@@ -625,6 +664,26 @@ private fun MarketDetailSheet(controller: MarketController, detail: MarketModDet
                 Text(detail.summary, style = MaterialTheme.typography.bodyMedium)
             }
 
+            if (detail.id.isNotBlank()) {
+                val webUrl = remember(controller.baseUrl, detail.id) {
+                    MarketClient.modWebUrl(controller.baseUrl, detail.id)
+                }
+                Spacer(Modifier.height(12.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    OutlinedButton(onClick = { openExternalLink(context, webUrl) }) {
+                        Text("在浏览器查看模组详情 ↗")
+                    }
+                    if (isHttpUrl(detail.repositoryUrl)) {
+                        TextButton(onClick = { openExternalLink(context, detail.repositoryUrl) }) {
+                            Text("源码仓库 ↗")
+                        }
+                    }
+                }
+            }
+
             Spacer(Modifier.height(16.dp))
             HorizontalDivider()
             Spacer(Modifier.height(12.dp))
@@ -663,10 +722,18 @@ private fun MarketDetailSheet(controller: MarketController, detail: MarketModDet
                 HorizontalDivider()
                 Spacer(Modifier.height(12.dp))
                 if (detail.repositoryUrl.isNotBlank()) {
+                    val repoClickable = isHttpUrl(detail.repositoryUrl)
                     Text(
                         "仓库：${detail.repositoryUrl}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            textDecoration = if (repoClickable) TextDecoration.Underline else TextDecoration.None,
+                        ),
+                        color = if (repoClickable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = if (repoClickable) {
+                            Modifier.clickable { openExternalLink(context, detail.repositoryUrl) }.padding(vertical = 4.dp)
+                        } else {
+                            Modifier
+                        },
                     )
                 }
                 if (detail.license.isNotBlank()) {
@@ -955,10 +1022,12 @@ private fun ResourceRow(
 
 @Composable
 private fun ResourceDetailSheet(controller: MarketController, detail: ResourceDetail?) {
+    val context = LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
             .padding(horizontal = 20.dp)
             .padding(bottom = 28.dp),
     ) {
@@ -994,6 +1063,26 @@ private fun ResourceDetailSheet(controller: MarketController, detail: ResourceDe
             if (detail.summary.isNotBlank()) {
                 Spacer(Modifier.height(12.dp))
                 Text(detail.summary, style = MaterialTheme.typography.bodyMedium)
+            }
+
+            if (detail.id.isNotBlank()) {
+                val webUrl = remember(controller.baseUrl, detail.id) {
+                    MarketClient.resourceWebUrl(controller.baseUrl, detail.id)
+                }
+                Spacer(Modifier.height(12.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    OutlinedButton(onClick = { openExternalLink(context, webUrl) }) {
+                        Text("在浏览器查看资源详情 ↗")
+                    }
+                    if (isHttpUrl(detail.repositoryUrl)) {
+                        TextButton(onClick = { openExternalLink(context, detail.repositoryUrl) }) {
+                            Text("源码仓库 ↗")
+                        }
+                    }
+                }
             }
 
             if (detail.type.lowercase() in setOf("card_skin", "character_skin", "audio_skin")) {
@@ -1089,5 +1178,23 @@ private fun ResourceVersionRow(
         EmphasisButton(primary = isLatest, onClick = onDownload, enabled = !downloading) {
             Text(if (isLatest) "下载并安装" else "安装此版本")
         }
+    }
+}
+
+private fun isHttpUrl(url: String): Boolean =
+    url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)
+
+private fun openExternalLink(context: Context, url: String) {
+    val trimmed = url.trim()
+    if (!isHttpUrl(trimmed)) return
+    try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)).apply {
+            if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(ClipData.newPlainText("URL", trimmed))
+        Snackbars.show("无法打开浏览器，已复制链接到剪贴板")
     }
 }

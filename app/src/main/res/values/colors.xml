@@ -2,6 +2,8 @@
 <resources>
     <!-- 启动图标底色：取自 Toys 头像里的深色轮廓，浅色像素压在上面更清楚。 -->
     <color name="launcher_background">#FF22243A</color>
+    <color name="window_background_light">#FFF6F5F9</color>
+    <color name="window_background_dark">#FF121420</color>
 
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>

@@ -2,6 +2,8 @@ package com.hiynet.aspatoys.installer
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
@@ -27,17 +29,22 @@ object ShizukuShell {
         private set
 
     private var initialized = false
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     /** 用户在加载器页选的模式：`shizuku` 或 `root`。 */
     @Volatile
     private var privilegeMode = "shizuku"
 
-    /** 启动时调用一次：注册授权结果回调，并在后台探测 root。 */
+    /** 启动时调用一次：注册授权与 Binder 生命周期回调，并在后台探测 root。 */
     fun init(@Suppress("UNUSED_PARAMETER") context: Context) {
         if (initialized) return
         initialized = true
         runCatching {
             Shizuku.addRequestPermissionResultListener { _, _ -> onPermissionResult() }
+        }
+        runCatching {
+            Shizuku.addBinderReceivedListenerSticky { onPermissionResult() }
+            Shizuku.addBinderDeadListener { onPermissionResult() }
         }
         if (privilegeMode != "shizuku") {
             Thread {
@@ -108,9 +115,13 @@ object ShizukuShell {
         runCatching { Shizuku.requestPermission(PERMISSION_REQUEST_CODE) }
     }
 
-    /** 由 Activity 的回调转发进来。 */
+    /** 由 Shizuku 权限/Binder 回调转发进来；保证在主线程刷新 Compose 状态。 */
     fun onPermissionResult() {
-        permissionVersion++
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            permissionVersion++
+        } else {
+            mainHandler.post { permissionVersion++ }
+        }
     }
 
     /**

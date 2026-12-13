@@ -91,7 +91,6 @@ fun ModConfigScreen(
         ) {
             IconButton(
                 onClick = onDismiss,
-                modifier = Modifier.size(40.dp),
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_arrow_back),

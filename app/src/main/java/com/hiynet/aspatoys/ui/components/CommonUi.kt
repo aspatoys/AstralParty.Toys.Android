@@ -1,6 +1,7 @@
 package com.hiynet.aspatoys.ui.components
 
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -11,10 +12,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -34,17 +36,51 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** 封面缩略图：从本地缓存文件解码；没有图时显示首字母占位。 */
+/** 封面缩略图内存 LRU 缓存（约 12 MB 上限），避免列表滚动反复全分辨率解码。 */
+private object CoverThumbCache {
+    private val cache = object : LruCache<String, ImageBitmap>(12 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            ((value.width.toLong() * value.height.toLong() * 4L) / 1024L).toInt().coerceAtLeast(1)
+    }
+
+    fun get(key: String): ImageBitmap? = synchronized(cache) { cache.get(key) }
+
+    fun put(key: String, bitmap: ImageBitmap) = synchronized(cache) { cache.put(key, bitmap) }
+
+    fun decodeSampled(file: File, reqPx: Int = 256): ImageBitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= reqPx && bounds.outHeight / (sample * 2) >= reqPx) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        return BitmapFactory.decodeFile(file.path, opts)?.asImageBitmap()
+    }
+}
+
+/** 封面缩略图：带降采样与内存 LRU 缓存解码本地封面；没有图时显示首字母占位。 */
 @Composable
 fun CoverThumb(
     path: String?,
     modifier: Modifier = Modifier,
     fallback: String = "?",
 ) {
-    val bitmap by produceState<android.graphics.Bitmap?>(initialValue = null, path) {
+    val cached = path?.let { CoverThumbCache.get(it) }
+    val bitmap by produceState<ImageBitmap?>(initialValue = cached, path) {
+        if (path.isNullOrBlank()) {
+            value = null
+            return@produceState
+        }
+        CoverThumbCache.get(path)?.let {
+            value = it
+            return@produceState
+        }
         value = withContext(Dispatchers.IO) {
-            val file = path?.let { File(it) }
-            if (file != null && file.isFile) BitmapFactory.decodeFile(file.path) else null
+            val file = File(path)
+            if (!file.isFile) return@withContext null
+            CoverThumbCache.decodeSampled(file)?.also { CoverThumbCache.put(path, it) }
         }
     }
 
@@ -54,13 +90,13 @@ fun CoverThumb(
         contentAlignment = Alignment.Center,
     ) {
         Crossfade(targetState = bitmap, animationSpec = tween(ToysMotion.Enter), label = "cover-loaded") { image ->
-            Box(contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (image != null) {
                     Image(
-                        bitmap = image.asImageBitmap(),
+                        bitmap = image,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(64.dp),
+                        modifier = Modifier.fillMaxSize(),
                     )
                 } else {
                     Text(
