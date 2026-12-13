@@ -4,6 +4,17 @@ import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -66,6 +77,37 @@ private class ResourceModsController(context: Context, pkg: String, scope: Corou
         }
     }
 
+    /** 多选批量启用 / 禁用：已经是目标状态的跳过，其余逐个走单项启停的同一套流程。 */
+    fun toggleMany(ids: Collection<String>, enable: Boolean) {
+        val selected = catalog ?: return
+        val todo = ids.filter { (it in active) != enable }
+        if (todo.isEmpty()) { notice = if (enable) "所选资源 MOD 都已启用。" else "所选资源 MOD 都已禁用。"; return }
+        operation("更新游戏资源目录", if (enable) "批量启用资源 MOD" else "批量禁用资源 MOD") {
+            try {
+                todo.forEachIndexed { index, id ->
+                    step("（${index + 1}/${todo.size}）$id")
+                    io { store.setEnabled(selected, id, enable, ::step) }
+                }
+                notice = (if (enable) "已启用 ${todo.size} 个，下次启动游戏时加载替换资源。" else "已禁用 ${todo.size} 个，下次启动游戏时加载原资源。")
+            } finally { reload(selected) }
+        }
+    }
+
+    /** 多选批量删除导入的资源 MOD（与单项删除相同：启用中的会先恢复原版）。 */
+    fun deleteMany(ids: Collection<String>) {
+        val todo = ids.filter { id -> packs.any { it.id == id } }
+        if (todo.isEmpty()) return
+        operation("删除资源 MOD", "删除 ${todo.size} 个资源 MOD") {
+            try {
+                todo.forEachIndexed { index, id ->
+                    step("（${index + 1}/${todo.size}）$id")
+                    io { store.deletePack(id, ::step) }
+                }
+                notice = "已删除 ${todo.size} 个。启用过的资源目录已恢复原版，下次启动游戏生效。"
+            } finally { reload(catalog) }
+        }
+    }
+
     fun rename(id: String, name: String) = operation("保存名称") {
         io { store.renamePack(id, name) }
         reload(catalog)
@@ -115,13 +157,33 @@ internal fun ResourceModsScreen(pkg: String, tabs: @Composable () -> Unit, modif
     val active = controller.active
     val known = controller.packs.map { it.id }.toSet()
     var editing by remember { mutableStateOf<String?>(null) }
+    // 多选：长按或点行首圆圈进入；资源目录刷新后只保留仍然存在的项。
+    var pickedRaw by remember(pkg) { mutableStateOf(emptySet<String>()) }
+    var confirmBatchDelete by remember { mutableStateOf(false) }
+    val present = known + active
+    val picked = pickedRaw intersect present
+    BackHandler(enabled = picked.isNotEmpty()) { pickedRaw = emptySet() }
+    fun togglePick(id: String) { pickedRaw = if (id in picked) picked - id else picked + id }
+    if (confirmBatchDelete) {
+        val deletable = picked.filter { it in known }
+        ConfirmDialog(
+            title = "删除 ${deletable.size} 个资源 MOD？",
+            lines = listOf(
+                "启用中的会先禁用、把游戏资源恢复成原版（会强制停止游戏）。",
+                "然后删除工具箱里导入的副本和转换缓存。删除后找不回来，想再用需要重新导入。",
+            ) + if (deletable.size < picked.size) listOf("所选里有 ${picked.size - deletable.size} 个不在导入库中，只能禁用，不会被删除。") else emptyList(),
+            confirmLabel = "删除", danger = true,
+            onConfirm = { confirmBatchDelete = false; controller.deleteMany(deletable); pickedRaw = emptySet() },
+            onDismiss = { confirmBatchDelete = false },
+        )
+    }
     editing?.let { id ->
         val pack = controller.packs.firstOrNull { it.id == id }
         if (pack == null) editing = null
         else ResourcePackEditor(pack, id in active, controller, onDismiss = { editing = null })
     }
     Column(modifier.fillMaxSize()) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(20.dp),
+        CustomizeLazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item { ToysPageHeading("自定义", "用安卓资源包替换游戏安装包或热更新缓存中的贴图。") }
             item { CustomizeTabRow(tabs, controller.busy) { controller.refresh() } }
@@ -137,24 +199,50 @@ internal fun ResourceModsScreen(pkg: String, tabs: @Composable () -> Unit, modif
                     controller.problem?.let { HintText(it, error = true) }
                 }
             }
+            if (present.isNotEmpty()) item(key = "selection-bar") {
+                val ready = controller.catalog != null && controller.problem == null && !controller.busy
+                SelectionTopBar(picked.size, onClear = { pickedRaw = emptySet() }, idle = {
+                    Text("共 ${present.size} 个资源 MOD", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                    HintText("长按可多选")
+                }) {
+                    TextButton(onClick = { controller.toggleMany(picked, true); pickedRaw = emptySet() }, enabled = ready) { Text("启用") }
+                    TextButton(onClick = { controller.toggleMany(picked, false); pickedRaw = emptySet() }, enabled = ready) { Text("禁用") }
+                    TextButton(onClick = { confirmBatchDelete = true }, enabled = !controller.busy && picked.any { it in known },
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("删除") }
+                }
+            }
             items(controller.packs, key = { it.id }) { pack ->
-                ResourceModRow(pack.name, "${pack.bundles.size} 个替换包", pack.id, controller, onEdit = { editing = pack.id })
+                ResourceModRow(pack.name, "${pack.bundles.size} 个替换包", pack.id, controller, pack.id in picked, picked.isNotEmpty(),
+                    onPick = { togglePick(pack.id) }, onEdit = { editing = pack.id })
             }
             // An enabled pack can still be disabled after the private import library has been cleared.
             items((active - known).sorted(), key = { it }) { id ->
-                ResourceModRow("游戏目录中的资源 MOD", id, id, controller)
+                ResourceModRow("游戏目录中的资源 MOD", id, id, controller, id in picked, picked.isNotEmpty(), onPick = { togglePick(id) })
             }
         }
         CustomizeFooter(controller)
     }
 }
 
+/**
+ * 一行资源 MOD。行首圆圈勾选；多选进行中时点整行也是勾选，平时长按整行进入多选。
+ * 选中的行描边换主色，和顶栏态变一起提示「现在在批量模式」。
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ResourceModRow(title: String, detail: String, id: String, controller: ResourceModsController, onEdit: (() -> Unit)? = null) {
+private fun ResourceModRow(
+    title: String, detail: String, id: String, controller: ResourceModsController,
+    picked: Boolean, selecting: Boolean, onPick: () -> Unit, onEdit: (() -> Unit)? = null,
+) {
     val enabled = id in controller.active
     val ready = controller.catalog != null && controller.problem == null
-    CustomizePanel {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    val outline by animateColorAsState(
+        if (picked) MaterialTheme.colorScheme.primary else Color.Transparent, label = "resource-row-outline",
+    )
+    CustomizePanel(Modifier.clip(RoundedCornerShape(20.dp)).border(2.dp, outline, RoundedCornerShape(20.dp))
+        .combinedClickable(onLongClick = onPick, onClick = { if (selecting) onPick() })) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            DrawnCheck(picked, Modifier.clip(CircleShape).clickable(onClick = onPick).padding(2.dp))
             Column(Modifier.weight(1f)) {
                 PanelTitle(title, detail)
                 if (ready) HintText(if (enabled) "已启用" else "未启用")
