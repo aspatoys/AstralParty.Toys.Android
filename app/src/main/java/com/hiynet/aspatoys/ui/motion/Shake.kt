@@ -70,9 +70,12 @@ fun Modifier.shake(
 ): Modifier = composed {
     val reduced = rememberMotionReduced()
     val progress = remember { Animatable(1f) }
-    val gate = remember { TriggerGate() }
-    LaunchedEffect(trigger) {
-        if (!gate.fire(trigger) || reduced) return@LaunchedEffect
+    val gate = remember(reduced) { TriggerGate() }
+    LaunchedEffect(trigger, reduced) {
+        if (!gate.fire(trigger) || reduced) {
+            progress.snapTo(1f)
+            return@LaunchedEffect
+        }
         progress.snapTo(0f)
         progress.animateTo(1f, tween(durationMillis, easing = LinearEasing))
     }
@@ -112,8 +115,8 @@ fun Modifier.cascadePop(
 ): Modifier = composed {
     val reduced = rememberMotionReduced()
     val progress = remember { Animatable(1f) }
-    val gate = remember { TriggerGate() }
-    LaunchedEffect(active) {
+    val gate = remember(reduced) { TriggerGate() }
+    LaunchedEffect(active, reduced) {
         if (!gate.fire(active) || !active || reduced) {
             progress.snapTo(1f)
             return@LaunchedEffect

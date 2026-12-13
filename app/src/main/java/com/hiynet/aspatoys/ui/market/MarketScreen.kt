@@ -10,7 +10,22 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.focusable
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Velocity
+import kotlinx.coroutines.Job
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.snap
@@ -84,13 +99,12 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.hiynet.aspatoys.data.market.MarketListItem
@@ -173,7 +187,7 @@ fun MarketScreen(
         snapshotFlow { Operations.current == null || Operations.collapsed }.first { it }
         shownFailure = failure
     }
-    LaunchedEffect(landing) {
+    LaunchedEffect(landing, dockFlights, reducedMotion) {
         val signal = landing ?: return@LaunchedEffect
         // 页面不在时完成的安装不补放；减少动画时不飞。
         if (signal.at < enteredAt || dockFlights == null || reducedMotion) {
@@ -185,10 +199,11 @@ fun MarketScreen(
         val target = if (signal.resource) Destination.CUSTOMIZE else Destination.MODS
         // 详情开着就从详情卡片头起飞，否则从列表里那张卡片起飞；都不在屏幕上就只让图标弹一下。
         val from = coverAnchors[DetailAnchorPrefix + signal.cardKey] ?: coverAnchors[signal.cardKey]
-        val cover = controller.covers[signal.coverKey]?.let { path ->
+        val cover = if (from == null) null else controller.covers[signal.coverKey]?.let { path ->
             withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull() }
         }
-        if (from == null || !dockFlights.launch(from, cover, signal.title, target)) dockFlights.bump(target)
+        val source = coverAnchors[DetailAnchorPrefix + signal.cardKey] ?: coverAnchors[signal.cardKey]
+        if (source == null || !dockFlights.launch(source, cover, signal.title, target)) dockFlights.bump(target)
         controller.consumeLanding()
     }
 
@@ -221,8 +236,12 @@ fun MarketScreen(
 
         val currentEmpty = if (controller.mode == MarketController.Mode.RESOURCES) controller.resourceItems.isEmpty() else controller.items.isEmpty()
 
+        val modal = detailOpen || resDetailOpen
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().then(
+                if (modal) Modifier.clearAndSetSemantics { }.focusProperties { canFocus = false } else Modifier,
+            ),
+            userScrollEnabled = !modal,
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -369,8 +388,8 @@ fun MarketScreen(
             onDismiss = controller::closeDetail,
         ) {
             // 退场动画期间 controller.detail 已经清空：用最后一次的内容画完，卡片头才能变形回列表。
-            val shown = rememberLatest(detail, keep = detail != null)
-            val header = rememberLatest(modHeader, keep = modHeader != null)
+            val shown = rememberLatest(detail, keep = detailOpen)
+            val header = rememberLatest(modHeader, keep = detailOpen)
             MarketDetailSheet(controller, shown, header)
         }
 
@@ -380,8 +399,8 @@ fun MarketScreen(
             title = "资源详情",
             onDismiss = controller::closeResourceDetail,
         ) {
-            val shown = rememberLatest(resDetail, keep = resDetail != null)
-            val header = rememberLatest(resHeader, keep = resHeader != null)
+            val shown = rememberLatest(resDetail, keep = resDetailOpen)
+            val header = rememberLatest(resHeader, keep = resDetailOpen)
             ResourceDetailSheet(controller, shown, header)
         }
 
@@ -1310,7 +1329,7 @@ private class LatestHolder<T>(var value: T)
  * 自绘的详情层：竖屏是从底部升起的面板，横屏宽屏是居中的卡片。
  *
  * 与原来的 ModalBottomSheet / Dialog 相比，它和列表在同一棵组合树里，封面和标题可以做共享元素变形；
- * 返回键、点遮罩、下拉把手都能关闭。它画在市场页内容区里，所以不会盖住底部 Dock。
+ * 返回键、点遮罩、下拉把手或已滚到顶部的正文都能关闭。导航区遮罩由 ToysApp 绘制。
  */
 @Composable
 private fun DetailLayer(
@@ -1326,8 +1345,8 @@ private fun DetailLayer(
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(tween(ToysMotion.Enter)),
-        exit = fadeOut(tween(ToysMotion.Exit)),
+        enter = if (reducedMotion) fadeIn(snap()) else fadeIn(tween(ToysMotion.Enter)),
+        exit = if (reducedMotion) fadeOut(snap()) else fadeOut(tween(ToysMotion.Exit)),
     ) {
         Box(
             Modifier
@@ -1351,16 +1370,24 @@ private fun DetailLayer(
     }
     AnimatedVisibility(visible = visible, enter = enter, exit = exit) {
         CompositionLocalProvider(LocalDetailVisibility provides this) {
+            val focus = remember { FocusRequester() }
+            LaunchedEffect(visible) { if (visible) focus.requestFocus() }
             Box(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize()
+                    .semantics {
+                        paneTitle = title
+                        dismiss { onDismiss(); true }
+                    }
+                    .focusRequester(focus)
+                    .focusable(),
                 contentAlignment = if (wide) Alignment.Center else Alignment.BottomCenter,
             ) {
                 if (wide) {
                     Surface(
                         modifier = Modifier
-                            .fillMaxWidth(0.92f)
-                            .fillMaxHeight(0.9f)
-                            .widthIn(max = 760.dp),
+                            .widthIn(max = 760.dp)
+                            .fillMaxWidth()
+                            .fillMaxHeight(0.9f),
                         shape = RoundedCornerShape(20.dp),
                         tonalElevation = 6.dp,
                     ) {
@@ -1393,17 +1420,54 @@ private fun DetailSheetSurface(
     content: @Composable () -> Unit,
 ) {
     val dismissDistance = with(LocalDensity.current) { 96.dp.toPx() }
-    val drag = remember { Animatable(0f) }
+    var drag by remember { mutableFloatStateOf(0f) }
+    var rebound by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
-    val dragState = rememberDraggableState { delta ->
-        scope.launch { drag.snapTo((drag.value + delta).coerceAtLeast(0f)) }
+    fun move(delta: Float): Float {
+        rebound?.cancel()
+        val previous = drag
+        drag = (previous + delta).coerceAtLeast(0f)
+        return drag - previous
+    }
+    fun settle(velocity: Float) {
+        rebound?.cancel()
+        when {
+            drag > dismissDistance || velocity > 1800f -> onDismiss()
+            reducedMotion -> drag = 0f
+            else -> rebound = scope.launch {
+                animate(drag, 0f, animationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessMedium)) { y, _ ->
+                    drag = y
+                }
+            }
+        }
+    }
+    val dragState = rememberDraggableState { move(it) }
+    val nestedDrag = remember(dismissDistance, reducedMotion, onDismiss) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.y >= 0f || drag == 0f) return Offset.Zero
+                return Offset(0f, move(available.y))
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.y <= 0f) return Offset.Zero
+                return Offset(0f, move(available.y))
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (drag == 0f) return Velocity.Zero
+                settle(available.y)
+                return Velocity(0f, available.y)
+            }
+        }
     }
     Surface(
         modifier = Modifier
             .widthIn(max = BottomSheetDefaults.SheetMaxWidth)
             .fillMaxWidth()
             .padding(top = 24.dp)
-            .offset { IntOffset(0, drag.value.roundToInt()) },
+            .offset { IntOffset(0, drag.roundToInt()) }
+            .nestedScroll(nestedDrag),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         color = BottomSheetDefaults.ContainerColor,
         tonalElevation = 1.dp,
@@ -1415,13 +1479,7 @@ private fun DetailSheetSurface(
                     .draggable(
                         state = dragState,
                         orientation = Orientation.Vertical,
-                        onDragStopped = { velocity ->
-                            if (drag.value > dismissDistance || velocity > 1800f) {
-                                onDismiss()
-                            } else {
-                                drag.animateTo(0f, spring(dampingRatio = 1f, stiffness = Spring.StiffnessMedium))
-                            }
-                        },
+                        onDragStopped = { velocity -> settle(velocity) },
                     ),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1458,7 +1516,10 @@ private fun Modifier.coverAnchor(key: String): Modifier {
     val anchors = LocalCoverAnchors.current ?: return this
     val anchorKey = if (LocalDetailVisibility.current != null) DetailAnchorPrefix + key else key
     DisposableEffect(anchors, anchorKey) { onDispose { anchors.remove(anchorKey) } }
-    return onGloballyPositioned { anchors[anchorKey] = Rect(it.positionInRoot(), it.size.toSize()) }
+    return onGloballyPositioned {
+        val bounds = it.boundsInRoot()
+        if (bounds.isEmpty) anchors.remove(anchorKey) else anchors[anchorKey] = bounds
+    }
 }
 
 // ============================== 失败告警抖动（demo-06）与按钮进度（demo-05） ==============================

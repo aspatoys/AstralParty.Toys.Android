@@ -27,6 +27,8 @@ import com.hiynet.aspatoys.ui.format.Formats
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
@@ -145,6 +147,17 @@ class MarketController(
     private var loadedPage = 0
     private var cancellation: HttpCancellation? = null
     private var pendingDetailId: String? = null
+    private var detailJob: Job? = null
+    private var resourceDetailJob: Job? = null
+
+    val showingDetail: Boolean
+        get() = detailLoading || detail != null || detailError != null ||
+            resourceDetailLoading || resourceDetail != null || resourceDetailError != null
+
+    fun dismissDetails() {
+        closeDetail()
+        closeResourceDetail()
+    }
 
     /** 当前页码；翻页由 [goToPage] 负责替换列表，不再只追加。 */
     var page by mutableStateOf(1)
@@ -309,10 +322,9 @@ class MarketController(
 
     fun openResourceDetail(id: String) {
         if (!requireConsent()) return
+        dismissDetails()
         resourceDetailLoading = true
-        resourceDetailError = null
-        resourceDetail = null
-        scope.launch {
+        resourceDetailJob = scope.launch {
             try {
                 val loaded = withContext(Dispatchers.IO) {
                     client.resourceDetail(baseUrl, id, settings.language())
@@ -320,16 +332,20 @@ class MarketController(
                 resourceDetail = loaded
                 ensureCover("res:${loaded.id}", loaded.coverUrl)
             } catch (failure: MarketException) {
-                resourceDetailError = failure.message
+                if (isActive) resourceDetailError = failure.message
             } catch (failure: Exception) {
+                if (!isActive) return@launch
                 resourceDetailError = "读取资源详情失败：${failure.message}"
             } finally {
-                resourceDetailLoading = false
+                if (isActive) resourceDetailLoading = false
             }
         }
     }
 
     fun closeResourceDetail() {
+        resourceDetailJob?.cancel()
+        resourceDetailJob = null
+        resourceDetailLoading = false
         resourceDetail = null
         resourceDetailError = null
     }
@@ -506,6 +522,7 @@ class MarketController(
     fun reloadSettings() {
         val newBaseUrl = settings.marketBaseUrl
         val baseUrlChanged = newBaseUrl != baseUrl
+        if (baseUrlChanged) dismissDetails()
         baseUrl = newBaseUrl
         consentGranted = settings.marketConsentGranted
         if (!consentGranted) {
@@ -534,10 +551,9 @@ class MarketController(
             pendingDetailId = id
             return
         }
+        dismissDetails()
         detailLoading = true
-        detailError = null
-        detail = null
-        scope.launch {
+        detailJob = scope.launch {
             try {
                 val loaded = withContext(Dispatchers.IO) {
                     client.detail(baseUrl, id, settings.language())
@@ -545,16 +561,20 @@ class MarketController(
                 detail = loaded
                 ensureCover(loaded.id, loaded.coverUrl)
             } catch (failure: MarketException) {
-                detailError = failure.message
+                if (isActive) detailError = failure.message
             } catch (failure: Exception) {
+                if (!isActive) return@launch
                 detailError = "读取模组详情失败：${failure.message}"
             } finally {
-                detailLoading = false
+                if (isActive) detailLoading = false
             }
         }
     }
 
     fun closeDetail() {
+        detailJob?.cancel()
+        detailJob = null
+        detailLoading = false
         detail = null
         detailError = null
     }

@@ -64,9 +64,12 @@ fun Modifier.shimmerSweep(
     val tint = color.takeOrElse { MaterialTheme.colorScheme.primary }
     val reduced = rememberMotionReduced()
     val progress = remember { Animatable(1f) }
-    val gate = remember { TriggerGate() }
-    LaunchedEffect(trigger) {
-        if (!gate.fire(trigger) || reduced) return@LaunchedEffect
+    val gate = remember(reduced) { TriggerGate() }
+    LaunchedEffect(trigger, reduced) {
+        if (!gate.fire(trigger) || reduced) {
+            progress.snapTo(1f)
+            return@LaunchedEffect
+        }
         progress.snapTo(0f)
         progress.animateTo(1f, tween(durationMillis, easing = LinearEasing))
     }

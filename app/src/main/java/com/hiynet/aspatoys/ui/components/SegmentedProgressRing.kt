@@ -69,10 +69,13 @@ fun SegmentedProgressRing(
     // 填进一段时整环一胀：spring "snappy"(520, 36, mass 0.72)，鼓起保持约 170ms。
     val pulse = remember { Animatable(1f) }
     var previousFilled by remember { mutableIntStateOf(clampedFilled) }
-    LaunchedEffect(clampedFilled) {
+    LaunchedEffect(clampedFilled, reducedMotion) {
         val grew = clampedFilled > previousFilled
         previousFilled = clampedFilled
-        if (!grew || reducedMotion) return@LaunchedEffect
+        if (!grew || reducedMotion) {
+            pulse.snapTo(1f)
+            return@LaunchedEffect
+        }
         launch {
             pulse.animateTo(1.1f, framerSpring(520f, 36f, 0.72f))
         }

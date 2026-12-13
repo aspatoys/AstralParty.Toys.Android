@@ -154,11 +154,10 @@ fun rememberFilmRevealState(
     val reduced = rememberMotionReduced()
     val animate = revealOnFirstComposition && !reduced
     val state = remember { FilmRevealState(if (animate) 0f else 1f) }
-    val gate = remember { TriggerGate() }
-    LaunchedEffect(trigger) {
+    val gate = remember(reduced) { TriggerGate() }
+    LaunchedEffect(trigger, reduced) {
         val fire = gate.fire(trigger) || (animate && state.progress == 0f)
-        if (!fire) return@LaunchedEffect
-        if (reduced) state.snapTo(1f) else state.reveal(durationMillis)
+        if (!fire || reduced) state.snapTo(1f) else state.reveal(durationMillis)
     }
     return state
 }

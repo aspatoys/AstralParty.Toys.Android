@@ -6,6 +6,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -106,8 +109,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.layout.boundsInRoot
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
+import com.hiynet.aspatoys.ui.components.LocalSystemReducedMotion
+import com.hiynet.aspatoys.ui.components.observeSystemReducedMotion
 import kotlin.math.sqrt
 
 /** 五个顶层页面：模组、市场、自定义、加载器、设置。图标统一成同一套 Material 线性字形。 */
@@ -180,18 +185,23 @@ fun ToysApp() {
     }
 
     var destination by rememberSaveable { mutableStateOf(Destination.MODS) }
-    val dockFlights = remember { DockFlights() }
+    val reducedMotion = observeSystemReducedMotion()
+    val configuration = LocalConfiguration.current
+    val dockFlights = remember(configuration.screenWidthDp, configuration.screenHeightDp, reducedMotion) { DockFlights() }
 
     CompositionLocalProvider(
         LocalContentColor provides MaterialTheme.colorScheme.onBackground,
+        LocalSystemReducedMotion provides reducedMotion,
         LocalDockFlights provides dockFlights,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             ToysBackdrop(settings = container.settings)
             Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 val wide = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+                val modal = destination == Destination.MARKET && market.showingDetail
                 if (wide) {
                     Row(modifier = Modifier.fillMaxSize()) {
+                        MarketNavigation(modal, market::dismissDetails) {
                             NavigationRail(modifier = Modifier.verticalScroll(rememberScrollState()), containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)) {
                                 Spacer(Modifier.height(12.dp))
                                 Destination.entries.forEach { item ->
@@ -219,6 +229,7 @@ fun ToysApp() {
                                     )
                                 }
                             }
+                        }
                             Box(modifier = Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
                                 DestinationContent(
                                     destination = destination,
@@ -249,7 +260,9 @@ fun ToysApp() {
                             containerColor = Color.Transparent,
                             contentWindowInsets = WindowInsets(0, 0, 0, 0),
                             bottomBar = {
-                                ToysDock(destination = destination, onSelect = { destination = it }, flights = dockFlights)
+                                MarketNavigation(modal, market::dismissDetails) {
+                                    ToysDock(destination = destination, onSelect = { destination = it }, flights = dockFlights)
+                                }
                             },
                             snackbarHost = { ToysSnackbarHost() },
                         ) { innerPadding ->
@@ -300,6 +313,23 @@ fun ToysApp() {
             }
         }
     }
+
+// 详情层与列表共用一棵布局树，导航区也应属于模态遮罩。
+@Composable
+private fun MarketNavigation(modal: Boolean, dismiss: () -> Unit, content: @Composable () -> Unit) {
+    Box {
+        Box(if (modal) Modifier.clearAndSetSemantics { }.focusProperties { canFocus = false } else Modifier) {
+            content()
+        }
+        if (modal) {
+            Box(
+                Modifier.matchParentSize()
+                    .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f))
+                    .clickable(interactionSource = null, indication = null, onClickLabel = "关闭详情", onClick = dismiss),
+            )
+        }
+    }
+}
 
 @Composable
 private fun DestinationContent(
@@ -525,7 +555,8 @@ internal fun Modifier.dockFlightTarget(flights: DockFlights, item: Destination):
     val bump = flights.bumps[item] ?: 0
     // 横竖屏切换会重建导航：只对之后新增的落入做反应，不把旧计数补弹一次。
     var handled by remember { mutableIntStateOf(bump) }
-    LaunchedEffect(bump) {
+    LaunchedEffect(bump, reducedMotion) {
+        if (reducedMotion) scale.snapTo(1f)
         if (bump == handled) return@LaunchedEffect
         handled = bump
         if (reducedMotion) return@LaunchedEffect
@@ -533,7 +564,10 @@ internal fun Modifier.dockFlightTarget(flights: DockFlights, item: Destination):
         scale.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = 520f))
     }
     return this
-        .onGloballyPositioned { flights.targets[item] = Rect(it.positionInRoot(), it.size.toSize()) }
+        .onGloballyPositioned {
+            val bounds = it.boundsInRoot()
+            if (bounds.isEmpty) flights.targets.remove(item) else flights.targets[item] = bounds
+        }
         .graphicsLayer {
             scaleX = scale.value
             scaleY = scale.value
