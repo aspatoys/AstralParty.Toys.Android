@@ -394,6 +394,17 @@ class MarketClient(private val userAgent: String) {
                 bytes[8] == 'W'.code.toByte() && bytes[9] == 'E'.code.toByte() &&
                 bytes[10] == 'B'.code.toByte() && bytes[11] == 'P'.code.toByte()
 
+        /** 拼接模组详情网页地址，用于在系统浏览器打开查看评论与完整说明。 */
+        fun modWebUrl(baseUrl: String, id: String): String =
+            "${normalizeBaseUrl(baseUrl)}/mods/${encodePathSegment(id)}"
+
+        /** 拼接资源详情网页地址，用于在系统浏览器打开查看预览与评论。 */
+        fun resourceWebUrl(baseUrl: String, id: String): String =
+            "${normalizeBaseUrl(baseUrl)}/resources/${encodePathSegment(id)}"
+
         private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
+
+        private fun encodePathSegment(value: String): String =
+            URLEncoder.encode(value.trim(), "UTF-8").replace("+", "%20")
     }
 }

@@ -109,4 +109,65 @@ class DiagnosticExporterTest {
         assertTrue(f3.exists())
         assertTrue(other.exists())
     }
+
+    @Test
+    fun redactSensitiveConfigProtectsCredentialsWhilePreservingHotkeysAndSettings() {
+        val input = """
+            {
+              "Enabled": true,
+              "ToggleKey": "F8",
+              "SpeedUpKey": "Equals",
+              "Language": "zh-Hans",
+              "auth": "bearer-abc",
+              "watchCode": "ROOM-998877",
+              "ApiKey": "sk-12345",
+              "key": "raw-secret"
+            }
+        """.trimIndent()
+
+        val redacted = DiagnosticExporter.redactSensitiveConfig(input)
+
+        assertTrue(redacted.contains("\"ToggleKey\": \"F8\""))
+        assertTrue(redacted.contains("\"SpeedUpKey\": \"Equals\""))
+        assertTrue(redacted.contains("\"Language\": \"zh-Hans\""))
+        assertTrue(redacted.contains("\"auth\": \"[REDACTED]\""))
+        assertTrue(redacted.contains("\"watchCode\": \"[REDACTED]\""))
+        assertTrue(redacted.contains("\"ApiKey\": \"[REDACTED]\""))
+        assertTrue(redacted.contains("\"key\": \"[REDACTED]\""))
+        assertFalse(redacted.contains("bearer-abc"))
+        assertFalse(redacted.contains("ROOM-998877"))
+        assertFalse(redacted.contains("sk-12345"))
+        assertFalse(redacted.contains("raw-secret"))
+    }
+
+    @Test
+    fun collectModEntriesPackagesInventorySidecarsAndRedactedConfigsWithoutDlls() {
+        val root = "/sdcard/Android/data/com.feimo.astralparty/files/CesiumLoader"
+        val fs = InMemoryLoaderFs()
+        fs.makeDirectories("$root/mods/CombatOddsMod")
+        fs.writeText("$root/mods/CombatOddsMod/CombatOddsMod.dll", "MZ_FAKE_DLL")
+        fs.writeText("$root/mods/CombatOddsMod/CombatOddsMod.json", """{"name":"CombatOddsMod","version":"2.9.1","sdkVersion":"4.2.4"}""")
+        fs.writeText("$root/mods/CombatOddsMod/config.json", """{"Enabled":true,"ToggleKey":"F6","token":"secret-tok"}""")
+
+        fs.makeDirectories("$root/disabled_mods/CardSkinMod")
+        fs.writeText("$root/disabled_mods/CardSkinMod/CardSkinMod.dll", "MZ_FAKE_DLL")
+        fs.writeText("$root/disabled_mods/CardSkinMod/config.json", """{"Enabled":false,"ActiveSkin":"custom"}""")
+
+        val entries = DiagnosticExporter.collectModEntries(root, fs).associateBy { it.path }
+
+        assertTrue("summary must be emitted", "loader/mods-summary.txt" in entries)
+        val summary = entries.getValue("loader/mods-summary.txt").bytes.toString(Charsets.UTF_8)
+        assertTrue(summary.contains("CombatOddsMod [v2.9.1 sdk=4.2.4]"))
+        assertTrue(summary.contains("CardSkinMod"))
+
+        assertTrue("enabled sidecar included", "loader/mods/CombatOddsMod/CombatOddsMod.json" in entries)
+        assertTrue("enabled config included", "loader/mods/CombatOddsMod/config.json" in entries)
+        assertTrue("disabled config included", "loader/disabled_mods/CardSkinMod/config.json" in entries)
+        assertFalse("dll binaries must be excluded", entries.keys.any { it.endsWith(".dll") })
+
+        val combatCfg = entries.getValue("loader/mods/CombatOddsMod/config.json").bytes.toString(Charsets.UTF_8)
+        assertTrue(combatCfg.contains("\"ToggleKey\":\"F6\""))
+        assertTrue(combatCfg.contains("\"token\":\"[REDACTED]\""))
+        assertFalse(combatCfg.contains("secret-tok"))
+    }
 }

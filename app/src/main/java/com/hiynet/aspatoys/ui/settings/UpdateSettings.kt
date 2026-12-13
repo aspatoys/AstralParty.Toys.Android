@@ -14,12 +14,22 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -59,6 +69,8 @@ fun UpdateSettings() {
     val context = LocalContext.current
     val updates = remember { Updates.get(context) }
     val uri = LocalUriHandler.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var custom by remember { mutableStateOf(updates.customMirror) }
     var error by remember { mutableStateOf("") }
     var errorCount by remember { mutableIntStateOf(0) }
@@ -101,11 +113,7 @@ fun UpdateSettings() {
     ) { type, _ ->
         Text(mirrors.first { it.first == type }.second, style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
-    OutlinedTextField(custom, { custom = it; error = "" }, label = { Text("自定义 HTTPS 镜像前缀") },
-        modifier = Modifier.fillMaxWidth().shake(errorCount), singleLine = true, isError = error.isNotEmpty(),
-        enabled = !updates.appBusy && !updates.loaderBusy)
-    ErrorCapsule(error.ifEmpty { null })
-    OutlinedButton(enabled = !updates.appBusy && !updates.loaderBusy, onClick = {
+    val applyCustomMirror: () -> Unit = {
         runCatching {
             require(validServerPrefix(custom, mirror = true)) { "请输入 HTTPS 镜像前缀，不含账号、查询参数或片段。" }
             updates.mirror("custom", custom)
@@ -113,14 +121,42 @@ fun UpdateSettings() {
             error = it.message.orEmpty().ifEmpty { "镜像地址无效。" }
             errorCount++
         }
-    }) { Text("使用自定义镜像") }
+    }
+    OutlinedTextField(
+        custom,
+        { custom = it; error = "" },
+        label = { Text("自定义 HTTPS 镜像前缀") },
+        modifier = Modifier.fillMaxWidth().shake(errorCount),
+        singleLine = true,
+        isError = error.isNotEmpty(),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = {
+            applyCustomMirror()
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }),
+        enabled = !updates.appBusy && !updates.loaderBusy,
+    )
+    ErrorCapsule(error.ifEmpty { null })
+    OutlinedButton(enabled = !updates.appBusy && !updates.loaderBusy, onClick = applyCustomMirror) {
+        Text("使用自定义镜像")
+    }
 }
 
 @Composable
 private fun UpdateToggle(title: String, detail: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .toggleable(value = value, role = Role.Switch, onValueChange = onChange)
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(Modifier.weight(1f)) { Text(title); Text(detail, style = MaterialTheme.typography.bodySmall) }
-        Switch(value, onCheckedChange = onChange)
+        Switch(checked = value, onCheckedChange = null)
     }
 }
 

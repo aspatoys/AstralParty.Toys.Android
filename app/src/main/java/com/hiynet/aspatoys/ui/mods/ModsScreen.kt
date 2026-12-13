@@ -49,8 +49,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -67,6 +70,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.delay
@@ -81,16 +85,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.apps.InstalledAppRepository
 import com.hiynet.aspatoys.data.mods.ModEntry
 import com.hiynet.aspatoys.data.mods.ModIssue
+import com.hiynet.aspatoys.data.mods.ModListFilter
 import com.hiynet.aspatoys.data.mods.ModSort
 import com.hiynet.aspatoys.data.settings.StorageAccess
 import com.hiynet.aspatoys.ui.components.EmphasisButton
+import com.hiynet.aspatoys.ui.components.FastScroller
 import com.hiynet.aspatoys.ui.components.MessageBanner
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.components.PackageReportContent
@@ -118,6 +127,7 @@ fun ModsScreen(
     controller: ModsController,
     modifier: Modifier = Modifier,
     onOpenLoader: () -> Unit = {},
+    onOpenAccount: (() -> Unit)? = null,
 ) {
     var showReport by remember { mutableStateOf(false) }
     LaunchedEffect(controller.report) { showReport = controller.report != null }
@@ -166,24 +176,26 @@ fun ModsScreen(
                 onDismiss = controller::closeConfig,
             )
         } else {
+            val listState = rememberLazyListState()
             // 离场只保留绘制层，离屏项目无需等回调清理，也不会再接收点击。
             val rows = remember(controller.installed, controller.query, controller.sortBy, controller.sortAscending) {
                 controller.visibleInstalled
             }
 
             // 准备清单走完时不立刻消失：先让环填满、换成对勾，停一下再收起（demo-01 完成项收起）。
-            val readinessScanned = controller.scanMode.isNotBlank()
-            val readinessReady = readinessScanned && !controller.scanMode.startsWith("直读") &&
-                controller.installedSdkVersion != null
-            val readinessVisibility = remember { MutableTransitionState(readinessScanned && !readinessReady) }
+            val scanned = controller.scanMode.isNotBlank()
+            val authorized = scanned && !controller.scanMode.startsWith("直读")
+            val loaderInstalled = controller.installedSdkVersion != null
+            val ready = authorized && loaderInstalled
+            val readinessVisibility = remember { MutableTransitionState(scanned && !ready) }
             var readinessLingering by remember { mutableStateOf(false) }
-            LaunchedEffect(readinessScanned, readinessReady, reducedMotion) {
+            LaunchedEffect(scanned, ready, reducedMotion) {
                 when {
-                    readinessScanned && !readinessReady -> {
+                    scanned && !ready -> {
                         readinessLingering = false
                         readinessVisibility.targetState = true
                     }
-                    readinessReady && readinessVisibility.currentState -> {
+                    ready && readinessVisibility.currentState -> {
                         readinessLingering = true
                         if (!reducedMotion) delay(READINESS_LINGER_MS)
                         readinessVisibility.targetState = false
@@ -194,24 +206,71 @@ fun ModsScreen(
             LaunchedEffect(readinessVisibility.isIdle, readinessVisibility.currentState) {
                 if (readinessVisibility.isIdle && !readinessVisibility.currentState) readinessLingering = false
             }
+
+            val showReadiness = (scanned && !ready) || readinessLingering
+            val showScanError = controller.scanError != null && authorized
+            val canGrantDirectAccess = StorageAccess.usesLegacyPermissions ||
+                !controller.loaderRootPath.contains("/Android/data/")
+            val showStorageAccess = scanned && !authorized && !controller.storageAccessGranted && canGrantDirectAccess
+            val issues = controller.issues
+
+            // 精确计算模组列表第一项在 LazyColumn 里的下标，供右侧快滑把手定位。
+            val firstModIndex = 2 + // 标题 + 已装计数卡
+                (if (showReadiness) 1 else 0) +
+                (if (showScanError) 1 else 0) +
+                (if (showStorageAccess) 1 else 0) +
+                2 + // 消息横幅 + 本地安装按钮
+                (if (issues.isNotEmpty()) 1 + issues.size else 0) +
+                1 // 搜索与排序栏
+
+            PullToRefreshBox(
+                isRefreshing = controller.scanning && controller.installed.isNotEmpty(),
+                onRefresh = controller::refresh,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+            Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 item {
-                    ToysPageHeading(
-                        title = "模组管理",
-                        subtitle = "管理已装模组，或从本地导入模组包。",
-                        target = {
-                            TargetChip(
-                                label = targetLabel,
-                                packageName = controller.gamePackage,
-                                knownChannel = AndroidPaths.isGamePackage(controller.gamePackage),
-                                onClick = onOpenLoader,
-                            )
-                        },
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        ToysPageHeading(
+                            title = "模组管理",
+                            subtitle = "管理已装模组，或从本地导入模组包。",
+                            modifier = Modifier.weight(1f),
+                            target = {
+                                TargetChip(
+                                    label = targetLabel,
+                                    packageName = controller.gamePackage,
+                                    knownChannel = AndroidPaths.isGamePackage(controller.gamePackage),
+                                    onClick = onOpenLoader,
+                                )
+                            },
+                        )
+                        if (onOpenAccount != null) {
+                            OutlinedButton(
+                                onClick = onOpenAccount,
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(top = 8.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_account_box),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("我的账号", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    }
                 }
                 item {
                     Surface(
@@ -250,8 +309,7 @@ fun ModsScreen(
                                 onClick = controller::refresh,
                                 enabled = !controller.scanning,
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                modifier = Modifier.height(34.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             ) {
                                 Text(if (controller.scanning) "刷新中…" else "刷新", style = MaterialTheme.typography.labelMedium)
                             }
@@ -260,11 +318,7 @@ fun ModsScreen(
                 }
 
                 // 准备清单：每一步只看最近一次扫描的真实结果。还没扫过（scanMode 为空）时先不显示，免得闪一下。
-                val scanned = controller.scanMode.isNotBlank()
-                val authorized = scanned && !controller.scanMode.startsWith("直读")
-                val loaderInstalled = controller.installedSdkVersion != null
-                val ready = authorized && loaderInstalled
-                if (scanned && !ready || readinessLingering) {
+                if (showReadiness) {
                     item(key = "readiness") {
                         AnimatedVisibility(
                             visibleState = readinessVisibility,
@@ -286,7 +340,7 @@ fun ModsScreen(
                     }
                 }
 
-                if (controller.scanError != null && authorized) {
+                if (showScanError) {
                     item {
                         MessageBanner(
                             text = controller.scanError!!,
@@ -298,9 +352,7 @@ fun ModsScreen(
                 }
 
                 // Android 11+ 的所有文件访问权限仍受 Android/data 的目录限制。
-                val canGrantDirectAccess = StorageAccess.usesLegacyPermissions ||
-                    !controller.loaderRootPath.contains("/Android/data/")
-                if (scanned && !authorized && !controller.storageAccessGranted && canGrantDirectAccess) {
+                if (showStorageAccess) {
                     item { StorageAccessCard(requestStoragePermission, controller::refreshAccess) }
                 }
 
@@ -344,7 +396,6 @@ fun ModsScreen(
                     }
                 }
 
-                val issues = controller.issues
                 if (issues.isNotEmpty()) {
                     item {
                         Text(
@@ -401,6 +452,17 @@ fun ModsScreen(
                         }
                     }
                 }
+            }
+            if (!showSkeleton && rows.isNotEmpty()) {
+                FastScroller(
+                    listState = listState,
+                    itemCount = rows.size,
+                    firstItemIndex = firstModIndex,
+                    labelForIndex = { idx -> ModListFilter.indexLabel(rows[idx], controller.sortBy) },
+                    subtitleForIndex = { idx -> rows[idx].shownName },
+                )
+            }
+            }
             }
         }
     }
@@ -798,8 +860,7 @@ private fun InstalledModCard(
                 OutlinedButton(
                     onClick = onConfig,
                     shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    modifier = Modifier.height(32.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_nav_settings),
@@ -827,6 +888,8 @@ private fun ModsSearchAndSortBar(
     onClearQuery: () -> Unit,
     onSelectSort: (ModSort) -> Unit,
 ) {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -837,6 +900,11 @@ private fun ModsSearchAndSortBar(
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
             placeholder = { Text("搜索模组名称、ID、作者或说明") },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = {
+                focusManager.clearFocus()
+                keyboardController?.hide()
+            }),
             trailingIcon = if (query.isNotEmpty()) {
                 {
                     TextButton(onClick = onClearQuery) {

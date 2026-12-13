@@ -18,6 +18,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -26,8 +28,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.data.cards.CardPackageStore
@@ -259,7 +264,20 @@ private fun Editor(controller: CardCustomizationController, id: String, modifier
             Button(onClick = { controller.apply(id) }, enabled = !controller.busy, modifier = Modifier.weight(1f)) { Text("应用到游戏") }
             OutlinedButton(onClick = onAdd, enabled = !controller.busy) { Text("添加卡面") }
         }
-        OutlinedTextField(search, onValueChange = { search = it }, label = { Text("搜索卡牌名称 / ID") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("cards.search"))
+        val focusManager = LocalFocusManager.current
+        val keyboardController = LocalSoftwareKeyboardController.current
+        OutlinedTextField(
+            search,
+            onValueChange = { search = it },
+            label = { Text("搜索卡牌名称 / ID") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = {
+                focusManager.clearFocus()
+                keyboardController?.hide()
+            }),
+            modifier = Modifier.fillMaxWidth().testTag("cards.search"),
+        )
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             categories.forEach { item -> FilterChip(selected = category == item, onClick = { category = item }, label = { Text(item) }) }
         }

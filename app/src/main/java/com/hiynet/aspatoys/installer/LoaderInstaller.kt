@@ -122,8 +122,9 @@ class LoaderInstaller(
             }
         }.getOrNull()
 
-        /** 按 `(bundlePath, sha256)` 缓存资源钩子检测结果，避免 Content Patcher 页面重复解压 18 MB 缓存包。 */
+        /** 按 `(bundlePath, sha256)` 缓存资源钩子与引导钩子检测结果，避免重复解压 18 MB 缓存包。 */
         private val assetHooksCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+        private val bootHookCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
         /** 按 `(catalogPath, size, mtime)` 缓存 `catalog_*.json` 中 `AstralParty.Runtime.dll` 的目标哈希。 */
         private val catalogHashCache = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -289,8 +290,23 @@ class LoaderInstaller(
         val cacheKey = "$path#$sha"
         assetHooksCache[cacheKey]?.let { return it }
         val bytes = runCatching { bundleIo.read(path) }.getOrNull() ?: return null
+        hookState(bytes)?.let { bootHookCache[cacheKey] = it }
         val state = assetHooksState(bytes) ?: return null
         assetHooksCache[cacheKey] = state
+        return state
+    }
+
+    /** 检查当前游戏最新热更缓存包是否包含 `CesiumLoader` 引导入口。 */
+    fun hasBootHook(): Boolean? {
+        if (!serviceAvailable() || !permissionGranted()) return null
+        val path = runCatching { resolveBundle() }.getOrNull() ?: return null
+        val sha = runCatching { bundleIo.hash(path) }.getOrNull() ?: return null
+        val cacheKey = "$path#$sha"
+        bootHookCache[cacheKey]?.let { return it }
+        val bytes = runCatching { bundleIo.read(path) }.getOrNull() ?: return null
+        assetHooksState(bytes)?.let { assetHooksCache[cacheKey] = it }
+        val state = hookState(bytes) ?: return null
+        bootHookCache[cacheKey] = state
         return state
     }
 

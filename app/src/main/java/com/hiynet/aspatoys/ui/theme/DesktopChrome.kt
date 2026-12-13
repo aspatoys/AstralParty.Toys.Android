@@ -1,5 +1,6 @@
 package com.hiynet.aspatoys.ui.theme
 
+import android.os.Build
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -71,23 +72,30 @@ fun ToysBackdrop(settings: AppSettings, modifier: Modifier = Modifier) {
     Box(modifier = modifier.fillMaxSize().background(base)) {
         val imported = customImage
         if (imported != null && imageName.isNotEmpty()) {
-            val imageModifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { scaleX = 1.12f; scaleY = 1.12f }
-                .blur(24.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+            val supportsGpuBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            val imageModifier = if (supportsGpuBlur) {
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { scaleX = 1.12f; scaleY = 1.12f }
+                    .blur(24.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+            } else {
+                Modifier.fillMaxSize()
+            }
             Image(
                 bitmap = imported,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = imageModifier,
             )
+            // Android 9–11 上 Modifier.blur 不生效，提高前景渐变遮罩不透明度以保证文字可读性。
+            val gradientStops = when {
+                dark && supportsGpuBlur -> listOf(base.copy(alpha = 0.50f), base.copy(alpha = 0.72f), base.copy(alpha = 0.94f))
+                dark -> listOf(base.copy(alpha = 0.72f), base.copy(alpha = 0.84f), base.copy(alpha = 0.96f))
+                supportsGpuBlur -> listOf(base.copy(alpha = 0.83f), base.copy(alpha = 0.90f), base.copy(alpha = 0.97f))
+                else -> listOf(base.copy(alpha = 0.90f), base.copy(alpha = 0.94f), base.copy(alpha = 0.98f))
+            }
             Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        if (dark) listOf(base.copy(alpha = 0.50f), base.copy(alpha = 0.72f), base.copy(alpha = 0.94f))
-                        else listOf(base.copy(alpha = 0.83f), base.copy(alpha = 0.90f), base.copy(alpha = 0.97f)),
-                    ),
-                ),
+                Modifier.fillMaxSize().background(Brush.verticalGradient(gradientStops)),
             )
         }
     }

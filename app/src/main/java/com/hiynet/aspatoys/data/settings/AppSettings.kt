@@ -170,6 +170,14 @@ class AppSettings(context: Context) {
     val downloadsDir: File get() = File(downloadsPath)
     val coverCacheDir: File get() = File(app.cacheDir, "market/covers")
 
+    /** 「我的账号」免责声明版本：须明确告知连接会踢掉游戏客户端在线状态。 */
+    var myAccountConsentVersion: Int
+        get() = prefs.getInt(KeyAccountConsentVersion, 0)
+        set(value) { prefs.edit().putInt(KeyAccountConsentVersion, value.coerceAtLeast(0)).apply() }
+
+    val myAccountConsentGranted: Boolean
+        get() = myAccountConsentVersion >= CurrentAccountConsentVersion
+
     /** 市场请求用的语言标签（决定服务端返回哪个语言的名称与说明）。 */
     fun language(): String {
         val override = languageOverride
@@ -196,6 +204,9 @@ class AppSettings(context: Context) {
         /** 免责说明的版本：文案有实质变化时提高它，会重新询问一次（与桌面版一致）。 */
         const val CurrentConsentVersion = 2
 
+        /** 「我的账号」免责声明版本。 */
+        const val CurrentAccountConsentVersion = 1
+
         /** 安卓版 CesiumLoader 的根目录名（`/sdcard/CesiumLoader`）。 */
         /** 目标游戏包名。 */
         const val GamePackage = "com.feimo.astralparty"
@@ -221,6 +232,7 @@ class AppSettings(context: Context) {
         private const val KeyLoaderRoot = "paths.loaderRoot"
         private const val KeyDownloads = "paths.downloads"
         private const val KeyDownloadThreads = "market.downloadThreads"
+        private const val KeyAccountConsentVersion = "account.consentVersion"
 
         /** 系统语言 → 市场接口支持的四种语言标签。 */
         fun resolveLanguage(tag: String): String {

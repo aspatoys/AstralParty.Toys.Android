@@ -3,6 +3,7 @@ package com.hiynet.aspatoys.data
 import android.content.Context
 import com.hiynet.aspatoys.BuildConfig
 import com.hiynet.aspatoys.core.Http
+import com.hiynet.aspatoys.data.account.AccountGameCatalog
 import com.hiynet.aspatoys.data.loader.LoaderRepo
 import com.hiynet.aspatoys.data.loader.ShizukuLoaderFs
 import com.hiynet.aspatoys.data.market.CoverStore
@@ -26,6 +27,8 @@ class AppContainer(val context: Context) {
     val client = MarketClient(Http.userAgent(BuildConfig.VERSION_NAME.ifBlank { "0.0.0" }))
 
     val coverStore = CoverStore(settings.coverCacheDir)
+
+    val accountCatalog = AccountGameCatalog(context)
 
     /**
      * 加载器目录的读写入口；模组页、市场页、安装流程共用这一份。

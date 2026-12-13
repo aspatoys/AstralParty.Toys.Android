@@ -1,5 +1,6 @@
 package com.hiynet.aspatoys.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -11,19 +12,28 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import android.content.res.Configuration
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
@@ -43,10 +53,10 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +78,8 @@ import com.hiynet.aspatoys.installer.LoaderInstaller
 import com.hiynet.aspatoys.installer.ShizukuShell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.hiynet.aspatoys.ui.account.AccountController
+import com.hiynet.aspatoys.ui.account.AccountScreen
 import com.hiynet.aspatoys.ui.loader.LoaderScreen
 import com.hiynet.aspatoys.ui.market.MarketController
 import com.hiynet.aspatoys.ui.market.MarketScreen
@@ -115,14 +127,23 @@ import com.hiynet.aspatoys.ui.components.LocalSystemReducedMotion
 import com.hiynet.aspatoys.ui.components.observeSystemReducedMotion
 import kotlin.math.sqrt
 
-/** 五个顶层页面：模组、市场、自定义、加载器、设置。图标统一成同一套 Material 线性字形。 */
+/** 顶层目的地：窄屏悬浮 Dock 保留 5 项（遵循 Material 3 3–5 项规范），宽屏 NavigationRail 全部展示。 */
 enum class Destination(val label: String, val icon: Int) {
     MODS("模组", R.drawable.ic_nav_mods),
     MARKET("市场", R.drawable.ic_nav_market),
     CUSTOMIZE("自定义", R.drawable.ic_nav_customize),
     LOADER("加载器", R.drawable.ic_nav_loader),
+    ACCOUNT("我的账号", R.drawable.ic_account_box),
     SETTINGS("设置", R.drawable.ic_nav_settings),
 }
+
+private val DockDestinations = listOf(
+    Destination.MODS,
+    Destination.MARKET,
+    Destination.CUSTOMIZE,
+    Destination.LOADER,
+    Destination.SETTINGS,
+)
 
 /**
  * App 外壳：装配依赖、持有页面状态、按窗口宽度切换导航。
@@ -143,6 +164,10 @@ fun ToysApp() {
     val audio = remember { AudioController(container, scope, appContext) }
     val skinChance = remember { SkinChanceController(container, scope, appContext) }
     val characters = remember { CharacterController(container, scope, appContext) }
+    val account = remember { AccountController(container, scope) }
+    DisposableEffect(Unit) {
+        onDispose { account.disconnect() }
+    }
     com.hiynet.aspatoys.ui.settings.UpdateAutomation()
     OverlayAppearanceSync(container.settings)
 
@@ -189,130 +214,182 @@ fun ToysApp() {
     val configuration = LocalConfiguration.current
     val dockFlights = remember(configuration.screenWidthDp, configuration.screenHeightDp, reducedMotion) { DockFlights() }
 
+    // 遵循 Android 导航规范：非首页顶层目的地按系统返回键先回到起始页（模组），子页面自带的 BackHandler 优先级更高。
+    BackHandler(enabled = onboarding != true && destination != Destination.MODS) {
+        destination = Destination.MODS
+    }
+
     CompositionLocalProvider(
         LocalContentColor provides MaterialTheme.colorScheme.onBackground,
         LocalSystemReducedMotion provides reducedMotion,
         LocalDockFlights provides dockFlights,
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val wide = maxWidth >= 600.dp
+            val modal = destination == Destination.MARKET && market.showingDetail
+            val density = LocalDensity.current
+            val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
+            val imeBottomDp = with(density) { WindowInsets.ime.getBottom(density).toDp() }
+
             ToysBackdrop(settings = container.settings)
-            Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                val wide = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-                val modal = destination == Destination.MARKET && market.showingDetail
-                if (wide) {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        MarketNavigation(modal, market::dismissDetails) {
-                            NavigationRail(modifier = Modifier.verticalScroll(rememberScrollState()), containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)) {
-                                Spacer(Modifier.height(12.dp))
-                                Destination.entries.forEach { item ->
-                                    val interactions = remember { MutableInteractionSource() }
-                                    NavigationRailItem(
-                                        selected = item == destination,
-                                        onClick = { if (destination != item) destination = item },
-                                        icon = {
-                                            Icon(
-                                                painterResource(item.icon),
-                                                contentDescription = item.label,
-                                                modifier = Modifier.dockFlightTarget(dockFlights, item),
-                                            )
-                                        },
-                                        label = { Text(item.label) },
-                                        modifier = Modifier.toysPressFeedback(interactions),
-                                        interactionSource = interactions,
-                                        colors = NavigationRailItemDefaults.colors(
-                                            selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                            indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
-                                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        ),
-                                    )
-                                }
-                            }
-                        }
-                            Box(modifier = Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
-                                DestinationContent(
-                                    destination = destination,
-                                    market = market,
-                                    mods = mods,
-                                    contentPatcher = contentPatcher,
-                                    cards = cards,
-                                    homeBackground = homeBackground,
-                                    audio = audio,
-                                    skinChance = skinChance,
-                                    characters = characters,
-                                    container = container,
-                                    onOpenSettings = { destination = Destination.SETTINGS },
-                                    onOpenLoader = { destination = Destination.LOADER },
-                                    onOpenMarketMod = { modId ->
-                                        destination = Destination.MARKET
-                                        market.openDetail(modId)
-                                    },
-                                    modifier = if (destination == Destination.MARKET) Modifier.fillMaxSize()
-                                        else Modifier.widthIn(max = 980.dp).fillMaxHeight(),
+            if (wide) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    MarketNavigation(modal, market::dismissDetails) {
+                        NavigationRail(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .windowInsetsPadding(
+                                    WindowInsets.systemBars.union(WindowInsets.displayCutout)
+                                        .only(WindowInsetsSides.Start + WindowInsetsSides.Top + WindowInsetsSides.Bottom),
                                 )
-                                ToysSnackbarHost(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
+                                .verticalScroll(rememberScrollState()),
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                        ) {
+                            Spacer(Modifier.height(12.dp))
+                            Destination.entries.forEach { item ->
+                                val interactions = remember { MutableInteractionSource() }
+                                NavigationRailItem(
+                                    selected = item == destination,
+                                    onClick = { if (destination != item) destination = item },
+                                    icon = {
+                                        Icon(
+                                            painterResource(item.icon),
+                                            contentDescription = item.label,
+                                            modifier = Modifier.dockFlightTarget(dockFlights, item),
+                                        )
+                                    },
+                                    label = { Text(item.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    modifier = Modifier.toysPressFeedback(interactions),
+                                    interactionSource = interactions,
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ),
+                                )
                             }
                         }
-                    } else {
-                        Scaffold(
-                            modifier = Modifier.fillMaxSize(),
-                            containerColor = Color.Transparent,
-                            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                            bottomBar = {
-                                MarketNavigation(modal, market::dismissDetails) {
-                                    ToysDock(destination = destination, onSelect = { destination = it }, flights = dockFlights)
-                                }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .windowInsetsPadding(
+                                WindowInsets.safeDrawing
+                                    .only(WindowInsetsSides.Top + WindowInsetsSides.End + WindowInsetsSides.Bottom),
+                            ),
+                        contentAlignment = Alignment.TopCenter,
+                    ) {
+                        DestinationContent(
+                            destination = destination,
+                            wide = true,
+                            market = market,
+                            mods = mods,
+                            account = account,
+                            contentPatcher = contentPatcher,
+                            cards = cards,
+                            homeBackground = homeBackground,
+                            audio = audio,
+                            skinChance = skinChance,
+                            characters = characters,
+                            container = container,
+                            onOpenSettings = { destination = Destination.SETTINGS },
+                            onOpenLoader = { destination = Destination.LOADER },
+                            onOpenAccount = { destination = Destination.ACCOUNT },
+                            onBackHome = { destination = Destination.MODS },
+                            onOpenMarketMod = { modId ->
+                                destination = Destination.MARKET
+                                market.openDetail(modId)
                             },
-                            snackbarHost = { ToysSnackbarHost() },
-                        ) { innerPadding ->
-                            DestinationContent(
+                            modifier = if (destination == Destination.MARKET) Modifier.fillMaxSize()
+                                else Modifier.widthIn(max = 980.dp).fillMaxHeight(),
+                        )
+                        ToysSnackbarHost(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
+                    }
+                }
+            } else {
+                // 底部悬浮 Dock 锚定在屏幕底边（仅避让系统导航栏，不随软键盘顶起）；
+                // 内容区底部取 max(Dock 预留, 键盘高度)，键盘收起时不遮挡列表尾部，键盘弹出时输入框紧贴键盘上方。
+                val contentBottomPadding = maxOf(navBottomDp + 90.dp, imeBottomDp)
+                Box(modifier = Modifier.fillMaxSize()) {
+                    DestinationContent(
+                        destination = destination,
+                        wide = false,
+                        market = market,
+                        mods = mods,
+                        account = account,
+                        contentPatcher = contentPatcher,
+                        cards = cards,
+                        homeBackground = homeBackground,
+                        audio = audio,
+                        skinChance = skinChance,
+                        characters = characters,
+                        container = container,
+                        onOpenSettings = { destination = Destination.SETTINGS },
+                        onOpenLoader = { destination = Destination.LOADER },
+                        onOpenAccount = { destination = Destination.ACCOUNT },
+                        onBackHome = { destination = Destination.MODS },
+                        onOpenMarketMod = { modId ->
+                            destination = Destination.MARKET
+                            market.openDetail(modId)
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(
+                                WindowInsets.systemBars.union(WindowInsets.displayCutout)
+                                    .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                            )
+                            .padding(bottom = contentBottomPadding),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .windowInsetsPadding(
+                                WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+                                    .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+                            ),
+                    ) {
+                        MarketNavigation(modal, market::dismissDetails) {
+                            ToysDock(
                                 destination = destination,
-                                market = market,
-                                mods = mods,
-                                contentPatcher = contentPatcher,
-                                cards = cards,
-                                homeBackground = homeBackground,
-                                audio = audio,
-                                skinChance = skinChance,
-                                characters = characters,
-                                container = container,
-                                onOpenSettings = { destination = Destination.SETTINGS },
-                                onOpenLoader = { destination = Destination.LOADER },
-                                onOpenMarketMod = { modId ->
-                                    destination = Destination.MARKET
-                                    market.openDetail(modId)
-                                },
-                                modifier = Modifier.fillMaxSize().padding(innerPadding),
+                                onSelect = { destination = it },
+                                flights = dockFlights,
                             )
                         }
                     }
+                    ToysSnackbarHost(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = contentBottomPadding + 8.dp),
+                    )
                 }
-                if (onboarding == true) {
-                    // 首次使用引导：整屏盖住外壳；进度面板画在它上面（下面那行 OperationHost）。
-                    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                        LoaderOnboarding(
-                            settings = container.settings,
-                            onModeChanged = { mode ->
-                                container.settings.privilegeMode = mode
-                                ShizukuShell.setMode(mode)
-                            },
-                            onFinished = {
-                                onboarding = false
-                                mods.reloadWorkspace()
-                            },
-                        )
-                    }
-                }
-                // 多步骤操作的进度面板：放在外壳最外层，切页签不会丢。
-                // 收起后的胶囊在竖屏要让开悬浮导航栏（约 84dp 高），横屏贴着底边。
-                val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-                OperationHost(pillBottomPadding = if (landscape) 16.dp else 96.dp)
-                // 安装成功后封面飞进导航图标（demo-15）：画在最上层，不拦截触摸。
-                DockFlightOverlay(dockFlights)
             }
+            if (onboarding == true) {
+                // 首次使用引导：整屏盖住外壳；进度面板画在它上面（下面那行 OperationHost）。
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    LoaderOnboarding(
+                        settings = container.settings,
+                        onModeChanged = { mode ->
+                            container.settings.privilegeMode = mode
+                            ShizukuShell.setMode(mode)
+                        },
+                        onFinished = {
+                            onboarding = false
+                            mods.reloadWorkspace()
+                        },
+                    )
+                }
+            }
+            // 多步骤操作的进度面板：放在外壳最外层，切页签不会丢。
+            // 收起后的胶囊在窄屏要让开悬浮导航栏（约 90dp 高），宽屏贴着底边。
+            OperationHost(pillBottomPadding = if (wide) 16.dp else 96.dp)
+            // 安装成功后封面飞进导航图标（demo-15）：画在最上层，不拦截触摸。
+            DockFlightOverlay(dockFlights)
         }
     }
+}
 
 // 详情层与列表共用一棵布局树，导航区也应属于模态遮罩。
 @Composable
@@ -334,8 +411,10 @@ private fun MarketNavigation(modal: Boolean, dismiss: () -> Unit, content: @Comp
 @Composable
 private fun DestinationContent(
     destination: Destination,
+    wide: Boolean,
     market: MarketController,
     mods: ModsController,
+    account: AccountController,
     contentPatcher: ContentPatcherController,
     cards: CardCustomizationController,
     homeBackground: HomeBackgroundController,
@@ -346,6 +425,8 @@ private fun DestinationContent(
     onOpenSettings: () -> Unit,
     modifier: Modifier,
     onOpenLoader: () -> Unit = {},
+    onOpenAccount: () -> Unit = {},
+    onBackHome: () -> Unit = {},
     onOpenMarketMod: (String) -> Unit = {},
 ) {
     Box(modifier = modifier) {
@@ -366,7 +447,11 @@ private fun DestinationContent(
             label = "destination",
         ) { target ->
             when (target) {
-                Destination.MODS -> ModsScreen(controller = mods, onOpenLoader = onOpenLoader)
+                Destination.MODS -> ModsScreen(
+                    controller = mods,
+                    onOpenLoader = onOpenLoader,
+                    onOpenAccount = onOpenAccount,
+                )
 
                 Destination.MARKET -> MarketScreen(controller = market)
 
@@ -395,6 +480,13 @@ private fun DestinationContent(
                     onLoaderChanged = { container.loader.invalidate() },
                 )
 
+                Destination.ACCOUNT -> AccountScreen(
+                    controller = account,
+                    onOpenMarketMod = onOpenMarketMod,
+                    onOpenLoader = onOpenLoader,
+                    onBack = if (wide) null else onBackHome,
+                )
+
                 Destination.SETTINGS -> SettingsScreen(
                     settings = container.settings,
                     onChanged = {
@@ -402,6 +494,7 @@ private fun DestinationContent(
                         mods.reloadWorkspace()
                     },
                     onReviewConsent = { market.reviewConsent() },
+                    onOpenAccount = onOpenAccount,
                 )
             }
         }
@@ -414,11 +507,12 @@ private fun DestinationContent(
 internal fun ToysDock(
     destination: Destination,
     onSelect: (Destination) -> Unit,
+    modifier: Modifier = Modifier,
     flights: DockFlights? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     Box(
-        Modifier
+        modifier
             .testTag("navigation.dock")
             .fillMaxWidth()
             .padding(horizontal = 24.dp, vertical = 12.dp),
@@ -438,7 +532,7 @@ internal fun ToysDock(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Destination.entries.forEach { item ->
+                DockDestinations.forEach { item ->
                     val selected = item == destination
                     val interactions = remember { MutableInteractionSource() }
                     Column(
@@ -483,6 +577,8 @@ internal fun ToysDock(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

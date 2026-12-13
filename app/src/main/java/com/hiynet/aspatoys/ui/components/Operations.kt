@@ -18,6 +18,15 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.snap
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.Role
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -356,7 +365,11 @@ fun BoxScope.OperationHost(pillBottomPadding: Dp) {
         visible = operation != null && Operations.collapsed,
         modifier = Modifier
             .align(Alignment.BottomCenter)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
+            // 胶囊不消费 IME insets，避免软键盘弹起时被顶到输入框上方挡路。
+            .windowInsetsPadding(
+                WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+                    .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
+            )
             .padding(start = 24.dp, end = 24.dp, bottom = pillBottomPadding),
         // 不回弹的弹簧（阻尼 1）：从底部升起，跟面板收下去的方向一致。
         enter = if (reducedMotion) fadeIn(snap()) else
@@ -615,7 +628,9 @@ private fun PanelDetails(
     }
 
     Column(
-        modifier = with(shared) { Modifier.fillMaxWidth().frame() },
+        modifier = with(shared) { Modifier.fillMaxWidth().frame() }
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding(),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -959,7 +974,8 @@ private fun LogSection(lines: List<String>, open: Boolean, sweepKey: Int, reduce
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onToggle)
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClick = onToggle)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

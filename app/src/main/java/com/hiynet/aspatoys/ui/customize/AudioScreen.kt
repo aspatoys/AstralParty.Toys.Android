@@ -20,6 +20,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -43,7 +45,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.data.audio.AudioCatalog
@@ -130,7 +135,20 @@ fun AudioScreen(controller: AudioController, tabSelector: (@Composable () -> Uni
                                 PickerField("", listOf("" to "全部角色") + controller.voiceCharacters.map { it to it }, character, { character = it }, Modifier.weight(1f))
                             }
                         }
-                        OutlinedTextField(search, { search = it }, label = { Text("音效名、#编号、角色") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        val focusManager = LocalFocusManager.current
+                        val keyboardController = LocalSoftwareKeyboardController.current
+                        OutlinedTextField(
+                            search,
+                            { search = it },
+                            label = { Text("音效名、#编号、角色") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                            }),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
                 if (rows.isEmpty() && !controller.busy) item { HintText("没有符合条件的音效。", Modifier.padding(vertical = 12.dp)) }

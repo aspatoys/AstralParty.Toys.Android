@@ -35,8 +35,8 @@ import java.util.zip.ZipOutputStream
 /**
  * 导出诊断信息与日志压缩包，供问题排查时通过系统分享发送。
  *
- * 刻意排除玩家模组配置文件（`config.json`）、完整应用列表与游戏二进制大文件，
- * 既保护隐私，也让压缩包体积可控、可直接通过聊天软件发送。
+ * 包含设备环境、Shizuku/Root 状态、加载器与热更缓存诊断、已装模组清单与脱敏后的模组配置，
+ * 以及分离存储的游戏与工具箱 logcat 和加载器运行日志；排除 DLL/资源包二进制与完整已装应用列表。
  */
 object DiagnosticExporter {
 
@@ -45,7 +45,22 @@ object DiagnosticExporter {
     internal const val MaxLogFiles = 20
     internal const val MaxSingleFileBytes = 2 * 1024 * 1024
     internal const val MaxTotalLogBytes = 8 * 1024 * 1024
+    internal const val MaxSingleConfigBytes = 256 * 1024
+    internal const val MaxTotalConfigBytes = 2 * 1024 * 1024
     internal const val MaxLogcatBytes = 512 * 1024
+
+    private val SensitiveJsonStringPattern = Regex(
+        """("([^"\\]*(?:token|auth|secret|password|passwd|cookie|watchcode|adminkey|apikey|api_key|access_key|private_key|privatekey|credential|sessionid|session_id|jwt|sid|key))"\s*:\s*")((?:\\.|[^"\\])*)(")""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val SensitiveKeyValuePattern = Regex(
+        """(?m)^(\s*[A-Za-z0-9_.-]*(?:token|auth|secret|password|passwd|cookie|watchcode|adminkey|apikey|api_key|access_key|private_key|privatekey|credential|sessionid|session_id|jwt|sid)\s*[:=]\s*)(.+)$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val NonSensitiveKeySuffixes = setOf(
+        "hotkey", "shortcutkey", "togglekey", "menukey", "panelkey", "bindingkey",
+        "keybind", "keybinding", "keycode", "displaykey", "langkey", "sortkey",
+    )
 
     data class ExportResult(
         val archive: File,
@@ -100,13 +115,13 @@ object DiagnosticExporter {
             addText("logs/last-operation.txt", operationTranscript)
         }
 
-        // 本进程 logcat（不依赖 Shizuku）。
-        captureLocalAppLogcat()?.let { addText("logs/logcat-app.txt", it) }
+        // Toys 工具箱自身 logcat（本进程日志 + 提权通道下的 Toys/Shizuku 过滤日志，与游戏日志分开存储）。
+        captureToysLogcat(privilegeReady, exec)?.let { addText("logs/logcat-toys.txt", it) }
 
-        // 通过 Shizuku / Root 采集过滤后的系统 Unity/Cesium logcat 与加载器元数据/日志文件。
+        // 通过 Shizuku / Root 采集独立的游戏 Unity/Crash logcat、加载器元数据、已装模组与配置、运行日志。
         var gameLogCount = 0
         if (privilegeReady) {
-            capturePrivilegedLogcat(exec)?.let { addText("logs/logcat-filtered.txt", it) }
+            captureGameLogcat(gamePackage, exec)?.let { addText("logs/logcat-game.txt", it) }
 
             for (relative in listOf(
                 "installed.json",
@@ -118,6 +133,10 @@ object DiagnosticExporter {
                 if (!content.isNullOrBlank()) {
                     addText("loader/$relative", content)
                 }
+            }
+
+            for (item in collectModEntries(loaderRoot, fs)) {
+                entries[item.path] = item.bytes
             }
 
             val logEntries = collectRemoteLogEntries(loaderRoot, fs)
@@ -150,6 +169,121 @@ object DiagnosticExporter {
             if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(chooser)
+    }
+
+    internal fun collectModEntries(
+        loaderRoot: String,
+        fs: LoaderFs,
+        maxSingleBytes: Int = MaxSingleConfigBytes,
+        maxTotalBytes: Int = MaxTotalConfigBytes,
+    ): List<ZipEntryInput> {
+        val base = loaderRoot.trimEnd('/')
+        val summary = StringBuilder()
+        val entries = mutableListOf<ZipEntryInput>()
+        var totalConfigBytes = 0
+
+        fun addConfigText(entryPath: String, rawText: String, redact: Boolean) {
+            if (totalConfigBytes >= maxTotalBytes) return
+            val cleaned = if (redact) redactSensitiveConfig(rawText) else rawText
+            val bytes = cleaned.toByteArray(Charsets.UTF_8)
+            val budget = minOf(maxSingleBytes, maxTotalBytes - totalConfigBytes)
+            if (budget <= 0) return
+            val clipped = clipTail(bytes, budget)
+            totalConfigBytes += clipped.size
+            entries += ZipEntryInput(entryPath, clipped)
+        }
+
+        for ((side, label) in listOf("mods" to "Enabled (mods/)", "disabled_mods" to "Disabled (disabled_mods/)")) {
+            val sideDir = "$base/$side"
+            summary.appendLine("== $label ==")
+
+            val flatFiles = runCatching { fs.listFiles(sideDir) }.getOrDefault(emptyList())
+                .mapNotNull(::sanitizeEntryName)
+                .sorted()
+            if (flatFiles.isNotEmpty()) {
+                summary.appendLine("[flat files]")
+                for (name in flatFiles) {
+                    val size = runCatching { fs.fileSize("$sideDir/$name") }.getOrDefault(0L)
+                    summary.appendLine("  - $name ($size B)")
+                    if (name.endsWith(".json", ignoreCase = true) || name.equals("mod.cfg", ignoreCase = true)) {
+                        runCatching { fs.readText("$sideDir/$name") }.getOrNull()
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { addConfigText("loader/$side/$name", it, redact = name.equals("config.json", true) || name.equals("mod.cfg", true)) }
+                    }
+                }
+            }
+
+            val scans = runCatching { fs.scanSubdirectories(sideDir, "config.json") }
+                .getOrDefault(emptyList())
+                .sortedBy { it.name.lowercase(Locale.ROOT) }
+            if (scans.isEmpty() && flatFiles.isEmpty()) {
+                summary.appendLine("(empty)")
+            }
+            for (scan in scans) {
+                val safeDir = sanitizeEntryName(scan.name) ?: continue
+                val files = scan.files.mapNotNull(::sanitizeEntryName).sorted()
+                val dlls = files.filter { it.endsWith(".dll", ignoreCase = true) }
+                val sidecars = files.filter { it.endsWith(".json", ignoreCase = true) && !it.equals("config.json", ignoreCase = true) }
+                val hasConfig = scan.content != null || files.any { it.equals("config.json", ignoreCase = true) }
+                val hasLegacyCfg = files.any { it.equals("mod.cfg", ignoreCase = true) }
+
+                val sidecarSummary = mutableListOf<String>()
+                for (sidecar in sidecars) {
+                    val text = runCatching { fs.readText("$sideDir/$safeDir/$sidecar") }.getOrNull()
+                    if (!text.isNullOrBlank()) {
+                        addConfigText("loader/$side/$safeDir/$sidecar", text, redact = false)
+                        val ver = Regex("\"version\"\\s*:\\s*\"([^\"]+)\"").find(text)?.groupValues?.get(1)
+                        val sdk = Regex("\"sdkVersion\"\\s*:\\s*\"([^\"]+)\"").find(text)?.groupValues?.get(1)
+                        val desc = listOfNotNull(ver?.let { "v$it" }, sdk?.let { "sdk=$it" }).joinToString(" ")
+                        if (desc.isNotBlank()) sidecarSummary += desc
+                    }
+                }
+
+                val dllSummary = if (dlls.isEmpty()) "no dll" else dlls.joinToString(", ")
+                val meta = if (sidecarSummary.isEmpty()) "" else " [${sidecarSummary.joinToString("; ")}]"
+                val cfgTag = buildList {
+                    if (hasConfig) add("config.json")
+                    if (hasLegacyCfg) add("mod.cfg")
+                }.joinToString("+").ifEmpty { "no config" }
+                summary.appendLine("- $safeDir$meta | dll: $dllSummary | $cfgTag")
+
+                val configContent = scan.content
+                    ?: if (hasConfig) runCatching { fs.readText("$sideDir/$safeDir/config.json") }.getOrNull() else null
+                if (!configContent.isNullOrBlank()) {
+                    addConfigText("loader/$side/$safeDir/config.json", configContent, redact = true)
+                }
+                if (hasLegacyCfg) {
+                    runCatching { fs.readText("$sideDir/$safeDir/mod.cfg") }.getOrNull()
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { addConfigText("loader/$side/$safeDir/mod.cfg", it, redact = true) }
+                }
+            }
+            summary.appendLine()
+        }
+
+        val summaryText = summary.toString().trimEnd()
+        return if (summaryText.isEmpty()) {
+            entries
+        } else {
+            listOf(ZipEntryInput("loader/mods-summary.txt", summaryText.toByteArray(Charsets.UTF_8))) + entries
+        }
+    }
+
+    /** 脱敏模组配置中的凭据/密钥字段，保留常规开关、倍率、热键等全部配置项。 */
+    internal fun redactSensitiveConfig(text: String): String {
+        val jsonRedacted = SensitiveJsonStringPattern.replace(text) { match ->
+            val keyName = match.groupValues[2].lowercase(Locale.ROOT)
+            val isKeyBind = keyName in NonSensitiveKeySuffixes ||
+                (keyName.endsWith("key") && keyName != "key" &&
+                    !keyName.contains("api") && !keyName.contains("admin") &&
+                    !keyName.contains("secret") && !keyName.contains("access") &&
+                    !keyName.contains("private") && !keyName.contains("auth"))
+            if (isKeyBind) match.value
+            else "${match.groupValues[1]}[REDACTED]${match.groupValues[4]}"
+        }
+        return SensitiveKeyValuePattern.replace(jsonRedacted) { match ->
+            "${match.groupValues[1]}[REDACTED]"
+        }
     }
 
     internal fun collectRemoteLogEntries(
@@ -337,6 +471,7 @@ object DiagnosticExporter {
             kv("note", status.note)
         }
         if (privilegeReady) {
+            kv("hasBootHook", runCatching { installer.hasBootHook() }.getOrElse { "error: ${it.message}" })
             kv("hasAssetHooks", runCatching { installer.hasAssetHooks() }.getOrElse { "error: ${it.message}" })
             kv("catalogRuntimeHash", runCatching { LoaderInstaller.resolveCatalogRuntimeHash(gamePackage) }.getOrElse { "error: ${it.message}" } ?: "(unresolved)")
         }
@@ -485,22 +620,68 @@ object DiagnosticExporter {
         sb.appendLine(text.ifEmpty { "(empty)" })
     }
 
-    private fun capturePrivilegedLogcat(exec: (String) -> String): String? {
-        val raw = runCatching {
+    /** 单独抓取游戏侧日志（按 Unity/崩溃标签全缓冲区抓取，不被切回工具箱后的系统 UI 日志挤掉）。 */
+    private fun captureGameLogcat(gamePackage: String, exec: (String) -> String): String? {
+        val escapedPkg = gamePackage.replace(".", "\\.")
+        val unityAndCrash = runCatching {
+            exec("logcat -d -v time -s Unity:* AndroidRuntime:E DEBUG:* libc:F 2>/dev/null | tail -n 1000; true")
+        }.getOrNull()?.trim().orEmpty()
+        val packageAndCesium = runCatching {
             exec(
-                "logcat -d -v time -t 2500 2>/dev/null " +
-                    "| grep -iE 'Unity|Cesium|aspatoys|shizuku|AndroidRuntime|DEBUG|UnauthorizedAccess|FileNotFound|Access.*denied|MissingMethod|TypeLoad' " +
+                "logcat -d -v time 2>/dev/null " +
+                    "| grep -iE '$escapedPkg|Cesium|il2cpp|HybridCLR|UnauthorizedAccess|FileNotFound|Access.*denied|MissingMethod|TypeLoad' " +
+                    "| grep -viE 'com\\.hiynet\\.aspatoys|CesiumLoaderFs|ImeTracker|WindowManagerShell|GoogleInputMethodService' " +
                     "| tail -n 800; true",
             )
-        }.getOrNull()?.trim()
-        if (raw.isNullOrEmpty()) return null
-        return clipTail(raw.toByteArray(Charsets.UTF_8), MaxLogcatBytes).toString(Charsets.UTF_8)
+        }.getOrNull()?.trim().orEmpty()
+        if (unityAndCrash.isEmpty() && packageAndCesium.isEmpty()) return null
+        val combined = buildString {
+            if (unityAndCrash.isNotEmpty()) {
+                appendLine("== Unity & Crash Tags ==")
+                appendLine(unityAndCrash)
+            }
+            if (packageAndCesium.isNotEmpty()) {
+                if (isNotEmpty()) appendLine()
+                appendLine("== Game Package & Cesium Matches ==")
+                appendLine(packageAndCesium)
+            }
+        }.trim()
+        return clipTail(combined.toByteArray(Charsets.UTF_8), MaxLogcatBytes).toString(Charsets.UTF_8)
+    }
+
+    /** 单独抓取工具箱自身日志（本进程 logcat + 提权模式下 Shizuku / CesiumLoaderFs 相关日志）。 */
+    private fun captureToysLogcat(privilegeReady: Boolean, exec: (String) -> String): String? {
+        val local = captureLocalAppLogcat().orEmpty()
+        val privileged = if (!privilegeReady) {
+            ""
+        } else {
+            runCatching {
+                exec(
+                    "logcat -d -v time 2>/dev/null " +
+                        "| grep -iE 'CesiumLoaderFs|com\\.hiynet\\.aspatoys|libaspatoysrt|shizuku' " +
+                        "| tail -n 600; true",
+                )
+            }.getOrNull()?.trim().orEmpty()
+        }
+        if (local.isEmpty() && privileged.isEmpty()) return null
+        val combined = buildString {
+            if (local.isNotEmpty()) {
+                appendLine("== Toys Process Logcat ==")
+                appendLine(local)
+            }
+            if (privileged.isNotEmpty()) {
+                if (isNotEmpty()) appendLine()
+                appendLine("== Toys & Shizuku System Logcat ==")
+                appendLine(privileged)
+            }
+        }.trim()
+        return clipTail(combined.toByteArray(Charsets.UTF_8), MaxLogcatBytes).toString(Charsets.UTF_8)
     }
 
     private fun captureLocalAppLogcat(): String? {
         val pid = android.os.Process.myPid()
         return runCatching {
-            val process = ProcessBuilder("logcat", "-d", "-v", "time", "--pid=$pid", "-t", "500")
+            val process = ProcessBuilder("logcat", "-d", "-v", "time", "--pid=$pid", "-t", "1000")
                 .redirectErrorStream(true)
                 .start()
             val bytes = process.inputStream.use { it.readBytes() }
