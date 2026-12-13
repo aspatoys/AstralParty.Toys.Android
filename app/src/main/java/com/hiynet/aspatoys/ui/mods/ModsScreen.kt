@@ -9,7 +9,6 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
@@ -24,6 +23,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
+import com.hiynet.aspatoys.ui.motion.MotionSprings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
@@ -888,9 +888,8 @@ private fun ModsSearchAndSortBar(
 
 // ============================== 动效：列表离场 / 回弹（demo-04） ==============================
 
-/** demo-04 的 spring(360, 30)：换算成阻尼比约 0.79。 */
-private fun <T> listSpring(visibilityThreshold: T? = null) =
-    spring(dampingRatio = 0.79f, stiffness = 360f, visibilityThreshold = visibilityThreshold)
+/** demo-04 的 spring(360, 30)。 */
+private fun <T> listSpring(visibilityThreshold: T? = null) = MotionSprings.Spec360x30.spec(visibilityThreshold)
 
 /**
  * 列表里的一行。
@@ -1006,9 +1005,8 @@ private enum class ModRunState(val label: String) {
     Disabling("停用中…"),
 }
 
-/** demo-10 的 spring(380, 32)：换算成阻尼比约 0.82。 */
-private fun <T> badgeSpring(visibilityThreshold: T? = null) =
-    spring(dampingRatio = 0.82f, stiffness = 380f, visibilityThreshold = visibilityThreshold)
+/** demo-10 的 spring(380, 32)。 */
+private fun <T> badgeSpring(visibilityThreshold: T? = null) = MotionSprings.Spec380x32.spec(visibilityThreshold)
 
 /**
  * 态变状态徽章：胶囊底色弹簧过渡，文字上下交叉滚动（启用往上翻、停用往下翻），宽度跟着文字伸缩；

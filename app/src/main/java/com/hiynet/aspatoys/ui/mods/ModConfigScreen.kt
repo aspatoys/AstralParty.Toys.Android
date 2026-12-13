@@ -1,6 +1,26 @@
 package com.hiynet.aspatoys.ui.mods
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.unit.IntSize
+import com.hiynet.aspatoys.ui.components.rememberReducedMotion
+import com.hiynet.aspatoys.ui.motion.GlidingSurfaceColumn
+import com.hiynet.aspatoys.ui.motion.MotionExpandable
+import com.hiynet.aspatoys.ui.motion.MotionSprings
+import com.hiynet.aspatoys.ui.motion.rotateOnExpand
+import com.hiynet.aspatoys.ui.motion.shake
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -212,12 +232,11 @@ fun ModConfigScreen(
                     }
                 }
             } else {
-                state.fields.forEach { field ->
-                    ConfigFieldCard(
-                        field = field,
-                        onChange = { token -> controller.updateConfigField(field, token) },
-                    )
-                }
+                ConfigFieldAccordion(
+                    modId = state.modId,
+                    fields = state.fields,
+                    onChange = controller::updateConfigField,
+                )
             }
 
             if (state.uneditable.isNotEmpty()) {
@@ -324,79 +343,194 @@ private fun placeholderEntry(state: ConfigEditorState) = ModEntry(
     displayName = state.title,
 )
 
+/**
+ * 表单字段手风琴（demo-09）：所有字段放在一张卡里，当前展开的那一行身后有一块游走高亮底板，
+ * 换一行展开时底板弹簧滑过去并拉伸到新行的高度。
+ *
+ * 收起的行只露一行说明预览，展开后显示完整说明（四语言 `_comments` 有时很长）。
+ * 点行、或者点进这一行的输入框，都会展开它；默认展开第一个带说明的字段。
+ */
 @Composable
-private fun ConfigFieldCard(field: ConfigField, onChange: (String) -> Unit) {
+private fun ConfigFieldAccordion(
+    modId: String,
+    fields: List<ConfigField>,
+    onChange: (ConfigField, String) -> Unit,
+) {
+    // 只跟模组绑定：字段列表每改一个值都会重新解析出新对象，不能拿它当 key。
+    var openKey by remember(modId) {
+        mutableStateOf(fields.firstOrNull { it.description.isNotBlank() }?.key)
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        GlidingSurfaceColumn(
+            selectedKey = openKey,
+            modifier = Modifier.padding(6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = field.key,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f),
-                )
-                when (field.kind) {
-                    ConfigKind.BOOLEAN -> Switch(
-                        checked = field.token.equals("true", ignoreCase = true),
-                        onCheckedChange = { checked -> onChange(if (checked) "true" else "false") },
-                    )
-
-                    ConfigKind.NUMBER, ConfigKind.TEXT -> {
-                        // 草稿只跟字段名绑定。模型值会随输入实时变化，拿它当 remember 的 key
-                        // 会让每敲一个字都重建草稿（光标跳到末尾、输入被打断）。
-                        var draft by remember(field.key) { mutableStateOf(field.display) }
-                        // 只有外部改动（重新读取、切换模组）才回灌；自己敲进去的值读回来与草稿一致，
-                        // 不会覆盖正在输入的内容。
-                        LaunchedEffect(field.key, field.display) {
-                            if (field.display != draft) draft = field.display
-                        }
-                        OutlinedTextField(
-                            value = draft,
-                            onValueChange = { typed ->
-                                draft = typed
-                                if (field.kind == ConfigKind.NUMBER) {
-                                    if (typed.trim().toDoubleOrNull() != null) onChange(typed.trim())
-                                } else {
-                                    onChange(ModConfigText.quote(typed))
-                                }
-                            },
-                            singleLine = true,
-                            modifier = Modifier.width(140.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = if (field.kind == ConfigKind.NUMBER) KeyboardType.Number else KeyboardType.Text,
-                            ),
-                        )
-                    }
-
-                    ConfigKind.OTHER -> Text(
-                        text = field.token,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            if (field.description.isNotBlank()) {
-                Text(
-                    text = field.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fields.forEach { field ->
+                val open = openKey == field.key
+                ConfigFieldRow(
+                    field = field,
+                    open = open,
+                    onToggle = { openKey = if (open) null else field.key },
+                    onFocused = { openKey = field.key },
+                    onChange = { token -> onChange(field, token) },
+                    modifier = Modifier.highlightAnchor(field.key),
                 )
             }
         }
+    }
+}
+
+/**
+ * 一个配置字段。
+ *
+ * 数字字段敲出不是数字的内容时（demo-02）：输入框横向阻尼抖一下、边框转红，下方弹出红色胶囊
+ * 「需要数字 · 未写入」；改回合法数字后胶囊收起。非法内容本来就不会写进配置（见 onValueChange），
+ * 这里只是把「为什么没生效」说出来。抖动只在「合法 → 非法」那一下触发，继续敲不会一直抖。
+ */
+@Composable
+private fun ConfigFieldRow(
+    field: ConfigField,
+    open: Boolean,
+    onToggle: () -> Unit,
+    onFocused: () -> Unit,
+    onChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    // 草稿只跟字段名绑定。模型值会随输入实时变化，拿它当 remember 的 key
+    // 会让每敲一个字都重建草稿（光标跳到末尾、输入被打断）。
+    var draft by remember(field.key) { mutableStateOf(field.display) }
+    // 只有外部改动（重新读取、切换模组）才回灌；自己敲进去的值读回来与草稿一致，
+    // 不会覆盖正在输入的内容。
+    LaunchedEffect(field.key, field.display) {
+        if (field.display != draft) draft = field.display
+    }
+    val invalid = field.kind == ConfigKind.NUMBER && draft.trim().toDoubleOrNull() == null
+    var shakes by remember(field.key) { mutableIntStateOf(0) }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = field.key,
+                style = MaterialTheme.typography.titleSmall,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f),
+            )
+            when (field.kind) {
+                ConfigKind.BOOLEAN -> Switch(
+                    checked = field.token.equals("true", ignoreCase = true),
+                    onCheckedChange = { checked -> onChange(if (checked) "true" else "false") },
+                )
+
+                ConfigKind.NUMBER, ConfigKind.TEXT -> OutlinedTextField(
+                    value = draft,
+                    onValueChange = { typed ->
+                        val wasValid = draft.trim().toDoubleOrNull() != null
+                        draft = typed
+                        if (field.kind == ConfigKind.NUMBER) {
+                            if (typed.trim().toDoubleOrNull() != null) onChange(typed.trim())
+                            else if (wasValid) shakes++
+                        } else {
+                            onChange(ModConfigText.quote(typed))
+                        }
+                    },
+                    singleLine = true,
+                    isError = invalid,
+                    modifier = Modifier
+                        .width(140.dp)
+                        .shake(shakes)
+                        .onFocusChanged { if (it.isFocused) onFocused() },
+                    shape = RoundedCornerShape(10.dp),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (field.kind == ConfigKind.NUMBER) KeyboardType.Number else KeyboardType.Text,
+                    ),
+                )
+
+                ConfigKind.OTHER -> Text(
+                    text = field.token,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+            if (field.description.isNotBlank()) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_chevron_right),
+                    contentDescription = if (open) "收起说明" else "展开说明",
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .rotateOnExpand(open, degrees = 90f),
+                )
+            }
+        }
+
+        InvalidNumberPill(visible = invalid)
+
+        if (field.description.isNotBlank()) {
+            // 收起时一行预览，展开时完整说明；两块一收一放，高度跟着弹簧过渡。
+            MotionExpandable(expanded = !open) {
+                Text(
+                    text = field.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            MotionExpandable(expanded = open) {
+                Text(
+                    text = field.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 「需要数字 · 未写入」态变胶囊：出现时从 0.84 弹到原大（demo-02 Verified 胶囊的 bouncy 弹簧），
+ * 收起时缩回淡出。减弱动画时直接显隐，颜色文字照常。
+ */
+@Composable
+private fun InvalidNumberPill(visible: Boolean) {
+    val reduced = rememberReducedMotion()
+    AnimatedVisibility(
+        visible = visible,
+        enter = if (reduced) EnterTransition.None else
+            expandVertically(MotionSprings.Smooth.spec(IntSize(1, 1)), expandFrom = Alignment.Top) +
+                scaleIn(MotionSprings.Bouncy.spec(), initialScale = 0.84f, transformOrigin = TransformOrigin(0f, 0.5f)) +
+                fadeIn(MotionSprings.Bouncy.spec()),
+        exit = if (reduced) ExitTransition.None else
+            shrinkVertically(MotionSprings.Smooth.spec(IntSize(1, 1)), shrinkTowards = Alignment.Top) +
+                scaleOut(MotionSprings.Smooth.spec(), targetScale = 0.84f, transformOrigin = TransformOrigin(0f, 0.5f)) +
+                fadeOut(MotionSprings.Smooth.spec()),
+        label = "config-invalid-pill",
+    ) {
+        Pill(
+            text = "需要数字 · 未写入",
+            container = MaterialTheme.colorScheme.errorContainer,
+            content = MaterialTheme.colorScheme.onErrorContainer,
+        )
     }
 }
