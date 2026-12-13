@@ -89,7 +89,7 @@ private fun SchemeList(controller: CharacterController, tabSelector: (@Composabl
         val id = exportId; if (uri != null && id != null) controller.exportScheme(id, uri); exportId = null
     }
     val settings = controller.settings
-    LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    CustomizeLazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { ToysPageHeading("自定义", "把人物换成其他官方皮肤，或用自己的立绘、动画与文案。") }
         item { CustomizeTabRow(tabSelector, controller.busy, controller::refresh) }
         controller.problem?.let { item { CustomizePanel { HintText(it) } } }
@@ -176,7 +176,8 @@ private fun SchemeCard(controller: CharacterController, profile: CharacterSkins.
             Text(scheme?.name?.ifBlank { null } ?: "未命名方案", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (active) Badge("已启用")
         }
-        HintText(listOfNotNull(scheme?.author?.takeIf { it.isNotBlank() }?.let { "作者 $it" }, scheme?.let { "${it.rules.size} 个人物" }, profile.id).joinToString(" · "))
+        if (scheme != null) HintNumber(scheme.author.takeIf { it.isNotBlank() }?.let { "作者 $it · " }.orEmpty(), "${scheme.rules.size}", " 个人物 · ${profile.id}")
+        else HintText(profile.id)
         profile.error?.let { HintText(it, error = true) }
         if (scheme != null && scheme.rules.isNotEmpty()) HintText(scheme.rules.take(6).joinToString("、") { controller.catalog.heroName(it.heroId) } + if (scheme.rules.size > 6) " 等" else "")
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -441,7 +442,7 @@ private fun ImageSlotRow(controller: CharacterController, manifest: CharacterMan
     val path = manifest.images[slot]
     val size = controller.catalog.slotSize(manifest.heroId, manifest.skinItemId, slot)
     Row(Modifier.fillMaxWidth().toysPanel(16).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        AsyncPreview(path?.let { "${manifest.id}|$it" }, Modifier.size(72.dp), "原版") { path?.let { controller.packageImage(manifest.id, it) } }
+        AsyncPreview(path?.let { "${manifest.id}|$it" }, Modifier.size(72.dp), "原版", reveal = true) { path?.let { controller.packageImage(manifest.id, it) } }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(CharacterSkinFormat.slotLabel(slot), style = MaterialTheme.typography.titleSmall)

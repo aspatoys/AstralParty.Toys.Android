@@ -40,6 +40,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.remember
+import com.hiynet.aspatoys.ui.motion.filmReveal
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -69,15 +71,17 @@ fun HomeBackgroundScreen(
     var restoreConfirm by rememberSaveable { mutableStateOf(false) }
     var pendingPickerKind by rememberSaveable { mutableStateOf<String?>(null) }
     var legacyPickerKind by rememberSaveable { mutableStateOf<String?>(null) }
+    // 刚导入了图片：下一张出现在预览里的图要显影（预览位可能是导入后才出现的，见 PreviewImage）。
+    var revealArmed by remember { mutableStateOf(false) }
 
     val imageFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) controller.setImage(uri)
+        if (uri != null) { revealArmed = true; controller.setImage(uri) }
     }
     val videoFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) controller.setVideo(uri)
     }
     val imageGalleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) controller.setImage(uri)
+        if (uri != null) { revealArmed = true; controller.setImage(uri) }
     }
     val videoGalleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) controller.setVideo(uri)
@@ -87,7 +91,7 @@ fun HomeBackgroundScreen(
         val kind = legacyPickerKind
         legacyPickerKind = null
         if (uri != null) {
-            if (kind == "video") controller.setVideo(uri) else controller.setImage(uri)
+            if (kind == "video") controller.setVideo(uri) else { revealArmed = true; controller.setImage(uri) }
         }
     }
 
@@ -111,7 +115,7 @@ fun HomeBackgroundScreen(
     val scheme = MaterialTheme.colorScheme
 
     Column(modifier.fillMaxSize().testTag("homebg.screen")) {
-        LazyColumn(
+        CustomizeLazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -193,7 +197,7 @@ fun HomeBackgroundScreen(
                 }
 
                 item {
-                    StatusCard(status = status)
+                    StatusCard(status = status, revealArmed = revealArmed, onRevealUsed = { revealArmed = false })
                 }
 
                 item {
@@ -388,7 +392,7 @@ fun HomeBackgroundScreen(
 }
 
 @Composable
-private fun StatusCard(status: HomeBackgroundRepository.Status) {
+private fun StatusCard(status: HomeBackgroundRepository.Status, revealArmed: Boolean = false, onRevealUsed: () -> Unit = {}) {
     val scheme = MaterialTheme.colorScheme
     val modeLabel = when (status.mode) {
         "video" -> "视频背景"
@@ -422,23 +426,30 @@ private fun StatusCard(status: HomeBackgroundRepository.Status) {
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                 )
-                PreviewImage(status.imagePreviewFile)
+                PreviewImage(status.imagePreviewFile, revealArmed, onRevealUsed)
             }
         }
     }
 }
 
+/**
+ * 当前主页背景预览。导入新图后，新图先灰度、再自下而上显影成彩色，交界处一条主色扫光线（demo-07 胶片显影）。
+ *
+ * 从视频 / 未设置换成图片时，这个预览是导入完成后才出现的，靠 [revealArmed] 让它出现的第一张图也显影。
+ */
 @Composable
-private fun PreviewImage(file: File?) {
+private fun PreviewImage(file: File?, revealArmed: Boolean, onRevealUsed: () -> Unit) {
     val modified = file?.lastModified()
-    val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, file?.path, modified) {
-        value = withContext(Dispatchers.IO) {
+    val key = file?.let { "${it.path}|$modified" }
+    val loaded by produceState<Pair<String?, androidx.compose.ui.graphics.ImageBitmap?>?>(null, file?.path, modified) {
+        value = key to withContext(Dispatchers.IO) {
             file?.takeIf(File::isFile)?.let {
                 runCatching { BitmapFactory.decodeFile(it.path)?.asImageBitmap() }.getOrNull()
             }
         }
     }
-    val img = bitmap ?: return
+    val film = rememberReplaceReveal(key, loaded?.takeIf { it.second != null }?.first, revealArmed, onRevealUsed)
+    val img = loaded?.second ?: return
     Box(
         Modifier
             .fillMaxWidth()
@@ -450,7 +461,7 @@ private fun PreviewImage(file: File?) {
             bitmap = img,
             contentDescription = "当前主页背景预览",
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().filmReveal({ film.progress }, MaterialTheme.colorScheme.primary),
         )
     }
 }

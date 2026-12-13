@@ -96,6 +96,20 @@ internal class PhoneFonts(private val app: Context) {
         } finally { temp.delete() }
     }
 
+    /**
+     * 删除导入的字体文件（[sources] 为字面 id 里 `#` 前的文件名）。只动工具箱私有目录；
+     * 已应用到游戏的字体在字体模组目录里另有一份按哈希命名的副本，不受影响。
+     */
+    fun deleteImports(sources: Collection<String>) {
+        val editor = importNames.edit()
+        for (source in sources) {
+            val file = File(imports, File(source).name)
+            if (file.parentFile == imports && file.exists()) check(file.delete()) { "删除 ${importNames.getString(source, source)} 失败" }
+            editor.remove(source)
+        }
+        editor.apply()
+    }
+
     companion object {
         private val extensions = setOf("ttf", "ttc", "otf")
         private fun bytes(buffer: ByteBuffer) = buffer.duplicate().order(ByteOrder.BIG_ENDIAN)
