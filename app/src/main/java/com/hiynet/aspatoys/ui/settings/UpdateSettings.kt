@@ -1,11 +1,24 @@
 package com.hiynet.aspatoys.ui.settings
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -16,6 +29,8 @@ import com.hiynet.aspatoys.data.updates.Updates
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
 import com.hiynet.aspatoys.ui.components.EmphasisButton
 import com.hiynet.aspatoys.ui.components.Operations
+import com.hiynet.aspatoys.ui.components.rememberReducedMotion
+import com.hiynet.aspatoys.ui.theme.ToysMotion
 
 @Composable
 fun UpdateAutomation() {
@@ -42,7 +57,7 @@ fun UpdateSettings() {
     var error by remember { mutableStateOf("") }
     Text("软件更新", style = MaterialTheme.typography.titleLarge)
     Text("当前 ${BuildConfig.VERSION_NAME} · ${updates.appRelease?.version?.let { "GitHub 最新 $it" } ?: "尚未检查"}")
-    Text(updates.appStatus)
+    StatusCrossfade(updates.appStatus, LocalTextStyle.current)
     if (updates.appBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(enabled = !updates.appBusy, onClick = { updates.checkApp() }) { Text("检查更新") }
@@ -99,7 +114,7 @@ fun LoaderUpdateCard(onUpdated: () -> Unit, enabled: Boolean = true, actions: @C
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("CesiumLoader", style = MaterialTheme.typography.titleMedium)
             Text("已装 ${updates.installedLoader.ifBlank { "版本未知" }} · ${updates.loaderRelease?.let { "GitHub 最新 ${it.version}" } ?: "尚未检查"}")
-            Text(updates.loaderStatus, style = MaterialTheme.typography.bodySmall)
+            StatusCrossfade(updates.loaderStatus, MaterialTheme.typography.bodySmall)
             if (updates.loaderBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = enabled && !updates.loaderBusy, onClick = { updates.checkLoader() }) { Text("检查 GitHub 最新版") }
@@ -139,3 +154,36 @@ fun LoaderUpdateCard(onUpdated: () -> Unit, enabled: Boolean = true, actions: @C
         )
     }
 }
+
+/**
+ * 更新状态文字的态变过渡（demo-10）：换了一个阶段（检查中 → 最新 / 失败…）时新文字从下方滚入、旧文字上移淡出，
+ * 失败类状态同时渐变成错误色。只有数字在变的进度（下载 37% → 38%）按同一阶段原地更新，不反复滚动。
+ */
+@Composable
+private fun StatusCrossfade(text: String, style: TextStyle) {
+    val reducedMotion = rememberReducedMotion()
+    val scheme = MaterialTheme.colorScheme
+    val color by animateColorAsState(
+        targetValue = if ("失败" in text) scheme.error else scheme.onSurface,
+        animationSpec = tween(ToysMotion.Enter),
+        label = "update-status-tone",
+    )
+    AnimatedContent(
+        targetState = text,
+        contentKey = { it.filterNot(Char::isDigit) },
+        transitionSpec = {
+            if (reducedMotion) {
+                fadeIn(tween(ToysMotion.Fast)).togetherWith(fadeOut(tween(ToysMotion.Fast)))
+            } else {
+                (slideInVertically(StatusSpring) { it / 2 } + fadeIn(tween(ToysMotion.Enter)))
+                    .togetherWith(slideOutVertically(StatusSpring) { -it / 2 } + fadeOut(tween(ToysMotion.Fast)))
+            }.using(SizeTransform(clip = false))
+        },
+        label = "update-status",
+    ) { shown ->
+        Text(shown, style = style, color = color)
+    }
+}
+
+/** 状态文字滚动（demo-10：stiffness 500 / damping 36 / mass 0.72）。 */
+private val StatusSpring = spring(dampingRatio = 0.95f, stiffness = 694f, visibilityThreshold = IntOffset.VisibilityThreshold)

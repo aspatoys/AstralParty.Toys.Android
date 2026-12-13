@@ -7,6 +7,38 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import com.hiynet.aspatoys.ui.components.rememberReducedMotion
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -108,19 +140,25 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     var currentSection by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
+    /** 上次进入过的分区：回到列表时高亮底板停在这里，告诉用户刚从哪儿回来。 */
+    var lastSection by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
     val selectedTheme by rememberThemeMode(settings)
     val context = LocalContext.current
     var accessGranted by remember { mutableStateOf(StorageAccess.hasAccess(context)) }
+    val reducedMotion = rememberReducedMotion()
 
+    // 列表 ↔ 详情双向穿梭（demo-12）：前进时详情从右侧滑入、列表向左让位；返回时反向。
     AnimatedContent(
         targetState = currentSection,
         transitionSpec = {
-            if (targetState != null) {
-                (slideInHorizontally(tween(ToysMotion.Enter)) { it / 5 } + fadeIn(tween(ToysMotion.Enter)))
-                    .togetherWith(slideOutHorizontally(tween(ToysMotion.Exit)) { -it / 6 } + fadeOut(tween(ToysMotion.Fast)))
+            if (reducedMotion) {
+                fadeIn(tween(ToysMotion.Fast)).togetherWith(fadeOut(tween(ToysMotion.Fast)))
+            } else if (targetState != null) {
+                (slideInHorizontally(ShuttleSpring) { it / 4 } + fadeIn(tween(ToysMotion.Enter)))
+                    .togetherWith(slideOutHorizontally(ShuttleSpring) { -it / 6 } + fadeOut(tween(ToysMotion.Fast)))
             } else {
-                (slideInHorizontally(tween(ToysMotion.Enter)) { -it / 6 } + fadeIn(tween(ToysMotion.Enter)))
-                    .togetherWith(slideOutHorizontally(tween(ToysMotion.Exit)) { it / 5 } + fadeOut(tween(ToysMotion.Fast)))
+                (slideInHorizontally(ShuttleSpring) { -it / 6 } + fadeIn(tween(ToysMotion.Enter)))
+                    .togetherWith(slideOutHorizontally(ShuttleSpring) { it / 4 } + fadeOut(tween(ToysMotion.Fast)))
             }
         },
         label = "settings-sections",
@@ -131,7 +169,11 @@ fun SettingsScreen(
                 settings = settings,
                 selectedTheme = selectedTheme,
                 accessGranted = accessGranted,
-                onSelectSection = { currentSection = it },
+                lastSection = lastSection,
+                onSelectSection = {
+                    lastSection = it
+                    currentSection = it
+                },
             )
         } else {
             BackHandler { currentSection = null }
@@ -149,14 +191,26 @@ fun SettingsScreen(
     }
 }
 
-/** 分区列表页。 */
+/**
+ * 分区列表页。
+ *
+ * 列表上叠一块游走高亮底板（demo-09）：按下哪一项，底板就带弹簧滑到哪一项；松手后回到 [lastSection]
+ * （刚从哪个分区回来）。底板只画在上层、不吃触摸，按压缩放和项本身一致。
+ */
 @Composable
 private fun SettingsCategoryList(
     settings: AppSettings,
     selectedTheme: ThemeMode,
     accessGranted: Boolean,
+    lastSection: SettingsSection?,
     onSelectSection: (SettingsSection) -> Unit,
 ) {
+    val reducedMotion = rememberReducedMotion()
+    /** 各项在列表里的纵向位置与高度（px），给底板定位用。 */
+    val itemBounds = remember { mutableStateMapOf<SettingsSection, Pair<Int, Int>>() }
+    var pressedSection by remember { mutableStateOf<SettingsSection?>(null) }
+    val highlighted = pressedSection ?: lastSection
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -166,73 +220,139 @@ private fun SettingsCategoryList(
     ) {
         ToysPageHeading("设置", "选择分类以调整相关配置与选项。")
 
-        SettingsSection.entries.forEach { section ->
-            val interactions = remember { MutableInteractionSource() }
-            val summary = getSectionSummary(section, settings, selectedTheme, accessGranted)
+        Box(Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                SettingsSection.entries.forEach { section ->
+                    val interactions = remember { MutableInteractionSource() }
+                    val pressed by interactions.collectIsPressedAsState()
+                    LaunchedEffect(pressed) {
+                        if (pressed) pressedSection = section
+                        else if (pressedSection == section) pressedSection = null
+                    }
+                    val summary = getSectionSummary(section, settings, selectedTheme, accessGranted)
 
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .toysPressFeedback(interactions)
-                    .clickable(
-                        interactionSource = interactions,
-                        indication = androidx.compose.foundation.LocalIndication.current,
-                        onClick = { onSelectSection(section) },
-                    ),
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.52f)),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Box(
+                    Surface(
                         modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center,
+                            .fillMaxWidth()
+                            .onPlaced { itemBounds[section] = it.positionInParent().y.roundToInt() to it.size.height }
+                            .clip(RoundedCornerShape(18.dp))
+                            .toysPressFeedback(interactions)
+                            .clickable(
+                                interactionSource = interactions,
+                                indication = androidx.compose.foundation.LocalIndication.current,
+                                onClick = { onSelectSection(section) },
+                            ),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.52f)),
                     ) {
-                        Icon(
-                            painter = painterResource(section.iconRes),
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = painterResource(section.iconRes),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(22.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
 
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = section.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = summary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = section.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
 
-                    Icon(
-                        painter = painterResource(R.drawable.ic_chevron_right),
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                    )
+                            Icon(
+                                painter = painterResource(R.drawable.ic_chevron_right),
+                                contentDescription = null,
+                                modifier = Modifier.size(20.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                            )
+                        }
+                    }
                 }
             }
+            GlidingPlate(
+                bounds = highlighted?.let { itemBounds[it] },
+                pressed = pressedSection != null,
+                reducedMotion = reducedMotion,
+            )
         }
 
         Spacer(Modifier.height(16.dp))
     }
+}
+
+/**
+ * 分区列表的游走高亮底板：[bounds] 为目标项的 (top, height) px，为空时淡出。
+ *
+ * 第一次出现直接落位（回到列表时不从顶上飞下来），之后在项间用 demo-09 的面板弹簧滑移并拉伸高度。
+ */
+@Composable
+private fun GlidingPlate(bounds: Pair<Int, Int>?, pressed: Boolean, reducedMotion: Boolean) {
+    val top = remember { Animatable(0f) }
+    val height = remember { Animatable(0f) }
+    var placed by remember { mutableStateOf(false) }
+    val visibility by animateFloatAsState(
+        targetValue = if (bounds != null) 1f else 0f,
+        animationSpec = tween(ToysMotion.Enter),
+        label = "plate-alpha",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && !reducedMotion) 0.97f else 1f,
+        animationSpec = tween(ToysMotion.Fast, easing = ToysMotion.Easing),
+        label = "plate-press",
+    )
+    LaunchedEffect(bounds, reducedMotion) {
+        val (y, h) = bounds ?: return@LaunchedEffect
+        if (!placed || reducedMotion) {
+            top.snapTo(y.toFloat())
+            height.snapTo(h.toFloat())
+            placed = true
+        } else {
+            launch { top.animateTo(y.toFloat(), PlateSpring) }
+            launch { height.animateTo(h.toFloat(), PlateSpring) }
+        }
+    }
+    if (!placed) return
+    val density = LocalDensity.current
+    val shape = RoundedCornerShape(18.dp)
+    val tint = MaterialTheme.colorScheme.primary
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .offset { IntOffset(0, top.value.roundToInt()) }
+            .height(with(density) { height.value.toDp() })
+            .graphicsLayer {
+                alpha = visibility
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .background(tint.copy(alpha = 0.07f))
+            .border(1.5.dp, tint.copy(alpha = 0.5f), shape),
+    )
 }
 
 /** 分区摘要说明。 */
@@ -336,6 +456,7 @@ private fun SettingsDetailView(
             }
 
             Column(modifier = Modifier.weight(1f)) {
+                SettingsBreadcrumb(section = section, onBack = onBack)
                 Text(
                     text = section.title,
                     style = MaterialTheme.typography.titleLarge,
@@ -728,6 +849,133 @@ private fun SettingsDetailView(
     }
 }
 
+/**
+ * 详情页顶部的面包屑「设置 › 分区」（demo-12）。
+ *
+ * 「设置」可点，等同返回；当前分区段进入时从左侧轻推入位，提示层级是往下钻了一层。
+ */
+@Composable
+private fun SettingsBreadcrumb(section: SettingsSection, onBack: () -> Unit) {
+    val reducedMotion = rememberReducedMotion()
+    val entered = remember { MutableTransitionState(reducedMotion) }
+    entered.targetState = true
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = "设置",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable(onClickLabel = "返回设置", onClick = onBack)
+                .padding(horizontal = 2.dp, vertical = 1.dp),
+        )
+        AnimatedVisibility(
+            visibleState = entered,
+            enter = if (reducedMotion) fadeIn(tween(ToysMotion.Fast))
+            else fadeIn(tween(ToysMotion.Enter)) + slideInHorizontally(ShuttleSpring) { -it / 3 },
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_chevron_right),
+                    contentDescription = null,
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                )
+                Text(
+                    text = section.title,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 关于页卡片的指针 / 触摸全息高光（demo-06）。
+ *
+ * 触点下方叠一层随手指移动的主题色径向高光与镜面亮点，卡片向触点方向轻微 3D 倾斜，松手弹回。
+ * 只在 Initial 阶段旁听指针、不消费事件，卡片里的链接行照常可点、页面照常可滚。
+ * 触点只在绘制 / 图层阶段读取，移动时不触发重组（对应原版直接改 CSS 变量的做法）。
+ * 系统关闭动画时不倾斜，只保留高光。
+ */
+@Composable
+private fun Modifier.holographicSheen(shape: Shape): Modifier {
+    val reducedMotion = rememberReducedMotion()
+    val scope = rememberCoroutineScope()
+    val glare = remember { Animatable(0f) }
+    val tiltX = remember { Animatable(0f) }
+    val tiltY = remember { Animatable(0f) }
+    var touch by remember { mutableStateOf(Offset.Unspecified) }
+    val scheme = MaterialTheme.colorScheme
+    val dark = scheme.surface.luminance() < 0.5f
+    val sheenA = scheme.primary.copy(alpha = if (dark) 0.22f else 0.16f)
+    val sheenB = scheme.tertiary.copy(alpha = if (dark) 0.14f else 0.10f)
+    val specular = Color.White.copy(alpha = if (dark) 0.16f else 0.5f)
+    return this
+        .pointerInput(reducedMotion) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull() ?: continue
+                    val mouse = change.type == PointerType.Mouse
+                    val active = when (event.type) {
+                        PointerEventType.Exit -> false
+                        PointerEventType.Release -> mouse
+                        else -> change.pressed || mouse
+                    }
+                    if (active && size.width > 0 && size.height > 0) {
+                        touch = change.position
+                        val nx = (change.position.x / size.width).coerceIn(0f, 1f) - 0.5f
+                        val ny = (change.position.y / size.height).coerceIn(0f, 1f) - 0.5f
+                        scope.launch { glare.animateTo(1f, tween(ToysMotion.Enter)) }
+                        if (!reducedMotion) {
+                            scope.launch { tiltY.animateTo(nx * MaxTiltDegrees * 2, TiltSpring) }
+                            scope.launch { tiltX.animateTo(-ny * MaxTiltDegrees * 2, TiltSpring) }
+                        }
+                    } else if (glare.targetValue != 0f) {
+                        scope.launch { glare.animateTo(0f, tween(ToysMotion.Enter * 2)) }
+                        scope.launch { tiltX.animateTo(0f, TiltSpring) }
+                        scope.launch { tiltY.animateTo(0f, TiltSpring) }
+                    }
+                }
+            }
+        }
+        .graphicsLayer {
+            rotationX = tiltX.value
+            rotationY = tiltY.value
+            cameraDistance = 14f * density
+            this.shape = shape
+            clip = true
+        }
+        .drawWithContent {
+            drawContent()
+            val strength = glare.value
+            val point = touch
+            if (strength <= 0f || !point.isSpecified) return@drawWithContent
+            val reach = maxOf(size.width, size.height)
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(sheenA, sheenB, Color.Transparent),
+                    center = point,
+                    radius = reach * 0.7f,
+                ),
+                alpha = strength,
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(specular, Color.Transparent),
+                    center = point,
+                    radius = reach * 0.22f,
+                ),
+                alpha = strength,
+            )
+        }
+}
+
 /** 开发者联系卡片。 */
 @Composable
 private fun ContributorCard(
@@ -738,7 +986,7 @@ private fun ContributorCard(
     onOpenUrl: (String) -> Unit,
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().holographicSheen(RoundedCornerShape(16.dp)),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
@@ -907,3 +1155,19 @@ private fun LanguageChip(
 }
 
 private const val DefaultHint = MarketClient.DefaultBaseUrl
+
+/** 列表 ↔ 详情穿梭与面包屑的位移弹簧（demo-12：stiffness 520 / damping 36）。 */
+private val ShuttleSpring = spring(
+    dampingRatio = 0.79f,
+    stiffness = 520f,
+    visibilityThreshold = IntOffset.VisibilityThreshold,
+)
+
+/** 游走底板的面板弹簧（demo-09：stiffness 340 / damping 32 / mass 0.95）。 */
+private val PlateSpring = spring(dampingRatio = 0.89f, stiffness = 358f, visibilityThreshold = 0.5f)
+
+/** 全息卡倾斜回弹。 */
+private val TiltSpring = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.01f)
+
+/** 全息卡单侧最大倾斜角（度）。 */
+private const val MaxTiltDegrees = 4f

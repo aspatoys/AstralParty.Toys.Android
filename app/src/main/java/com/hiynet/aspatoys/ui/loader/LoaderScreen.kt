@@ -3,6 +3,45 @@ package com.hiynet.aspatoys.ui.loader
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import com.hiynet.aspatoys.R
+import com.hiynet.aspatoys.ui.components.rememberReducedMotion
+import com.hiynet.aspatoys.ui.theme.ToysMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -401,17 +440,22 @@ fun LoaderScreen(
                             rootSelected -> "Root 不可用"
                             else -> "未授权"
                         },
+                        if (current.shizukuGranted) StatusTone.Good else StatusTone.Bad,
                     )
                     StatusLine("缓存包", current.bundlePath ?: "未找到")
                     StatusLine("缓存包指纹", current.bundleSha256?.take(16) ?: "—")
                     StatusLine("缓存状态", current.cacheState)
-                    StatusLine("载荷", if (current.loaderPayload) "已就位" else "缺失")
-                    StatusLine("加载器", when {
-                        current.injected -> "已启用"
-                        current.supportedVersion && current.loaderPayload -> "已禁用（保留本地文件）"
-                        else -> "未安装或状态未知"
-                    })
-                    StatusLine("原包恢复", if (current.hasBackup) "已校验原包可用" else "无可用恢复来源")
+                    StatusLine("载荷", if (current.loaderPayload) "已就位" else "缺失", if (current.loaderPayload) StatusTone.Good else StatusTone.Bad)
+                    StatusLine(
+                        "加载器",
+                        when {
+                            current.injected -> "已启用"
+                            current.supportedVersion && current.loaderPayload -> "已禁用（保留本地文件）"
+                            else -> "未安装或状态未知"
+                        },
+                        if (current.injected) StatusTone.Good else StatusTone.Neutral,
+                    )
+                    StatusLine("原包恢复", if (current.hasBackup) "已校验原包可用" else "无可用恢复来源", if (current.hasBackup) StatusTone.Good else StatusTone.Neutral)
                     StatusLine(
                         "启动日志",
                         current.latestBootLog ?: if (current.injected) "暂无（重启游戏后生成）" else "—",
@@ -554,6 +598,9 @@ fun LoaderScreen(
 
 }
 
+/** 一次目录读取的结果；列表交叉过渡按 [path] 区分新旧两页，旧页在新结果到来前保持原样。 */
+private data class FolderListing(val path: String, val folders: List<String>, val error: String?)
+
 @Composable
 private fun FolderPackagePickerDialog(
     currentPackage: String,
@@ -563,41 +610,39 @@ private fun FolderPackagePickerDialog(
     onOpenSystemFolder: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val reducedMotion = rememberReducedMotion()
     var currentPath by remember { mutableStateOf(FolderPackageResolver.DefaultDataRoot) }
     var query by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(canBrowseFolders) }
-    var folders by remember { mutableStateOf<List<String>>(emptyList()) }
-    var loadError by remember { mutableStateOf<String?>(null) }
+    var listing by remember { mutableStateOf<FolderListing?>(null) }
 
     LaunchedEffect(currentPath, canBrowseFolders, recognizedPackages) {
         if (!canBrowseFolders) {
-            folders = emptyList()
-            loadError = null
+            listing = null
             loading = false
             return@LaunchedEffect
         }
         loading = true
-        loadError = null
+        val path = currentPath
         val (listed, err) = withContext(Dispatchers.IO) {
             val fs = ShizukuLoaderFs()
-            val dirs = runCatching { fs.listDirectories(currentPath) }.getOrElse { error ->
+            val dirs = runCatching { fs.listDirectories(path) }.getOrElse { error ->
                 return@withContext emptyList<String>() to (error.message ?: "读取文件夹失败")
             }
             val names = dirs.map { it.trimEnd('/').substringAfterLast('/') }
             FolderPackageResolver.sortFolders(names, recognizedPackages) to fs.lastError
         }
-        folders = listed
-        loadError = err
+        listing = FolderListing(path, listed, err)
         loading = false
     }
 
     val trimmed = query.trim()
-    val filtered = remember(folders, trimmed) {
-        if (trimmed.isEmpty()) folders
-        else folders.filter { it.contains(trimmed, ignoreCase = true) }
-    }
     val parent = remember(currentPath) { FolderPackageResolver.parentPath(currentPath) }
     val pathPackage = remember(currentPath) { FolderPackageResolver.fromPath(currentPath) }
+    fun navigate(path: String) {
+        currentPath = path
+        query = ""
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -607,11 +652,11 @@ private fun FolderPackagePickerDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    currentPath,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                FolderBreadcrumb(
+                    path = currentPath,
+                    enabled = canBrowseFolders && !loading,
+                    reducedMotion = reducedMotion,
+                    onNavigate = ::navigate,
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -619,12 +664,7 @@ private fun FolderPackagePickerDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     OutlinedButton(
-                        onClick = {
-                            parent?.let {
-                                currentPath = it
-                                query = ""
-                            }
-                        },
+                        onClick = { parent?.let(::navigate) },
                         enabled = canBrowseFolders && parent != null && !loading,
                     ) { Text("上一级") }
                     OutlinedButton(
@@ -640,96 +680,51 @@ private fun FolderPackagePickerDialog(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                if (loading) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text("正在读取文件夹…", style = MaterialTheme.typography.bodySmall)
-                    }
-                } else if (!canBrowseFolders) {
+                if (!canBrowseFolders) {
                     Text(
                         "未连接 Shizuku / Root，无法直接浏览 /sdcard/Android/data，请先授权或点击上方「系统文件夹」选择 com. 开头的包名目录。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
-                    val errorText = loadError
-                    if (errorText != null && filtered.isEmpty()) {
-                        Text(
-                            "读取目录失败：$errorText",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    } else if (filtered.isEmpty()) {
-                        Text(
-                            if (trimmed.isEmpty()) "当前目录下没有子文件夹，可点「上一级」或「系统文件夹」。"
-                            else "没有匹配 \"$trimmed\" 的文件夹。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        if (errorText != null) {
-                            Text(
-                                errorText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 260.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                    if (loading) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            filtered.forEach { folder ->
-                                val selectable = FolderPackageResolver.isSelectableComFolder(folder)
-                                val recognized = folder in recognizedPackages || AndroidPaths.isGamePackage(folder)
-                                val selected = selectable && folder == currentPackage
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(
-                                            if (selected) MaterialTheme.colorScheme.secondaryContainer
-                                            else MaterialTheme.colorScheme.surfaceContainerLow,
-                                        )
-                                        .clickable {
-                                            if (selectable) {
-                                                onSelect(folder)
-                                            } else {
-                                                currentPath = if (currentPath == "/") "/$folder" else "${currentPath.trimEnd('/')}/$folder"
-                                                query = ""
-                                            }
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        folder,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = if (selected || selectable) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
-                                    )
-                                    Text(
-                                        when {
-                                            recognized -> "已识别 · 选择"
-                                            selectable -> "选择"
-                                            else -> "打开"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = when {
-                                            recognized || selectable -> MaterialTheme.colorScheme.primary
-                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                    )
-                                }
-                            }
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text("正在读取文件夹…", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    // 目录列表交叉过渡（demo-12）：往下钻新页从右滑入，往上走从左滑入；新结果到之前旧页淡着留在原地。
+                    AnimatedContent(
+                        targetState = listing,
+                        contentKey = { it?.path },
+                        transitionSpec = {
+                            if (reducedMotion) {
+                                fadeIn(tween(ToysMotion.Fast)).togetherWith(fadeOut(tween(ToysMotion.Fast)))
+                            } else {
+                                val deeper = (targetState?.path?.length ?: 0) >= (initialState?.path?.length ?: 0)
+                                val sign = if (deeper) 1 else -1
+                                (slideInHorizontally(FolderSpring) { sign * it / 4 } + fadeIn(tween(ToysMotion.Enter)))
+                                    .togetherWith(slideOutHorizontally(FolderSpring) { -sign * it / 5 } + fadeOut(tween(ToysMotion.Fast)))
+                            }.using(SizeTransform(clip = true))
+                        },
+                        label = "folder-listing",
+                        modifier = Modifier.graphicsLayer { alpha = if (loading) 0.55f else 1f },
+                    ) { page ->
+                        if (page != null) {
+                            FolderListPage(
+                                page = page,
+                                query = trimmed,
+                                currentPackage = currentPackage,
+                                recognizedPackages = recognizedPackages,
+                                enabled = !loading,
+                                onSelect = onSelect,
+                                onOpen = { folder ->
+                                    navigate(if (page.path == "/") "/$folder" else "${page.path.trimEnd('/')}/$folder")
+                                },
+                            )
                         }
                     }
                 }
@@ -745,6 +740,271 @@ private fun FolderPackagePickerDialog(
             TextButton(onClick = onDismiss) { Text("取消") }
         },
     )
+}
+
+/** 一页目录内容：筛选后的文件夹行，或空 / 出错提示。 */
+@Composable
+private fun FolderListPage(
+    page: FolderListing,
+    query: String,
+    currentPackage: String,
+    recognizedPackages: Set<String>,
+    enabled: Boolean,
+    onSelect: (String) -> Unit,
+    onOpen: (String) -> Unit,
+) {
+    val filtered = remember(page, query) {
+        if (query.isEmpty()) page.folders
+        else page.folders.filter { it.contains(query, ignoreCase = true) }
+    }
+    val errorText = page.error
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (errorText != null && filtered.isEmpty()) {
+            Text(
+                "读取目录失败：$errorText",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        } else if (filtered.isEmpty()) {
+            Text(
+                if (query.isEmpty()) "当前目录下没有子文件夹，可点「上一级」或「系统文件夹」。"
+                else "没有匹配 \"$query\" 的文件夹。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            if (errorText != null) {
+                Text(
+                    errorText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 260.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                filtered.forEach { folder ->
+                    val selectable = FolderPackageResolver.isSelectableComFolder(folder)
+                    val recognized = folder in recognizedPackages || AndroidPaths.isGamePackage(folder)
+                    val selected = selectable && folder == currentPackage
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (selected) MaterialTheme.colorScheme.secondaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainerLow,
+                            )
+                            .clickable(enabled = enabled) {
+                                if (selectable) onSelect(folder) else onOpen(folder)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            folder,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = if (selected || selectable) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                        )
+                        Text(
+                            when {
+                                recognized -> "已识别 · 选择"
+                                selectable -> "选择"
+                                else -> "打开"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = when {
+                                recognized || selectable -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 面包屑的一段：显示名与它对应的完整路径。 */
+private data class PathCrumb(val name: String, val path: String)
+
+private fun pathCrumbs(path: String): List<PathCrumb> {
+    val parts = path.trim().split('/', '\\').filter { it.isNotEmpty() }
+    val crumbs = mutableListOf(PathCrumb("/", "/"))
+    var acc = ""
+    parts.forEach { part ->
+        acc += "/$part"
+        crumbs += PathCrumb(part, acc)
+    }
+    return crumbs
+}
+
+/**
+ * 目录面包屑（demo-12）：每一段都能点回去；超过 3 段时把中间的祖先收进「···」，
+ * 点开后从按钮左上角以锚定弹簧（0.92 → 1，stiffness 520 / damping 36）弹出浮层，选中即跳转并轻缩消失。
+ */
+@Composable
+private fun FolderBreadcrumb(
+    path: String,
+    enabled: Boolean,
+    reducedMotion: Boolean,
+    onNavigate: (String) -> Unit,
+) {
+    val crumbs = remember(path) { pathCrumbs(path) }
+    val collapsed = crumbs.size > 3
+    val hidden = if (collapsed) crumbs.subList(1, crumbs.size - 2) else emptyList()
+    val shown = if (collapsed) listOf(crumbs.first()) + crumbs.takeLast(2) else crumbs
+    var popoverOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(path) { popoverOpen = false }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        shown.forEachIndexed { index, crumb ->
+            if (index > 0) CrumbSeparator()
+            if (collapsed && index == 1) {
+                Box {
+                    CrumbChip(text = "···", enabled = enabled, emphasized = popoverOpen) { popoverOpen = !popoverOpen }
+                    AnchoredPopover(
+                        open = popoverOpen && enabled,
+                        reducedMotion = reducedMotion,
+                        onDismiss = { popoverOpen = false },
+                    ) {
+                        hidden.forEach { entry ->
+                            Text(
+                                entry.name,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        popoverOpen = false
+                                        onNavigate(entry.path)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                            )
+                        }
+                    }
+                }
+                CrumbSeparator()
+            }
+            val last = index == shown.lastIndex
+            if (last) {
+                Text(
+                    crumb.name,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false).padding(horizontal = 4.dp, vertical = 3.dp),
+                )
+            } else {
+                CrumbChip(text = crumb.name, enabled = enabled) { onNavigate(crumb.path) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CrumbSeparator() {
+    Icon(
+        painter = painterResource(R.drawable.ic_chevron_right),
+        contentDescription = null,
+        modifier = Modifier.size(12.dp),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+    )
+}
+
+@Composable
+private fun CrumbChip(text: String, enabled: Boolean, emphasized: Boolean = false, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        fontFamily = FontFamily.Monospace,
+        color = if (enabled) scheme.primary else scheme.onSurfaceVariant,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (emphasized) scheme.primary.copy(alpha = 0.12f) else Color.Transparent)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 3.dp),
+    )
+}
+
+/**
+ * 挂在锚点（所在 Box）左下方的弹簧浮层。关闭时等退场动画播完才移除弹窗。
+ * 系统关闭动画时只淡入淡出，不缩放不位移。
+ */
+@Composable
+private fun AnchoredPopover(
+    open: Boolean,
+    reducedMotion: Boolean,
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val state = remember { MutableTransitionState(false) }
+    state.targetState = open
+    if (!state.currentState && !state.targetState) return
+    val gap = with(LocalDensity.current) { 4.dp.roundToPx() }
+    Popup(
+        popupPositionProvider = remember(gap) { BelowAnchorStart(gap) },
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = true),
+    ) {
+        AnimatedVisibility(
+            visibleState = state,
+            enter = if (reducedMotion) fadeIn(tween(ToysMotion.Fast))
+            else fadeIn(tween(ToysMotion.Fast)) +
+                scaleIn(PopoverSpring, initialScale = 0.92f, transformOrigin = TransformOrigin(0f, 0f)) +
+                slideInVertically(PopoverOffsetSpring) { -it / 12 },
+            exit = if (reducedMotion) fadeOut(tween(ToysMotion.Fast))
+            else fadeOut(tween(ToysMotion.Fast)) +
+                scaleOut(tween(ToysMotion.Exit), targetScale = 0.94f, transformOrigin = TransformOrigin(0f, 0f)),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                tonalElevation = 3.dp,
+                shadowElevation = 6.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                modifier = Modifier.widthIn(min = 140.dp, max = 260.dp),
+            ) {
+                Column(Modifier.padding(6.dp), content = content)
+            }
+        }
+    }
+}
+
+/** 把弹窗放在锚点正下方、左边对齐（放不下时贴住窗口边缘）。 */
+private class BelowAnchorStart(private val gap: Int) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val x = anchorBounds.left.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+        val below = anchorBounds.bottom + gap
+        val y = if (below + popupContentSize.height <= windowSize.height) below
+        else (anchorBounds.top - gap - popupContentSize.height).coerceAtLeast(0)
+        return IntOffset(x, y)
+    }
 }
 
 /**
@@ -840,15 +1100,56 @@ private fun WorkspaceCard(mods: ModsController, onOpenSettings: () -> Unit) {
     }
 }
 
+/** 状态值的语气：决定值的颜色（就绪 / 缺失 / 中性）。 */
+private enum class StatusTone { Neutral, Good, Bad }
+
+/**
+ * 运行状态的一行。值变化时做颜色 + 文字交叉过渡（demo-10 态变徽章）：
+ * 新值从下方带弹簧滚入、旧值向上淡出；系统关闭动画时只淡入淡出。
+ */
 @Composable
-private fun StatusLine(label: String, value: String) {
+private fun StatusLine(label: String, value: String, tone: StatusTone = StatusTone.Neutral) {
+    val reducedMotion = rememberReducedMotion()
+    val scheme = MaterialTheme.colorScheme
+    val color by animateColorAsState(
+        targetValue = when (tone) {
+            StatusTone.Neutral -> scheme.onSurfaceVariant
+            StatusTone.Good -> scheme.primary
+            StatusTone.Bad -> scheme.error
+        },
+        animationSpec = tween(ToysMotion.Enter),
+        label = "status-tone",
+    )
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
         Text(label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
-        Text(
-            value,
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        AnimatedContent(
+            targetState = value,
+            transitionSpec = {
+                if (reducedMotion) {
+                    fadeIn(tween(ToysMotion.Fast)).togetherWith(fadeOut(tween(ToysMotion.Fast)))
+                } else {
+                    (slideInVertically(StatusSpring) { it / 2 } + fadeIn(tween(ToysMotion.Enter)))
+                        .togetherWith(slideOutVertically(StatusSpring) { -it / 2 } + fadeOut(tween(ToysMotion.Fast)))
+                }.using(SizeTransform(clip = false))
+            },
+            label = "status-value",
+        ) { shown ->
+            Text(
+                shown,
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+                color = color,
+            )
+        }
     }
 }
+
+/** 状态值滚动（demo-10：stiffness 500 / damping 36 / mass 0.72）。 */
+private val StatusSpring = spring(dampingRatio = 0.95f, stiffness = 694f, visibilityThreshold = IntOffset.VisibilityThreshold)
+
+/** 目录列表交叉滑移（demo-12：stiffness 520 / damping 36）。 */
+private val FolderSpring = spring(dampingRatio = 0.79f, stiffness = 520f, visibilityThreshold = IntOffset.VisibilityThreshold)
+
+/** 锚定浮层弹簧（demo-12：stiffness 520 / damping 36）。 */
+private val PopoverSpring = spring<Float>(dampingRatio = 0.79f, stiffness = 520f)
+private val PopoverOffsetSpring = spring(dampingRatio = 0.79f, stiffness = 520f, visibilityThreshold = IntOffset.VisibilityThreshold)
