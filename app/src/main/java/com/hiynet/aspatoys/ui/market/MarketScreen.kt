@@ -57,6 +57,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -80,6 +81,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -112,6 +114,13 @@ import com.hiynet.aspatoys.ui.components.SkeletonLine
 import com.hiynet.aspatoys.ui.components.SkeletonList
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.format.Formats
+import com.hiynet.aspatoys.ui.motion.MotionSprings
+import com.hiynet.aspatoys.ui.motion.RollingNumber
+import com.hiynet.aspatoys.ui.motion.SlidingHighlightBox
+import com.hiynet.aspatoys.ui.motion.SlidingHighlightDefaults
+import com.hiynet.aspatoys.ui.motion.SlidingHighlightScope
+import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
+import com.hiynet.aspatoys.ui.motion.shake
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import com.hiynet.aspatoys.ui.theme.ToysPageHeading
 import com.hiynet.aspatoys.ui.theme.toysPanel
@@ -152,6 +161,13 @@ fun MarketScreen(
     val dockFlights = LocalDockFlights.current
     val enteredAt = remember { SystemClock.uptimeMillis() }
     val landing = controller.landing
+    // 失败抖动同理：等进度面板让开再抖，否则抖在面板下面白抖了。
+    var shownFailure by remember { mutableStateOf<InstallFailure?>(null) }
+    LaunchedEffect(controller.failure) {
+        val failure = controller.failure ?: return@LaunchedEffect
+        snapshotFlow { Operations.current == null || Operations.collapsed }.first { it }
+        shownFailure = failure
+    }
     LaunchedEffect(landing) {
         val signal = landing ?: return@LaunchedEffect
         // 页面不在时完成的安装不补放；减少动画时不飞。
@@ -195,6 +211,7 @@ fun MarketScreen(
             LocalCardMorph provides if (reducedMotion) null else this,
             LocalLiftedCard provides liftedKey,
             LocalCoverAnchors provides coverAnchors,
+            LocalShownFailure provides shownFailure,
         ) {
 
         val currentEmpty = if (controller.mode == MarketController.Mode.RESOURCES) controller.resourceItems.isEmpty() else controller.items.isEmpty()
@@ -215,20 +232,15 @@ fun MarketScreen(
                 )
             }
             item(key = "market-mode") {
-                Row(
+                // demo-05 滑动胶囊分段器：模组 / 资源两个市场之间，胶囊以弹簧滑过去。
+                SlidingPillSegmentedRow(
+                    options = MarketController.Mode.entries,
+                    selected = controller.mode,
+                    onSelect = controller::switchMode,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    MarketController.Mode.entries.forEach { m ->
-                        FilterChip(
-                            selected = controller.mode == m,
-                            onClick = { controller.switchMode(m) },
-                            label = { Text(m.label) },
-                        )
-                    }
-                }
+                ) { m, _ -> Text(m.label, style = MaterialTheme.typography.labelLarge) }
             }
             item(key = "market-search") {
                 MarketSearchBar(controller)
@@ -430,7 +442,7 @@ private fun MarketPager(controller: MarketController) {
             onClick = { controller.goToPage(controller.page - 1) },
             enabled = controller.page > 1 && !controller.loading,
         ) { Text("上一页") }
-        Text(
+        RollingNumber(
             "  第 ${controller.page} / ${controller.pageCount} 页 · 共 ${controller.total} 个  ",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -468,17 +480,13 @@ private fun MarketFilters(controller: MarketController) {
     val activeTags = if (isResources) controller.resourceTags else controller.tags
     Column(modifier = Modifier.fillMaxWidth()) {
         if (isResources) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            ChipStrip(selectedKey = controller.resourceType) {
                 FilterChip(
                     selected = controller.resourceType.isEmpty(),
                     onClick = { controller.updateResourceType("") },
                     label = { Text("全部类型") },
+                    colors = slidingChipColors(),
+                    modifier = Modifier.highlightAnchor(""),
                 )
                 val typeOptions = if (controller.resourceTypes.isNotEmpty()) {
                     controller.resourceTypes.map { it.type to it.displayName.ifBlank { resourceTypeLabel(it.type) } }
@@ -497,41 +505,31 @@ private fun MarketFilters(controller: MarketController) {
                         selected = controller.resourceType == typeKey,
                         onClick = { controller.updateResourceType(typeKey) },
                         label = { Text(label) },
+                        colors = slidingChipColors(),
+                        modifier = Modifier.highlightAnchor(typeKey),
                     )
                 }
             }
             Spacer(Modifier.height(6.dp))
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            SortChip("下载量", MarketController.SortDownloads, controller)
-            SortChip("最近更新", MarketController.SortUpdated, controller)
-            SortChip("名称", MarketController.SortName, controller)
-        }
+        SortSwitch(controller)
         if (activeTags.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+            ChipStrip(selectedKey = controller.tag) {
                 FilterChip(
                     selected = controller.tag.isEmpty(),
                     onClick = { controller.updateTag("") },
                     label = { Text("全部标签") },
+                    colors = slidingChipColors(),
+                    modifier = Modifier.highlightAnchor(""),
                 )
                 activeTags.forEach { tag ->
                     FilterChip(
                         selected = controller.tag == tag,
                         onClick = { controller.updateTag(tag) },
                         label = { Text(tag) },
+                        colors = slidingChipColors(),
+                        modifier = Modifier.highlightAnchor(tag),
                     )
                 }
             }
@@ -539,7 +537,8 @@ private fun MarketFilters(controller: MarketController) {
         val count = if (isResources) controller.resourceTotal else controller.total
         val nonEmpty = if (isResources) controller.resourceItems.isNotEmpty() else controller.items.isNotEmpty()
         if (nonEmpty) {
-            Text(
+            // demo-05 里程表数字：翻页、换筛选后计数按位滚动，文字和单位不动。
+            RollingNumber(
                 if (isResources) "共 $count 个资源" else "共 $count 个模组",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -549,14 +548,56 @@ private fun MarketFilters(controller: MarketController) {
     }
 }
 
+/** 排序：三选一的滑动胶囊分段器（demo-05）。 */
 @Composable
-private fun SortChip(label: String, value: String, controller: MarketController) {
-    FilterChip(
-        selected = controller.sort == value,
-        onClick = { controller.updateSort(value) },
-        label = { Text(label) },
-    )
+private fun SortSwitch(controller: MarketController) {
+    SlidingPillSegmentedRow(
+        options = SortOptions,
+        selected = SortOptions.firstOrNull { it.first == controller.sort } ?: SortOptions.first(),
+        onSelect = { controller.updateSort(it.first) },
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp),
+    ) { option, _ -> Text(option.second, style = MaterialTheme.typography.labelLarge) }
 }
+
+private val SortOptions = listOf(
+    MarketController.SortDownloads to "下载量",
+    MarketController.SortUpdated to "最近更新",
+    MarketController.SortName to "名称",
+)
+
+/**
+ * 可横向滚动的一排筛选 chip，选中底板在 chip 之间以弹簧滑移（demo-05 layoutId 分段器的多选项版）。
+ * 底板容器放在滚动内容里面，滚动时不会慢一帧。
+ */
+@Composable
+private fun ChipStrip(selectedKey: Any?, content: @Composable SlidingHighlightScope.() -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp),
+    ) {
+        SlidingHighlightBox(
+            selectedKey = selectedKey,
+            highlight = {
+                SlidingHighlightDefaults.Pill(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = FilterChipDefaults.shape,
+                    shadowElevation = 0.dp,
+                    height = FilterChipDefaults.Height,
+                )
+            },
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { content() }
+        }
+    }
+}
+
+/** 选中背景交给滑动底板画，chip 自己的选中底色设成透明。 */
+@Composable
+private fun slidingChipColors() = FilterChipDefaults.filterChipColors(selectedContainerColor = Color.Transparent)
 
 @Composable
 private fun MarketRow(
@@ -569,6 +610,7 @@ private fun MarketRow(
     val interactions = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
+            .shake(failureTrigger("mod:${summary.id}"))
             .fillMaxWidth()
             .toysPressFeedback(interactions)
             .toysPanel(14)
@@ -649,7 +691,10 @@ private fun MarketDetailSheet(controller: MarketController, detail: MarketModDet
         } else if (header == null) {
             SkeletonDetail()
         } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.shake(failureTrigger(header.key)),
+            ) {
                 CoverThumb(
                     path = controller.covers[header.coverKey],
                     modifier = Modifier.coverAnchor(header.key).cardMorph(header.key, MorphPart.Cover).size(84.dp),
@@ -699,7 +744,7 @@ private fun MarketDetailSheet(controller: MarketController, detail: MarketModDet
             Spacer(Modifier.height(16.dp))
             HorizontalDivider()
             Spacer(Modifier.height(12.dp))
-            Text("版本", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            VersionHeading(detail.versions.size)
             Spacer(Modifier.height(8.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (detail.versions.isEmpty()) {
@@ -714,6 +759,7 @@ private fun MarketDetailSheet(controller: MarketController, detail: MarketModDet
                         version = version,
                         isLatest = version.version.equals(detail.latestVersion, ignoreCase = true),
                         downloading = controller.download != null,
+                        progress = controller.download?.takeIf { it.modId == detail.id && it.version == version.version },
                         onDownload = { controller.downloadVersion(version) },
                     )
                 }
@@ -757,6 +803,7 @@ private fun VersionRow(
     version: MarketModVersion,
     isLatest: Boolean,
     downloading: Boolean,
+    progress: DownloadState?,
     onDownload: () -> Unit,
 ) {
     Row(
@@ -799,7 +846,7 @@ private fun VersionRow(
         Spacer(Modifier.width(8.dp))
         // 详情里只有最新版是主按钮；旧版本退成线框，一屏不再并排一串实心按钮。
         EmphasisButton(primary = isLatest, onClick = onDownload, enabled = !downloading) {
-            Text(if (isLatest) "下载并安装" else "安装此版本")
+            DownloadButtonLabel(progress, if (isLatest) "下载并安装" else "安装此版本")
         }
     }
 }
@@ -947,7 +994,7 @@ private fun ResourcePager(controller: MarketController) {
             onClick = { controller.refreshResources(controller.resourcePage - 1) },
             enabled = controller.resourcePage > 1 && !controller.loading,
         ) { Text("上一页") }
-        Text(
+        RollingNumber(
             "  第 ${controller.resourcePage} / ${controller.resourcePageCount} 页 · 共 ${controller.resourceTotal} 个  ",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -970,6 +1017,7 @@ private fun ResourceRow(
     val interactions = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
+            .shake(failureTrigger("res:${s.id}"))
             .fillMaxWidth()
             .toysPressFeedback(interactions)
             .toysPanel(14)
@@ -1039,7 +1087,10 @@ private fun ResourceDetailSheet(controller: MarketController, detail: ResourceDe
         } else if (header == null) {
             SkeletonDetail()
         } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.shake(failureTrigger(header.key)),
+            ) {
                 CoverThumb(
                     path = controller.covers[header.coverKey],
                     modifier = Modifier.coverAnchor(header.key).cardMorph(header.key, MorphPart.Cover).size(84.dp),
@@ -1100,7 +1151,7 @@ private fun ResourceDetailSheet(controller: MarketController, detail: ResourceDe
             Spacer(Modifier.height(16.dp))
             HorizontalDivider()
             Spacer(Modifier.height(12.dp))
-            Text("版本", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            VersionHeading(detail.versions.size)
             Spacer(Modifier.height(8.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 detail.versions.forEach { version ->
@@ -1108,6 +1159,7 @@ private fun ResourceDetailSheet(controller: MarketController, detail: ResourceDe
                         version = version,
                         isLatest = version.version.equals(detail.latestVersion, ignoreCase = true),
                         downloading = controller.download != null,
+                        progress = controller.download?.takeIf { it.modId == detail.id && it.version == version.version },
                         onDownload = { controller.downloadResourceVersion(version) },
                     )
                 }
@@ -1147,6 +1199,7 @@ private fun ResourceVersionRow(
     version: ResourceVersion,
     isLatest: Boolean,
     downloading: Boolean,
+    progress: DownloadState?,
     onDownload: () -> Unit,
 ) {
     Row(
@@ -1179,7 +1232,7 @@ private fun ResourceVersionRow(
         }
         Spacer(Modifier.width(8.dp))
         EmphasisButton(primary = isLatest, onClick = onDownload, enabled = !downloading) {
-            Text(if (isLatest) "下载并安装" else "安装此版本")
+            DownloadButtonLabel(progress, if (isLatest) "下载并安装" else "安装此版本")
         }
     }
 }
@@ -1206,11 +1259,9 @@ private val LocalDetailVisibility = compositionLocalOf<AnimatedVisibilityScope?>
 /** 当前被拿起来、正在详情里显示的卡片 [CardHeader.key]；它在列表里的部件暂时让位。 */
 private val LocalLiftedCard = compositionLocalOf<String?> { null }
 
-/** 卡片变形走 demo-06 的 morph 弹簧 spring(440, 35)：阻尼比约 0.83，不过冲太多。 */
+/** 卡片变形走原版 demo-06 的 `spring('morph')`（440/35/m.78，几乎不过冲）。 */
 @OptIn(ExperimentalSharedTransitionApi::class)
-private val CardMorphBounds = BoundsTransform { _, _ ->
-    spring(dampingRatio = 0.83f, stiffness = 440f, visibilityThreshold = Rect.VisibilityThreshold)
-}
+private val CardMorphBounds = BoundsTransform { _, _ -> MotionSprings.Morph.spec(Rect.VisibilityThreshold) }
 
 /**
  * 把封面 / 标题标成卡片 [key] 的共享元素。
@@ -1283,7 +1334,7 @@ private fun DetailLayer(
 
     val enter = when {
         reducedMotion -> fadeIn(snap())
-        wide -> scaleIn(spring(dampingRatio = 0.83f, stiffness = 440f), initialScale = 0.94f) + fadeIn(tween(ToysMotion.Enter))
+        wide -> scaleIn(MotionSprings.Morph.spec(), initialScale = 0.94f) + fadeIn(tween(ToysMotion.Enter))
         else -> slideInVertically(spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow)) { it } +
             fadeIn(tween(ToysMotion.Enter))
     }
@@ -1403,5 +1454,49 @@ private fun Modifier.coverAnchor(key: String): Modifier {
     val anchorKey = if (LocalDetailVisibility.current != null) DetailAnchorPrefix + key else key
     DisposableEffect(anchors, anchorKey) { onDispose { anchors.remove(anchorKey) } }
     return onGloballyPositioned { anchors[anchorKey] = Rect(it.positionInRoot(), it.size.toSize()) }
+}
+
+// ============================== 失败告警抖动（demo-06）与按钮进度（demo-05） ==============================
+
+/** 最近一次（已经可以给用户看的）下载 / 安装失败。 */
+private val LocalShownFailure = compositionLocalOf<InstallFailure?> { null }
+
+/** 卡片 [cardKey] 的抖动触发值：它失败一次就换一个值，[shake] 据此抖一下；别的卡失败不影响它。 */
+@Composable
+private fun failureTrigger(cardKey: String): Long? =
+    LocalShownFailure.current?.takeIf { it.cardKey == cardKey }?.serial
+
+/** 「版本」小标题，后面跟着版本数（里程表数字）。 */
+@Composable
+private fun VersionHeading(count: Int) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("版本", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        if (count > 0) {
+            Spacer(Modifier.width(6.dp))
+            RollingNumber(
+                count.toString(),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/**
+ * 下载按钮的文字：没在下这个版本时是 [idle]；正在下时显示阶段，下载阶段的百分比用里程表数字按位滚动。
+ */
+@Composable
+private fun DownloadButtonLabel(progress: DownloadState?, idle: String) {
+    if (progress == null) {
+        Text(idle)
+        return
+    }
+    val percent = progress.percent
+    if (progress.phase == DownloadState.Phase.DOWNLOAD && percent != null) {
+        Text("下载中 ")
+        RollingNumber("${percent.coerceIn(0, 100)}%")
+    } else {
+        Text(progress.buttonText)
+    }
 }
 

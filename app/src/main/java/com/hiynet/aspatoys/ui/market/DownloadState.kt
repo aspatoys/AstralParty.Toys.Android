@@ -21,6 +21,16 @@ data class DownloadState(
             Phase.INSTALL -> "正在写入加载器…"
         }
 
+    /** 下载按钮上的简短阶段文字（按钮放不下 [phaseText] 那么长）。 */
+    val buttonText: String
+        get() = when (phase) {
+            Phase.PREPARE -> "准备中…"
+            Phase.DOWNLOAD -> "下载中…"
+            Phase.VERIFY -> "校验中…"
+            Phase.INSPECT -> "检查中…"
+            Phase.INSTALL -> "安装中…"
+        }
+
     /** 写加载器时不能中断（shell 命令已经发出去了），界面据此隐藏「取消」。 */
     val cancellable: Boolean get() = phase != Phase.INSTALL
 
