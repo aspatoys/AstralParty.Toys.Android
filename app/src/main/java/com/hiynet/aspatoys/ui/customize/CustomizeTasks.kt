@@ -27,6 +27,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.ui.components.Operations
+import com.hiynet.aspatoys.ui.motion.filmReveal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -164,15 +165,23 @@ class RemoteImageCache(private val dir: File) {
     }
 }
 
-/** 异步加载一张预览图；[load] 在 IO 线程执行，返回本地文件。 */
+/**
+ * 异步加载一张预览图；[load] 在 IO 线程执行，返回本地文件。
+ *
+ * [reveal] 为 true 时，这个预览位换成另一张图后会灰度 → 彩色自下而上显影一次（demo-07）；最初那张直接显示。
+ */
 @Composable
-fun AsyncPreview(key: String?, modifier: Modifier, fallback: String, contentScale: ContentScale = ContentScale.Fit, load: suspend () -> File?) {
-    val bitmap by produceState<ImageBitmap?>(null, key) {
-        value = if (key == null) null else withContext(Dispatchers.IO) { runCatching { load()?.let { RemoteImageCache.decode(it) } }.getOrNull() }
+fun AsyncPreview(key: String?, modifier: Modifier, fallback: String, contentScale: ContentScale = ContentScale.Fit, reveal: Boolean = false, load: suspend () -> File?) {
+    // 连同 key 一起保存，才知道正显示的是哪张图；换 key 加载期间继续显示旧图。
+    val loaded by produceState<Pair<String, ImageBitmap?>?>(null, key) {
+        value = if (key == null) null else key to withContext(Dispatchers.IO) { runCatching { load()?.let { RemoteImageCache.decode(it) } }.getOrNull() }
     }
+    val bitmap = loaded?.second?.takeIf { key != null }
+    val film = rememberReplaceReveal(key, loaded?.takeIf { it.second != null && reveal }?.first)
     Box(modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
         val image = bitmap
-        if (image != null) Image(image, contentDescription = fallback, contentScale = contentScale, modifier = Modifier.fillMaxSize())
+        if (image != null) Image(image, contentDescription = fallback, contentScale = contentScale,
+            modifier = Modifier.fillMaxSize().filmReveal({ film.progress }, MaterialTheme.colorScheme.primary))
         else Text(fallback, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer, textAlign = TextAlign.Center)
     }
 }

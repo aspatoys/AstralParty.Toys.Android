@@ -81,10 +81,11 @@ fun ContentPatcherScreen(
         if (uri != null && pack != null) controller.exportZip(pack, uri)
     }
 
-    LazyColumn(
+    CustomizeLazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
+        skip = 1,
     ) {
         item {
             ToysPageHeading(
@@ -127,7 +128,7 @@ fun ContentPatcherScreen(
                     OutlinedButton(onClick = { controller.refresh() }) { Text("重试") }
                 }
             }
-            return@LazyColumn
+            return@CustomizeLazyColumn
         }
 
         if (controller.assetHooksInstalled == false) {

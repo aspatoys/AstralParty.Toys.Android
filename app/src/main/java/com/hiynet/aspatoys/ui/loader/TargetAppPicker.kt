@@ -36,6 +36,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,6 +53,8 @@ import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.data.apps.InstalledAppRepository
 import com.hiynet.aspatoys.data.apps.TargetApp
 import com.hiynet.aspatoys.data.apps.TargetApps
+import com.hiynet.aspatoys.ui.motion.shake
+import com.hiynet.aspatoys.ui.motion.ErrorCapsule
 import com.hiynet.cesiumloader.core.AndroidPaths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -292,7 +295,11 @@ private fun TargetBadge(text: String, warn: Boolean = false) {
     }
 }
 
-/** 列表里没有（比如还没装出包名、或者被系统的可见性规则挡住）时的最后一条路。 */
+/**
+ * 列表里没有（比如还没装出包名、或者被系统的可见性规则挡住）时的最后一条路。
+ *
+ * 填了内容按钮就可点：包名不合法时不提交，输入框横向抖一下、提示变成红色错误胶囊（demo-02）。
+ */
 @Composable
 private fun ManualPackageDialog(
     initial: String,
@@ -300,6 +307,8 @@ private fun ManualPackageDialog(
     onDismiss: () -> Unit,
 ) {
     var value by remember { mutableStateOf(if (AndroidPaths.isValidPackageName(initial)) initial else "") }
+    var rejected by remember { mutableStateOf(false) }
+    var rejectCount by remember { mutableIntStateOf(0) }
     val trimmed = value.trim()
     val valid = AndroidPaths.isValidPackageName(trimmed)
     AlertDialog(
@@ -309,23 +318,40 @@ private fun ManualPackageDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = value,
-                    onValueChange = { value = it },
+                    onValueChange = {
+                        value = it
+                        rejected = false
+                    },
                     label = { Text("包名") },
                     singleLine = true,
+                    isError = rejected,
                     placeholder = { Text("com.feimo.astralparty") },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().shake(rejectCount),
                 )
-                Text(
-                    if (trimmed.isEmpty()) "例如 com.feimo.astralparty 或某个渠道服的包名。"
-                    else if (valid) "将把加载器装到 $trimmed。"
-                    else "包名要像 com.example.game 这样，不能是本应用自己。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                ErrorCapsule(if (rejected) "包名要像 com.example.game 这样，不能是本应用自己。" else null)
+                if (!rejected) {
+                    Text(
+                        if (trimmed.isEmpty()) "例如 com.feimo.astralparty 或某个渠道服的包名。"
+                        else if (valid) "将把加载器装到 $trimmed。"
+                        else "包名要像 com.example.game 这样，不能是本应用自己。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(trimmed) }, enabled = valid) { Text("使用这个包名") }
+            Button(
+                onClick = {
+                    if (valid) {
+                        onConfirm(trimmed)
+                    } else {
+                        rejected = true
+                        rejectCount++
+                    }
+                },
+                enabled = trimmed.isNotEmpty(),
+            ) { Text("使用这个包名") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )

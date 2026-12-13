@@ -6,24 +6,18 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Spring
-import androidx.compose.ui.unit.Dp
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.snap
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.Surface
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -31,17 +25,25 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -54,28 +56,51 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.data.updates.UpdateProgressListener
 import com.hiynet.aspatoys.ui.format.Formats
+import com.hiynet.aspatoys.ui.motion.MotionEasing
+import com.hiynet.aspatoys.ui.motion.MotionSprings
+import com.hiynet.aspatoys.ui.motion.shimmerSweep
 import com.hiynet.aspatoys.ui.theme.ToysMotion
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 
 /**
@@ -103,7 +128,7 @@ object Operations {
     private const val MaxLogLines = 300
 
     /** 行尾计数「前缀 i / n」。 */
-    private val Counter = Regex("""^(.*?)\s*(\d+)\s*/\s*(\d+)$""")
+    internal val Counter = Regex("""^(.*?)\s*(\d+)\s*/\s*(\d+)$""")
 
     @Stable
     class Operation internal constructor(
@@ -346,22 +371,24 @@ fun BoxScope.OperationHost(pillBottomPadding: Dp) {
     }
 
     if (operation == null || Operations.collapsed) return
-    val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    fun hideThen(action: () -> Unit) {
-        scope.launch { sheetState.hide() }.invokeOnCompletion { action() }
-    }
-    ModalBottomSheet(
-        // 下拉 / 点外面 / 返回：进行中收起成胶囊，结束后等于「完成」。
-        onDismissRequest = { Operations.collapse() },
-        sheetState = sheetState,
-    ) {
-        OperationPanel(
-            operation = operation,
-            reducedMotion = reducedMotion,
-            onCollapse = { hideThen(Operations::collapse) },
-            onClose = { hideThen(Operations::dismiss) },
-        )
+    key(operation) {
+        val scope = rememberCoroutineScope()
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        suspend fun hideThen(action: () -> Unit) {
+            sheetState.hide()
+            if (!sheetState.isVisible && Operations.current === operation) action()
+        }
+        ModalBottomSheet(
+            onDismissRequest = { if (Operations.current === operation) Operations.collapse() },
+            sheetState = sheetState,
+        ) {
+            OperationPanel(
+                operation = operation,
+                reducedMotion = reducedMotion,
+                onCollapse = { scope.launch { hideThen(Operations::collapse) } },
+                onClose = { hideThen(Operations::dismiss) },
+            )
+        }
     }
 }
 
@@ -390,9 +417,7 @@ private fun OperationPill(operation: Operations.Operation, onClick: () -> Unit) 
                         if (fraction != null) CircularProgressIndicator(progress = { fraction }, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                         else CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     }
-                    Operations.Outcome.Succeeded -> GlyphDot("✓", scheme.primary, scheme.onPrimary, size = 22.dp)
-                    Operations.Outcome.Failed -> GlyphDot("!", scheme.error, scheme.onError, size = 22.dp)
-                    Operations.Outcome.Cancelled -> GlyphDot("–", scheme.surfaceVariant, scheme.onSurfaceVariant, size = 22.dp)
+                    else -> OutcomeDot(operation.outcome, size = 22.dp)
                 }
             }
             Column(Modifier.weight(1f)) {
@@ -420,54 +445,190 @@ private fun OperationPill(operation: Operations.Operation, onClick: () -> Unit) 
     }
 }
 
+/** demo-14 的 spring(350, 30, mass 0.95)。 */
+private fun <T> morphSpring() = MotionSprings.CardMorph.spec<T>()
+
+/** 收敛成行之后停多久再把面板收下去：够看清「它变成了一行结果」，又不至于要用户等。 */
+private const val SettleHoldMillis = 900L
+
+/**
+ * 进度面板本体。
+ *
+ * 点「完成」时不直接关（动效库 demo-14）：整块面板原地收敛成一行和 [OperationPill] 同款的结果胶囊——
+ * 状态标记和标题平移缩放到行里，面板外框跟着收窄变矮（spring 350 / 30），停一下再随面板收下去。
+ * 收敛期间点那一行可以反悔、重新展开。下拉 / 点外面关掉的不走这段，用户要的就是马上关。
+ */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun OperationPanel(
     operation: Operations.Operation,
     reducedMotion: Boolean,
     onCollapse: () -> Unit,
-    onClose: () -> Unit,
+    onClose: suspend () -> Unit,
+) {
+    var settling by remember(operation) { mutableStateOf(false) }
+    LaunchedEffect(operation, settling, reducedMotion) {
+        if (!settling) return@LaunchedEffect
+        if (!reducedMotion) delay(SettleHoldMillis)
+        try {
+            onClose()
+        } finally {
+            // 下拉被用户中途打断时恢复详情，允许再次点击完成。
+            settling = false
+        }
+    }
+
+    SharedTransitionLayout {
+        AnimatedContent(
+            targetState = settling && !reducedMotion,
+            transitionSpec = {
+                if (reducedMotion) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    fadeIn(tween(ToysMotion.Enter, delayMillis = 60)) togetherWith fadeOut(tween(ToysMotion.Fast)) using
+                        SizeTransform(clip = false) { _, _ -> morphSpring() }
+                }
+            },
+            contentAlignment = Alignment.BottomCenter,
+            label = "operation.settle",
+        ) { settled ->
+            val shared = PanelShared(this@SharedTransitionLayout, this, reducedMotion)
+            Box(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
+                if (settled) {
+                    SettledRow(operation, shared, onClick = { settling = false })
+                } else {
+                    PanelDetails(
+                        operation = operation,
+                        shared = shared,
+                        reducedMotion = reducedMotion,
+                        onCollapse = onCollapse,
+                        onDone = { settling = true },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 面板两种形态之间共享的元素（外框、状态标记、标题），对应原版的 layoutId / layout="position"。
+ * 减少动画时什么都不挂，直接换形态。
+ */
+@OptIn(ExperimentalSharedTransitionApi::class)
+private class PanelShared(
+    private val transition: SharedTransitionScope,
+    private val visibility: AnimatedVisibilityScope,
+    private val reducedMotion: Boolean,
+) {
+    private val bounds = BoundsTransform { _, _ -> morphSpring() }
+
+    /** 外框：大面板 ⇄ 结果行，尺寸每帧重新量（原版的 layout 盒子收缩）。 */
+    @Composable
+    fun Modifier.frame(): Modifier = if (reducedMotion) this else with(transition) {
+        sharedBounds(
+            rememberSharedContentState("operation.frame"),
+            visibility,
+            boundsTransform = bounds,
+            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+        )
+    }
+
+    /** 状态标记：平移到行首。 */
+    @Composable
+    fun Modifier.glyph(): Modifier = if (reducedMotion) this else with(transition) {
+        sharedElement(rememberSharedContentState("operation.glyph"), visibility, boundsTransform = bounds)
+    }
+
+    /** 标题：平移 + 按高度缩放到行里的小号字。 */
+    @Composable
+    fun Modifier.title(): Modifier = if (reducedMotion) this else with(transition) {
+        sharedBounds(
+            rememberSharedContentState("operation.title"),
+            visibility,
+            enter = fadeIn(snap()),
+            exit = fadeOut(snap()),
+            boundsTransform = bounds,
+            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.FillHeight, Alignment.CenterStart),
+        )
+    }
+}
+
+/** 收敛后的结果行：和收起胶囊同一种材质，标记 + 标题 + 结果一行。 */
+@Composable
+private fun SettledRow(operation: Operations.Operation, shared: PanelShared, onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        modifier = with(shared) { Modifier.fillMaxWidth().frame() },
+        shape = RoundedCornerShape(24.dp),
+        color = scheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(with(shared) { Modifier.glyph() }) { OutcomeDot(operation.outcome) }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    operation.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = with(shared) { Modifier.title() },
+                )
+                Text(
+                    operation.headline,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (operation.outcome == Operations.Outcome.Failed) scheme.error else scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PanelDetails(
+    operation: Operations.Operation,
+    shared: PanelShared,
+    reducedMotion: Boolean,
+    onCollapse: () -> Unit,
+    onDone: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val outcome = operation.outcome
     var logsOpen by remember(operation) { mutableStateOf(false) }
     // 失败时直接把日志展开：用户要看的就是原因。
     LaunchedEffect(outcome) { if (outcome == Operations.Outcome.Failed) logsOpen = true }
+    // 每点一次「复制日志」加一，日志区据此扫一道光；按钮文字短暂变成「已复制」。
+    var copyCount by remember(operation) { mutableIntStateOf(0) }
+    var copied by remember(operation) { mutableStateOf(false) }
+    LaunchedEffect(copyCount) {
+        if (copyCount == 0) return@LaunchedEffect
+        copied = true
+        delay(1_600)
+        copied = false
+    }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
+        modifier = with(shared) { Modifier.fillMaxWidth().frame() },
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutcomeGlyph(outcome, reducedMotion)
+            OutcomeGlyph(outcome, reducedMotion, with(shared) { Modifier.glyph() })
             Text(
                 operation.title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
+                modifier = with(shared) { Modifier.title() },
             )
         }
 
-        // 只在文字真的变了时淡入淡出一次；日志刷得快，动画要短，不然文字会糊成一片。
-        AnimatedContent(
-            targetState = operation.headline,
-            transitionSpec = {
-                if (reducedMotion) EnterTransition.None togetherWith ExitTransition.None
-                else fadeIn(tween(ToysMotion.Fast)) togetherWith fadeOut(tween(ToysMotion.Fast))
-            },
-            label = "operation.headline",
-        ) { text ->
-            Text(
-                text,
-                style = MaterialTheme.typography.bodyMedium,
-                color = when (outcome) {
-                    Operations.Outcome.Failed -> scheme.error
-                    Operations.Outcome.Running -> scheme.onSurfaceVariant
-                    else -> scheme.onSurface
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
+        Headline(operation, reducedMotion)
 
         AnimatedVisibility(visible = outcome == Operations.Outcome.Running, exit = fadeOut(tween(ToysMotion.Exit))) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -484,7 +645,13 @@ private fun OperationPanel(
         }
 
         if (operation.logs.isNotEmpty()) {
-            LogSection(lines = operation.logs, open = logsOpen, reducedMotion = reducedMotion, onToggle = { logsOpen = !logsOpen })
+            LogSection(
+                lines = operation.logs,
+                open = logsOpen,
+                sweepKey = copyCount,
+                reducedMotion = reducedMotion,
+                onToggle = { logsOpen = !logsOpen },
+            )
         }
 
         Row(
@@ -505,19 +672,234 @@ private fun OperationPanel(
                     clipboard?.setPrimaryClip(ClipData.newPlainText(operation.title, operation.transcript()))
                     // Android 13 起系统自己会提示「已复制」，旧版本补一句。
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Toasts.show(context, "日志已复制")
-                }) { Text("复制日志") }
-                Button(onClick = onClose) { Text("完成") }
+                    copyCount++
+                }) {
+                    // 原版 Copy → Copied 的态变：文字换成主色的「已复制」，过一会儿换回来。
+                    AnimatedContent(
+                        targetState = copied,
+                        transitionSpec = {
+                            if (reducedMotion) EnterTransition.None togetherWith ExitTransition.None
+                            else fadeIn(tween(ToysMotion.Fast)) togetherWith fadeOut(tween(ToysMotion.Fast))
+                        },
+                        label = "operation.copy",
+                    ) { done ->
+                        if (done) Text("已复制 ✓", color = scheme.primary) else Text("复制日志")
+                    }
+                }
+                Button(onClick = onDone) { Text("完成") }
             }
         }
     }
 }
 
+/**
+ * 面板里的那一行「现在在做什么 / 结果」。
+ *
+ * 进行中（动效库 demo-13）：新的一行逐词着墨淡入，旧行往上淡出、两行交叉过渡。
+ * 日志刷得很快时节流：每行至少停留 [InkDwellMillis]，期间来的行只保留最新一条（完整的都在详细日志里）。
+ * 同一前缀的计数行（「导入卡面 3 / 20」→「4 / 20」）算同一行，只给变了的词重新着墨，不整行闪。
+ * 结束后的结果说明不着墨，直接交叉过渡。
+ */
+@Composable
+private fun Headline(operation: Operations.Operation, reducedMotion: Boolean) {
+    val scheme = MaterialTheme.colorScheme
+    val outcome = operation.outcome
+    var shown by remember(operation) { mutableStateOf(operation.headline) }
+    LaunchedEffect(operation, reducedMotion) {
+        snapshotFlow { operation.headline }
+            .conflate()
+            .collect { text ->
+                shown = text
+                if (!reducedMotion && operation.running) delay(InkDwellMillis)
+            }
+    }
+
+    AnimatedContent(
+        // 终态与操作按钮同步，不能让最后一条进度占用 260ms 的节流窗口。
+        targetState = if (operation.running) shown else operation.headline,
+        contentKey = ::headlineIdentity,
+        transitionSpec = {
+            if (reducedMotion) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else {
+                // 新行自己逐词着墨，这里不再整体淡入；旧行上移淡出。
+                fadeIn(snap()) togetherWith
+                    (fadeOut(tween(ToysMotion.Enter, easing = ToysMotion.Easing)) +
+                        slideOutVertically(tween(ToysMotion.Enter, easing = ToysMotion.Easing)) { -it / 3 }) using
+                    SizeTransform(clip = false) { _, _ -> spring(dampingRatio = 1f, stiffness = 500f) }
+            }
+        },
+        contentAlignment = Alignment.TopStart,
+        label = "operation.headline",
+    ) { text ->
+        InkLine(
+            text = text,
+            ink = outcome == Operations.Outcome.Running && !reducedMotion,
+            color = when (outcome) {
+                Operations.Outcome.Failed -> scheme.error
+                Operations.Outcome.Running -> scheme.onSurfaceVariant
+                else -> scheme.onSurface
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+/** 计数行按前缀算同一行（见 [Operations.Operation.log]）；其余每行各算一行。 */
+private fun headlineIdentity(text: String): String =
+    Operations.Counter.matchEntire(text)?.let { "counter:" + it.groupValues[1] } ?: text
+
+/** 每行最短停留：一秒最多换四行左右，每行起码能看清前半句着墨。 */
+private const val InkDwellMillis = 260L
+
+/** 相邻两个词的起墨间隔；词很多时压缩，整行的错峰总长不超过 [InkStaggerBudget]。 */
+private const val InkStaggerMillis = 32
+private const val InkStaggerBudget = 320
+
+/** 原版：透明度 220ms 显出，颜色 420ms 从虹彩褪成正文色，曲线 (0.22, 1, 0.36, 1)。 */
+private const val InkFadeMillis = 220
+private const val InkColorMillis = 420
+private val InkEasing = MotionEasing.Standard
+
+/**
+ * 逐词着墨的一行字：每个词按顺序先以主题的三种强调色（tertiary / primary / secondary，对应原版的粉蓝绿虹彩）
+ * 淡入，再在 420ms 内沉淀成正文色 [color]。
+ *
+ * 整行还是一个 [Text]（一份排版、正常折行），只是每帧换一份带逐词颜色的 AnnotatedString；
+ * 全部沉淀后换回纯文本，不再有每帧开销。原版每个词还有 3px 的上浮，这里省掉了——
+ * 逐词位移就得把一行拆成一堆小块排版，中文按字折行会变差。
+ *
+ * 和上一次内容相比，首尾没变的词保持原样，只给中间变了的词着墨。
+ */
+@Composable
+private fun InkLine(text: String, ink: Boolean, color: Color, style: TextStyle, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val tints = remember(scheme) { listOf(scheme.tertiary, scheme.primary, scheme.secondary) }
+    val previous = remember { arrayOf<List<String>>(emptyList()) }
+    val tokens = remember(text) { inkTokens(text) }
+    // 每个词的起墨延迟（毫秒），-1 表示不用着墨。
+    val delays = remember(tokens, ink) { if (ink) inkDelays(previous[0], tokens) else IntArray(tokens.size) { -1 } }
+    SideEffect { previous[0] = tokens }
+
+    val total = delays.maxOrNull()?.takeIf { it >= 0 }?.plus(InkColorMillis) ?: 0
+    var elapsed by remember(tokens, ink) { mutableLongStateOf(0L) }
+    LaunchedEffect(tokens, ink) {
+        if (total == 0) return@LaunchedEffect
+        val start = withFrameMillis { it }
+        while (elapsed < total) withFrameMillis { elapsed = it - start }
+    }
+
+    val content = if (total == 0 || elapsed >= total) {
+        AnnotatedString(text)
+    } else {
+        buildAnnotatedString {
+            tokens.forEachIndexed { i, token ->
+                val delay = delays[i]
+                if (delay < 0) {
+                    append(token)
+                } else {
+                    val t = (elapsed - delay).toFloat()
+                    val alpha = InkEasing.transform((t / InkFadeMillis).coerceIn(0f, 1f))
+                    val settle = InkEasing.transform((t / InkColorMillis).coerceIn(0f, 1f))
+                    val tint = lerp(tints[i % tints.size], color, settle)
+                    withStyle(SpanStyle(color = tint.copy(alpha = tint.alpha * alpha))) { append(token) }
+                }
+            }
+        }
+    }
+    Text(content, style = style, color = color, modifier = modifier)
+}
+
+/** 和上一版比，首尾相同的词不着墨；中间变了的词从 0 开始错峰。 */
+private fun inkDelays(old: List<String>, tokens: List<String>): IntArray {
+    var prefix = 0
+    while (prefix < tokens.size && prefix < old.size && tokens[prefix] == old[prefix]) prefix++
+    var suffix = 0
+    while (suffix < tokens.size - prefix && suffix < old.size - prefix &&
+        tokens[tokens.size - 1 - suffix] == old[old.size - 1 - suffix]
+    ) suffix++
+    val fresh = tokens.size - prefix - suffix
+    val step = if (fresh <= 1) 0 else minOf(InkStaggerMillis, InkStaggerBudget / (fresh - 1))
+    return IntArray(tokens.size) { i -> if (i < prefix || i >= tokens.size - suffix) -1 else (i - prefix) * step }
+}
+
+/**
+ * 把一行拆成着墨用的「词」，拼回去和原文一字不差：
+ * 中日韩文字一字一词；拉丁字母、数字连同中间的 `- . / :` 算一个词（`SHA-256`、`1.2`、`3/20`）；
+ * 空格和句读跟在前一个词后面，开括号跟着后一个词。
+ */
+internal fun inkTokens(text: String): List<String> {
+    val out = ArrayList<String>()
+    val word = StringBuilder()
+    fun flush() {
+        if (word.isNotEmpty()) {
+            out += word.toString()
+            word.setLength(0)
+        }
+    }
+    var inWord = false // 正在拼一个拉丁词
+    var opening = false // 刚放进一个开括号，下一个字跟它连在一起
+    var i = 0
+    while (i < text.length) {
+        val cp = text.codePointAt(i)
+        val type = Character.getType(cp)
+        when {
+            Character.isWhitespace(cp) -> {
+                word.appendCodePoint(cp)
+                inWord = false
+            }
+            type == Character.START_PUNCTUATION.toInt() || type == Character.INITIAL_QUOTE_PUNCTUATION.toInt() -> {
+                if (!opening) flush()
+                word.appendCodePoint(cp)
+                inWord = false
+                opening = true
+            }
+            isInkPunctuation(type) -> {
+                word.appendCodePoint(cp)
+                // 词中间的连字符、小数点、斜杠不断词；跟在汉字或空格后面的标点就粘到前一个词上。
+                if (!inWord) opening = false
+            }
+            isCjk(cp) -> {
+                if (!opening) flush()
+                word.appendCodePoint(cp)
+                inWord = false
+                opening = false
+            }
+            else -> {
+                if (!inWord && !opening) flush()
+                word.appendCodePoint(cp)
+                inWord = true
+                opening = false
+            }
+        }
+        i += Character.charCount(cp)
+    }
+    flush()
+    return out
+}
+
+private fun isInkPunctuation(type: Int): Boolean =
+    type == Character.OTHER_PUNCTUATION.toInt() ||
+        type == Character.END_PUNCTUATION.toInt() ||
+        type == Character.FINAL_QUOTE_PUNCTUATION.toInt() ||
+        type == Character.DASH_PUNCTUATION.toInt() ||
+        type == Character.CONNECTOR_PUNCTUATION.toInt()
+
+private fun isCjk(cp: Int): Boolean = when (Character.UnicodeScript.of(cp)) {
+    Character.UnicodeScript.HAN,
+    Character.UnicodeScript.HIRAGANA,
+    Character.UnicodeScript.KATAKANA,
+    Character.UnicodeScript.HANGUL -> true
+    else -> false
+}
+
 /** 左上角的状态标记：转圈 → 对勾 / 叹号。换状态时只缩放进来一次，不做持续动画。 */
 @Composable
-private fun OutcomeGlyph(outcome: Operations.Outcome, reducedMotion: Boolean) {
-    val scheme = MaterialTheme.colorScheme
+private fun OutcomeGlyph(outcome: Operations.Outcome, reducedMotion: Boolean, modifier: Modifier = Modifier) {
     AnimatedContent(
         targetState = outcome,
+        modifier = modifier,
         transitionSpec = {
             if (reducedMotion) return@AnimatedContent EnterTransition.None togetherWith ExitTransition.None
             (scaleIn(spring(dampingRatio = 1f, stiffness = 600f), initialScale = 0.8f) + fadeIn(tween(ToysMotion.Fast))) togetherWith
@@ -528,11 +910,20 @@ private fun OutcomeGlyph(outcome: Operations.Outcome, reducedMotion: Boolean) {
         Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
             when (state) {
                 Operations.Outcome.Running -> CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
-                Operations.Outcome.Succeeded -> GlyphDot("✓", scheme.primary, scheme.onPrimary)
-                Operations.Outcome.Failed -> GlyphDot("!", scheme.error, scheme.onError)
-                Operations.Outcome.Cancelled -> GlyphDot("–", scheme.surfaceVariant, scheme.onSurfaceVariant)
+                else -> OutcomeDot(state)
             }
         }
+    }
+}
+
+/** 结束状态的圆点：成功 ✓、失败 !、取消 –。 */
+@Composable
+private fun OutcomeDot(outcome: Operations.Outcome, size: Dp = 26.dp) {
+    val scheme = MaterialTheme.colorScheme
+    when (outcome) {
+        Operations.Outcome.Succeeded -> GlyphDot("✓", scheme.primary, scheme.onPrimary, size)
+        Operations.Outcome.Failed -> GlyphDot("!", scheme.error, scheme.onError, size)
+        else -> GlyphDot("–", scheme.surfaceVariant, scheme.onSurfaceVariant, size)
     }
 }
 
@@ -546,14 +937,24 @@ private fun GlyphDot(symbol: String, container: Color, content: Color, size: Dp 
     }
 }
 
+/** demo-03 代码块高度用的 `smooth` 弹簧（420 / 34 / m.8）：展开收起不回弹、但有弹簧的跟手感。 */
+private fun <T> heightSpring() = MotionSprings.Smooth.spec<T>()
+
+/**
+ * 详细日志（动效库 demo-03）：
+ * - 展开 / 收起、展开时新日志把列表撑高，高度都用弹簧连续过渡，不跳；
+ * - 每次「复制日志」（[sweepKey] 加一），整块日志区从左到右掠过一道主色淡光（公共基础件 shimmerSweep），确认复制的就是这些。
+ */
 @Composable
-private fun LogSection(lines: List<String>, open: Boolean, reducedMotion: Boolean, onToggle: () -> Unit) {
+private fun LogSection(lines: List<String>, open: Boolean, sweepKey: Int, reducedMotion: Boolean, onToggle: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(scheme.surfaceContainerHigh),
+            .background(scheme.surfaceContainerHigh)
+            // 减弱动画时 shimmerSweep 自己不扫。
+            .shimmerSweep(sweepKey, shape = RoundedCornerShape(14.dp)),
     ) {
         Row(
             modifier = Modifier
@@ -571,9 +972,9 @@ private fun LogSection(lines: List<String>, open: Boolean, reducedMotion: Boolea
         AnimatedVisibility(
             visible = open,
             enter = if (reducedMotion) EnterTransition.None
-                else expandVertically(tween(ToysMotion.Enter, easing = ToysMotion.Easing)) + fadeIn(tween(ToysMotion.Enter)),
+                else expandVertically(heightSpring(), expandFrom = Alignment.Top) + fadeIn(tween(ToysMotion.Enter)),
             exit = if (reducedMotion) ExitTransition.None
-                else shrinkVertically(tween(ToysMotion.Exit, easing = ToysMotion.Easing)) + fadeOut(tween(ToysMotion.Exit)),
+                else shrinkVertically(heightSpring(), shrinkTowards = Alignment.Top) + fadeOut(tween(ToysMotion.Exit)),
         ) {
             val listState = rememberLazyListState()
             // 新日志进来时跟到最后一行。
@@ -582,6 +983,7 @@ private fun LogSection(lines: List<String>, open: Boolean, reducedMotion: Boolea
                 state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(if (reducedMotion) Modifier else Modifier.animateContentSize(heightSpring()))
                     .heightIn(max = 220.dp)
                     .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),

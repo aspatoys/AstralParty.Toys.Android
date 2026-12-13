@@ -21,6 +21,16 @@ data class DownloadState(
             Phase.INSTALL -> "正在写入加载器…"
         }
 
+    /** 下载按钮上的简短阶段文字（按钮放不下 [phaseText] 那么长）。 */
+    val buttonText: String
+        get() = when (phase) {
+            Phase.PREPARE -> "准备中…"
+            Phase.DOWNLOAD -> "下载中…"
+            Phase.VERIFY -> "校验中…"
+            Phase.INSPECT -> "检查中…"
+            Phase.INSTALL -> "安装中…"
+        }
+
     /** 写加载器时不能中断（shell 命令已经发出去了），界面据此隐藏「取消」。 */
     val cancellable: Boolean get() = phase != Phase.INSTALL
 
@@ -28,3 +38,22 @@ data class DownloadState(
     val fraction: Float?
         get() = percent?.let { it / 100f }
 }
+
+/**
+ * 一次刚完成的安装。只是给界面的动效信号（封面飞进底部导航，demo-15），不参与安装流程。
+ *
+ * [cardKey] 是卡片的共享元素身份（`mod:<id>` / `res:<id>`），[coverKey] 是封面缓存键；
+ * [resource] 为 true 时落到「自定义」（资源包在那里管理），否则落到「模组」。
+ * [at] 用 `SystemClock.uptimeMillis()`，界面据此丢掉页面不在时发生的旧信号。
+ */
+data class InstallLanding(
+    val serial: Long,
+    val cardKey: String,
+    val coverKey: String,
+    val title: String,
+    val resource: Boolean,
+    val at: Long,
+)
+
+/** 一次失败的下载 / 安装：界面据此让对应卡片横向告警抖一下（demo-06）。[serial] 每次递增，连续失败也会再抖。 */
+data class InstallFailure(val serial: Long, val cardKey: String)

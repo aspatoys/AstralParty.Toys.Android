@@ -36,6 +36,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.ui.components.Operations
+import com.hiynet.aspatoys.ui.motion.RollingNumber
+import com.hiynet.aspatoys.ui.motion.ValidatedField
 import com.hiynet.aspatoys.ui.theme.toysPanel
 
 /** 页签行 + 右侧「刷新」：页签横向可滚动，6 个分类在窄屏上也不会挤掉刷新按钮。 */
@@ -111,12 +113,36 @@ fun <T> PickerField(label: String, options: List<Pair<T, String>>, selected: T, 
     }
 }
 
-/** 数字输入：输入非法时保留文本，由调用方在保存时校验。 */
+/**
+ * 数字输入：输入非法时保留文本，由调用方在保存时校验。
+ *
+ * 写不成数字（整数框写成小数也算）时框体横向抖一下，下方弹出错误胶囊；[error] 是调用方的额外校验
+ * （范围、重复…），非空时同样处理。
+ */
 @Composable
-fun NumberField(label: String, value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier, decimal: Boolean = true) {
-    OutlinedTextField(value, onValueChange, modifier = modifier, label = { Text(label) }, singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = if (decimal) KeyboardType.Decimal else KeyboardType.Number),
-        isError = value.isNotBlank() && value.toDoubleOrNull() == null)
+fun NumberField(label: String, value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier, decimal: Boolean = true, error: String? = null) {
+    val malformed = value.isNotBlank() && (if (decimal) value.toDoubleOrNull() == null else value.toIntOrNull() == null)
+    val message = if (malformed) (if (decimal) "请输入数字" else "请输入整数") else error
+    ValidatedField(message, modifier) { fieldModifier ->
+        OutlinedTextField(value, onValueChange, modifier = fieldModifier, label = { Text(label) }, singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = if (decimal) KeyboardType.Decimal else KeyboardType.Number),
+            isError = message != null)
+    }
+}
+
+/**
+ * 带滚动数字的提示行：「[before] 数字 [after]」，数字变化时按位滚动（demo-05 RollingNumber），
+ * 前后文字过长时省略号截断。
+ */
+@Composable
+fun HintNumber(before: String, number: String, after: String, modifier: Modifier = Modifier) {
+    val style = MaterialTheme.typography.bodySmall
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        if (before.isNotEmpty()) Text(before, Modifier.weight(1f, fill = false), style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        RollingNumber(number, style = style, color = color)
+        if (after.isNotEmpty()) Text(after, Modifier.weight(1f, fill = false), style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 /** 对话框里放较长内容时的滚动容器。 */
