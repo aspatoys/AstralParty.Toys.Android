@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.data.skinchance.SkinChanceRepository
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
+import com.hiynet.aspatoys.ui.motion.RollingNumber
 import com.hiynet.aspatoys.ui.theme.ToysPageHeading
 import com.hiynet.aspatoys.ui.theme.toysPanel
 
@@ -70,7 +71,7 @@ private fun SkinList(controller: SkinChanceController, onOpenMarketMod: (String)
     var onlyConfigured by rememberSaveable { mutableStateOf(false) }
     val state = controller.state
     val mod = state?.mod
-    LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    CustomizeLazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { ToysPageHeading("自定义", "按血量自动切换对局左下角自己的立绘。") }
         item { CustomizeTabRow(tabSelector, controller.busy, controller::refresh) }
         controller.problem?.let { item { CustomizePanel { HintText(it) } } }
@@ -120,8 +121,11 @@ private fun StatusPanel(controller: SkinChanceController, state: SkinChanceRepos
     var key by remember(state.root) { mutableStateOf(state.root.editKey) }
     var enabled by remember(state.root) { mutableStateOf(state.root.enabled) }
     CustomizePanel {
-        PanelTitle("战损立绘 ${mod.version.ifBlank { "" }}".trim(),
-            (if (mod.enabled) "已启用（重启游戏后加载）" else "已停用（在 disabled_mods 里）") + " · 已配置 ${state.configuredCount} / ${state.skins.size} 张皮肤")
+        Column {
+            PanelTitle("战损立绘 ${mod.version.ifBlank { "" }}".trim())
+            HintText(if (mod.enabled) "已启用（重启游戏后加载）" else "已停用（在 disabled_mods 里）")
+            HintNumber("已配置 ", "${state.configuredCount} / ${state.skins.size}", " 张皮肤")
+        }
         if (!state.compatible) HintText("当前模组版本过旧（需要 1.2.0 及以上的「每张皮肤一个 config.json」结构），请到市场更新。", error = true)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { controller.setModEnabled(!mod.enabled) }, enabled = !controller.busy) { Text(if (mod.enabled) "停用模组" else "启用模组") }
@@ -136,7 +140,8 @@ private fun StatusPanel(controller: SkinChanceController, state: SkinChanceRepos
             Switch(hide, { hide = it })
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            NumberField("热重载间隔（秒，1~60）", reload, { reload = it }, Modifier.weight(1f), decimal = false)
+            NumberField("热重载间隔（秒，1~60）", reload, { reload = it }, Modifier.weight(1f), decimal = false,
+                error = reload.toIntOrNull()?.takeIf { it !in 1..60 }?.let { "范围 1~60" })
             OutlinedTextField(key, { key = it }, label = { Text("局内编辑键") }, singleLine = true, modifier = Modifier.weight(1f))
         }
         HintText("局内编辑键是 Unity 键名（如 F12），手机上一般用不到；写 None 停用。")
@@ -231,7 +236,12 @@ private fun SkinEditor(controller: SkinChanceController, skin: SkinChanceReposit
         AlertDialog(onDismissRequest = { addOpen = false }, title = { Text("添加血量档位") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 HintText("这一档管的血量上限（1~100，不能和已有档位重复）。添加后为它选一张图。")
-                NumberField("血量上限 %", hp, { hp = it }, decimal = false)
+                NumberField("血量上限 %", hp, { hp = it }, decimal = false, error = when {
+                    value == null -> null
+                    value !in 1..100 -> "范围 1~100"
+                    skin.stages.any { it.hpPercent == value } -> "已有 $value% 档位"
+                    else -> null
+                })
             }
         }, confirmButton = { TextButton(onClick = { addOpen = false; controller.addStage(value!!) }, enabled = valid) { Text("添加") } },
             dismissButton = { TextButton(onClick = { addOpen = false }) { Text("取消") } })
@@ -257,11 +267,11 @@ private fun StageCard(controller: SkinChanceController, skin: SkinChanceReposito
     CustomizePanel {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             val fallback = when { stage.isOriginal -> "游戏原图"; !stage.hasImage -> "缺图"; else -> "加载中" }
-            AsyncPreview(if (stage.hasImage) "${skin.folder}|${stage.image}" else null, Modifier.size(width = 96.dp, height = 140.dp), fallback) {
+            AsyncPreview(if (stage.hasImage) "${skin.folder}|${stage.image}" else null, Modifier.size(width = 96.dp, height = 140.dp), fallback, reveal = true) {
                 controller.previewFile(skin, stage.image)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("血量 ≤ ${stage.hpPercent}%", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                RollingNumber("血量 ≤ ${stage.hpPercent}%", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
                 HintText(when {
                     stage.isOriginal -> "使用游戏原图"
                     !stage.hasImage -> "配置指向的图片不存在：${stage.image}"
@@ -275,7 +285,8 @@ private fun StageCard(controller: SkinChanceController, skin: SkinChanceReposito
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            NumberField("血量上限 %", hp, { hp = it }, Modifier.weight(1f), decimal = false)
+            NumberField("血量上限 %", hp, { hp = it }, Modifier.weight(1f), decimal = false,
+                error = hp.toIntOrNull()?.takeIf { it !in 1..100 }?.let { "范围 1~100" })
             NumberField("缩放", scale, { scale = it }, Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

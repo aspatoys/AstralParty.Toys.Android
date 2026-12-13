@@ -1,5 +1,18 @@
 package com.hiynet.aspatoys.ui.settings
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.draw.clip
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,7 +28,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -26,6 +41,12 @@ import com.hiynet.aspatoys.data.updates.Updates
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
 import com.hiynet.aspatoys.ui.components.EmphasisButton
 import com.hiynet.aspatoys.ui.components.Operations
+import com.hiynet.aspatoys.ui.components.rememberReducedMotion
+import com.hiynet.aspatoys.ui.theme.ToysMotion
+import com.hiynet.aspatoys.ui.motion.MotionSprings
+import com.hiynet.aspatoys.ui.motion.ErrorCapsule
+import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
+import com.hiynet.aspatoys.ui.motion.shake
 
 @Composable
 fun UpdateAutomation() {
@@ -52,9 +73,10 @@ fun UpdateSettings() {
     val keyboardController = LocalSoftwareKeyboardController.current
     var custom by remember { mutableStateOf(updates.customMirror) }
     var error by remember { mutableStateOf("") }
+    var errorCount by remember { mutableIntStateOf(0) }
     Text("软件更新", style = MaterialTheme.typography.titleLarge)
     Text("当前 ${BuildConfig.VERSION_NAME} · ${updates.appRelease?.version?.let { "GitHub 最新 $it" } ?: "尚未检查"}")
-    Text(updates.appStatus)
+    StatusCrossfade(updates.appStatus, LocalTextStyle.current)
     if (updates.appBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(enabled = !updates.appBusy, onClick = { updates.checkApp() }) { Text("检查更新") }
@@ -79,29 +101,46 @@ fun UpdateSettings() {
     HorizontalDivider()
     Text("GitHub 下载源", style = MaterialTheme.typography.titleMedium)
     Text("与 Win 版相同的镜像选项，供软件和加载器更新共用。")
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("direct" to "GitHub 直连", "gh-proxy" to "gh-proxy.com", "ghfast" to "ghfast.top").forEach { (type, label) ->
-            FilterChip(selected = updates.mirrorType == type, enabled = !updates.appBusy && !updates.loaderBusy, onClick = { updates.mirror(type, custom) }, label = { Text(label) })
+    // 三个预设镜像改成滑动胶囊分段器（demo-05）；用自定义镜像时三项都不选中，胶囊淡出。
+    val mirrors = listOf("direct" to "GitHub 直连", "gh-proxy" to "gh-proxy.com", "ghfast" to "ghfast.top")
+    SlidingPillSegmentedRow(
+        options = mirrors.map { it.first },
+        selected = updates.mirrorType,
+        onSelect = { type -> updates.mirror(type, updates.customMirror); error = "" },
+        enabled = !updates.appBusy && !updates.loaderBusy,
+        equalWidth = false,
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+    ) { type, _ ->
+        Text(mirrors.first { it.first == type }.second, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+    }
+    val applyCustomMirror: () -> Unit = {
+        runCatching {
+            require(validServerPrefix(custom, mirror = true)) { "请输入 HTTPS 镜像前缀，不含账号、查询参数或片段。" }
+            updates.mirror("custom", custom)
+        }.onSuccess { error = "" }.onFailure {
+            error = it.message.orEmpty().ifEmpty { "镜像地址无效。" }
+            errorCount++
         }
     }
     OutlinedTextField(
         custom,
-        { custom = it },
+        { custom = it; error = "" },
         label = { Text("自定义 HTTPS 镜像前缀") },
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().shake(errorCount),
         singleLine = true,
+        isError = error.isNotEmpty(),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = {
-            runCatching { updates.mirror("custom", custom) }.onSuccess { error = "" }.onFailure { error = it.message.orEmpty() }
+            applyCustomMirror()
             focusManager.clearFocus()
             keyboardController?.hide()
         }),
         enabled = !updates.appBusy && !updates.loaderBusy,
     )
-    OutlinedButton(enabled = !updates.appBusy && !updates.loaderBusy, onClick = {
-        runCatching { updates.mirror("custom", custom) }.onSuccess { error = "" }.onFailure { error = it.message.orEmpty() }
-    }) { Text("使用自定义镜像") }
-    if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+    ErrorCapsule(error.ifEmpty { null })
+    OutlinedButton(enabled = !updates.appBusy && !updates.loaderBusy, onClick = applyCustomMirror) {
+        Text("使用自定义镜像")
+    }
 }
 
 @Composable
@@ -132,7 +171,7 @@ fun LoaderUpdateCard(onUpdated: () -> Unit, enabled: Boolean = true, actions: @C
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("CesiumLoader", style = MaterialTheme.typography.titleMedium)
             Text("已装 ${updates.installedLoader.ifBlank { "版本未知" }} · ${updates.loaderRelease?.let { "GitHub 最新 ${it.version}" } ?: "尚未检查"}")
-            Text(updates.loaderStatus, style = MaterialTheme.typography.bodySmall)
+            StatusCrossfade(updates.loaderStatus, MaterialTheme.typography.bodySmall)
             if (updates.loaderBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(enabled = enabled && !updates.loaderBusy, onClick = { updates.checkLoader() }) { Text("检查 GitHub 最新版") }
@@ -172,3 +211,36 @@ fun LoaderUpdateCard(onUpdated: () -> Unit, enabled: Boolean = true, actions: @C
         )
     }
 }
+
+/**
+ * 更新状态文字的态变过渡（demo-10）：换了一个阶段（检查中 → 最新 / 失败…）时新文字从下方滚入、旧文字上移淡出，
+ * 失败类状态同时渐变成错误色。只有数字在变的进度（下载 37% → 38%）按同一阶段原地更新，不反复滚动。
+ */
+@Composable
+private fun StatusCrossfade(text: String, style: TextStyle) {
+    val reducedMotion = rememberReducedMotion()
+    val scheme = MaterialTheme.colorScheme
+    val color by animateColorAsState(
+        targetValue = if ("失败" in text) scheme.error else scheme.onSurface,
+        animationSpec = tween(ToysMotion.Enter),
+        label = "update-status-tone",
+    )
+    AnimatedContent(
+        targetState = text,
+        contentKey = { it.filterNot(Char::isDigit) },
+        transitionSpec = {
+            if (reducedMotion) {
+                fadeIn(tween(ToysMotion.Fast)).togetherWith(fadeOut(tween(ToysMotion.Fast)))
+            } else {
+                (slideInVertically(StatusSpring) { it / 2 } + fadeIn(tween(ToysMotion.Enter)))
+                    .togetherWith(slideOutVertically(StatusSpring) { -it / 2 } + fadeOut(tween(ToysMotion.Fast)))
+            }.using(SizeTransform(clip = false))
+        },
+        label = "update-status",
+    ) { shown ->
+        Text(shown, style = style, color = color)
+    }
+}
+
+/** 状态文字滚动（demo-10 月份滚轮：500 / 36 / m.72）。 */
+private val StatusSpring = MotionSprings.Digit.spec(IntOffset.VisibilityThreshold)

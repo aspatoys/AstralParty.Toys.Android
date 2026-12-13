@@ -2,14 +2,62 @@ package com.hiynet.aspatoys.ui.components
 
 import android.os.Build
 import android.view.accessibility.AccessibilityManager
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.AnimationVector
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.TwoWayConverter
+import androidx.compose.animation.core.VectorizedFiniteAnimationSpec
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import com.hiynet.aspatoys.ui.motion.MotionSprings
+import com.hiynet.aspatoys.ui.theme.ToysMotion
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
@@ -73,7 +121,17 @@ object Snackbars {
     }
 }
 
-/** 挂在 App 外壳上；竖屏放在悬浮导航栏上方，横屏放在内容区底部。 */
+/**
+ * 挂在 App 外壳上；竖屏放在悬浮导航栏上方，横屏放在内容区底部。
+ *
+ * 画成深色的悬浮撤销条（动效库 demo-04）：
+ * - 出现时从下方弹入（spring 360 / 30，带一点点回弹），新提示替换旧的时旧条往下沉、新条顶上来；
+ * - 带操作（例如「撤销」）时，右侧是一颗醒目的实心胶囊按钮；
+ * - 点了「撤销」后，条里的元素从左到右错峰 38ms 回弹收起，再整条退场——
+ *   和「到点自己消失」区分开，用户能看出撤销确实生效了。
+ *
+ * 颜色取主题的反色表面（inverseSurface），浅色主题下是深条，深色主题下是浅条，始终和背景拉开对比。
+ */
 @Composable
 fun ToysSnackbarHost(modifier: Modifier = Modifier) {
     val context = LocalContext.current
@@ -82,5 +140,158 @@ fun ToysSnackbarHost(modifier: Modifier = Modifier) {
         Snackbars.bindAccessibilityManager(manager)
         onDispose { Snackbars.bindAccessibilityManager(null) }
     }
-    SnackbarHost(hostState = Snackbars.host, modifier = modifier)
+    val reducedMotion = rememberReducedMotion()
+    // 被「撤销」收起的那一条：它退场时走错峰收起，而不是普通的下沉。
+    var undone by remember { mutableStateOf<SnackbarData?>(null) }
+
+    AnimatedContent(
+        targetState = Snackbars.host.currentSnackbarData,
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        contentAlignment = Alignment.BottomCenter,
+        transitionSpec = {
+            if (reducedMotion) {
+                fadeIn(snap()) togetherWith fadeOut(snap())
+            } else {
+                val enter = if (targetState == null) EnterTransition.None else
+                    slideInVertically(UndoBarSpring()) { it / 2 + it } +
+                        scaleIn(UndoBarSpring(), initialScale = 0.94f, transformOrigin = TransformOrigin(0.5f, 1f)) +
+                        fadeIn(tween(ToysMotion.Enter))
+                val exit = when {
+                    initialState == null -> ExitTransition.None
+                    // 撤销：内部元素先错峰收起，整条稍后再缩走（等子元素的动画跑完）。
+                    initialState === undone ->
+                        scaleOut(Delayed(UndoStagger * 3, tween(ToysMotion.Exit)), targetScale = 0.92f) +
+                            fadeOut(Delayed(UndoStagger * 3, tween(ToysMotion.Exit)))
+                    else ->
+                        slideOutVertically(spring(dampingRatio = 1f, stiffness = 700f)) { it } +
+                            fadeOut(tween(ToysMotion.Exit))
+                }
+                enter togetherWith exit using SizeTransform(clip = false)
+            }
+        },
+        label = "snackbar",
+    ) { data ->
+        if (data == null) {
+            Box(Modifier.fillMaxWidth())
+        } else {
+            UndoBar(
+                data = data,
+                reducedMotion = reducedMotion,
+                onAction = {
+                    undone = data
+                    data.performAction()
+                },
+            )
+        }
+    }
+}
+
+/** 撤销逐项错峰的间隔（原版 38ms）。 */
+private const val UndoStagger = 38
+
+/** demo-04 的 spring(360, 30)：阻尼比 ≈ 0.79，进场能看到一点点回弹。 */
+private fun <T> UndoBarSpring() = MotionSprings.Spec360x30.spec<T>()
+
+@Composable
+private fun AnimatedVisibilityScope.UndoBar(data: SnackbarData, reducedMotion: Boolean, onAction: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val visuals = data.visuals
+    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.BottomCenter) {
+        Surface(
+            modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            color = scheme.inverseSurface,
+            contentColor = scheme.inverseOnSurface,
+            shadowElevation = 8.dp,
+        ) {
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 54.dp)
+                    .padding(start = 18.dp, end = if (visuals.actionLabel != null) 8.dp else 18.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    visuals.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.inverseOnSurface,
+                    maxLines = 3,
+                    modifier = Modifier
+                        .weight(1f)
+                        .then(staggered(index = 0, reducedMotion = reducedMotion)),
+                )
+                visuals.actionLabel?.let { label ->
+                    // 按下时轻轻缩一下（原版 whileTap scale 0.94）。
+                    val interaction = remember { MutableInteractionSource() }
+                    val pressed by interaction.collectIsPressedAsState()
+                    val pressScale by animateFloatAsState(
+                        targetValue = if (pressed && !reducedMotion) 0.94f else 1f,
+                        animationSpec = UndoBarSpring(),
+                        label = "snackbar.press",
+                    )
+                    Surface(
+                        onClick = onAction,
+                        modifier = staggered(index = 1, reducedMotion = reducedMotion)
+                            .graphicsLayer { scaleX = pressScale; scaleY = pressScale },
+                        interactionSource = interaction,
+                        shape = RoundedCornerShape(50),
+                        // 实心反色主色胶囊：在深条上最醒目的那一个点。
+                        color = scheme.inversePrimary,
+                        contentColor = scheme.inverseSurface,
+                    ) {
+                        Text(
+                            "↶ $label",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 条里的第 [index] 个元素：进场跟着整条一起弹进来；
+ * 退场时按序号错峰 38ms，先轻微上抬缩小再淡出（「回弹收起」）。
+ * 普通退场时整条往下沉、这些元素的退场看不出来；撤销时整条延后缩走，错峰才露出来。
+ */
+private fun AnimatedVisibilityScope.staggered(index: Int, reducedMotion: Boolean): Modifier {
+    if (reducedMotion) return Modifier
+    val delay = index * UndoStagger
+    return Modifier.animateEnterExit(
+        enter = fadeIn(Delayed(40 + delay, tween(ToysMotion.Enter))),
+        exit = slideOutVertically(Delayed(delay, UndoBarSpring<IntOffset>())) { -it / 3 } +
+            scaleOut(Delayed(delay, UndoBarSpring()), targetScale = 0.86f) +
+            fadeOut(Delayed(delay, tween(ToysMotion.Exit))),
+        label = "snackbar.item$index",
+    )
+}
+
+/**
+ * 给任意动画规格加一段起始延迟。Compose 的 [spring] 本身不能设延迟，
+ * 错峰回弹需要「晚 n 毫秒开始的弹簧」，所以包一层。
+ */
+private class Delayed<T>(private val delayMillis: Int, private val spec: FiniteAnimationSpec<T>) : FiniteAnimationSpec<T> {
+    override fun <V : AnimationVector> vectorize(converter: TwoWayConverter<T, V>): VectorizedFiniteAnimationSpec<V> =
+        DelayedVectorized(delayMillis * 1_000_000L, spec.vectorize(converter))
+}
+
+private class DelayedVectorized<V : AnimationVector>(
+    private val delayNanos: Long,
+    private val inner: VectorizedFiniteAnimationSpec<V>,
+) : VectorizedFiniteAnimationSpec<V> {
+    override fun getValueFromNanos(playTimeNanos: Long, initialValue: V, targetValue: V, initialVelocity: V): V =
+        if (playTimeNanos < delayNanos) initialValue
+        else inner.getValueFromNanos(playTimeNanos - delayNanos, initialValue, targetValue, initialVelocity)
+
+    override fun getVelocityFromNanos(playTimeNanos: Long, initialValue: V, targetValue: V, initialVelocity: V): V =
+        if (playTimeNanos < delayNanos) initialVelocity
+        else inner.getVelocityFromNanos(playTimeNanos - delayNanos, initialValue, targetValue, initialVelocity)
+
+    override fun getDurationNanos(initialValue: V, targetValue: V, initialVelocity: V): Long =
+        delayNanos + inner.getDurationNanos(initialValue, targetValue, initialVelocity)
 }

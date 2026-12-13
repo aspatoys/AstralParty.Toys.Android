@@ -2,6 +2,7 @@ package com.hiynet.aspatoys.ui.market
 
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -26,6 +27,8 @@ import com.hiynet.aspatoys.ui.format.Formats
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
@@ -127,6 +130,16 @@ class MarketController(
     var report by mutableStateOf<PackageCheckReport?>(null)
         private set
 
+    /** 最近一次成功安装；界面让封面飞进底部导航后调用 [consumeLanding]。 */
+    var landing by mutableStateOf<InstallLanding?>(null)
+        private set
+
+    /** 最近一次下载 / 安装失败的卡片；界面据此抖一下卡片。 */
+    var failure by mutableStateOf<InstallFailure?>(null)
+        private set
+
+    private var signalSerial = 0L
+
     /** 一次性提示（取消、保存失败等），界面显示成 banner 后可调用 [clearMessage]。 */
     var message by mutableStateOf<String?>(null)
         private set
@@ -134,6 +147,17 @@ class MarketController(
     private var loadedPage = 0
     private var cancellation: HttpCancellation? = null
     private var pendingDetailId: String? = null
+    private var detailJob: Job? = null
+    private var resourceDetailJob: Job? = null
+
+    val showingDetail: Boolean
+        get() = detailLoading || detail != null || detailError != null ||
+            resourceDetailLoading || resourceDetail != null || resourceDetailError != null
+
+    fun dismissDetails() {
+        closeDetail()
+        closeResourceDetail()
+    }
 
     /** 当前页码；翻页由 [goToPage] 负责替换列表，不再只追加。 */
     var page by mutableStateOf(1)
@@ -298,10 +322,9 @@ class MarketController(
 
     fun openResourceDetail(id: String) {
         if (!requireConsent()) return
+        dismissDetails()
         resourceDetailLoading = true
-        resourceDetailError = null
-        resourceDetail = null
-        scope.launch {
+        resourceDetailJob = scope.launch {
             try {
                 val loaded = withContext(Dispatchers.IO) {
                     client.resourceDetail(baseUrl, id, settings.language())
@@ -309,16 +332,20 @@ class MarketController(
                 resourceDetail = loaded
                 ensureCover("res:${loaded.id}", loaded.coverUrl)
             } catch (failure: MarketException) {
-                resourceDetailError = failure.message
+                if (isActive) resourceDetailError = failure.message
             } catch (failure: Exception) {
+                if (!isActive) return@launch
                 resourceDetailError = "读取资源详情失败：${failure.message}"
             } finally {
-                resourceDetailLoading = false
+                if (isActive) resourceDetailLoading = false
             }
         }
     }
 
     fun closeResourceDetail() {
+        resourceDetailJob?.cancel()
+        resourceDetailJob = null
+        resourceDetailLoading = false
         resourceDetail = null
         resourceDetailError = null
     }
@@ -387,13 +414,16 @@ class MarketController(
                 operation.succeed(
                     outcome.message + if (outcome.requiresRestart) " 请完全重启游戏生效。" else "",
                 )
+                signalLanding("res:${target.id}", "res:${target.id}", name, resource = true)
                 refreshResourceInstalledBadges()
             } catch (cancelled: HttpCancelledException) {
                 operation.cancelled("已取消下载，断点已保留。")
             } catch (failure: MarketException) {
                 operation.fail(failure.message ?: "下载失败。")
+                signalFailure("res:${target.id}")
             } catch (failure: Exception) {
                 operation.fail("安装失败：${failure.message}")
+                signalFailure("res:${target.id}")
             } finally {
                 download = null
                 cancellation = null
@@ -492,6 +522,7 @@ class MarketController(
     fun reloadSettings() {
         val newBaseUrl = settings.marketBaseUrl
         val baseUrlChanged = newBaseUrl != baseUrl
+        if (baseUrlChanged) dismissDetails()
         baseUrl = newBaseUrl
         consentGranted = settings.marketConsentGranted
         if (!consentGranted) {
@@ -520,10 +551,9 @@ class MarketController(
             pendingDetailId = id
             return
         }
+        dismissDetails()
         detailLoading = true
-        detailError = null
-        detail = null
-        scope.launch {
+        detailJob = scope.launch {
             try {
                 val loaded = withContext(Dispatchers.IO) {
                     client.detail(baseUrl, id, settings.language())
@@ -531,16 +561,20 @@ class MarketController(
                 detail = loaded
                 ensureCover(loaded.id, loaded.coverUrl)
             } catch (failure: MarketException) {
-                detailError = failure.message
+                if (isActive) detailError = failure.message
             } catch (failure: Exception) {
+                if (!isActive) return@launch
                 detailError = "读取模组详情失败：${failure.message}"
             } finally {
-                detailLoading = false
+                if (isActive) detailLoading = false
             }
         }
     }
 
     fun closeDetail() {
+        detailJob?.cancel()
+        detailJob = null
+        detailLoading = false
         detail = null
         detailError = null
     }
@@ -594,6 +628,7 @@ class MarketController(
                     // 报告弹窗在用户关掉进度面板之后出现。
                     report = result
                     operation.fail("检查没通过，没有写入加载器。点「完成」后可以查看检查报告。")
+                    signalFailure("mod:${target.id}")
                     return@launch
                 }
                 installIntoLoader(result, operation)
@@ -601,8 +636,10 @@ class MarketController(
                 operation.cancelled("已取消下载，没有写入加载器。")
             } catch (failure: MarketException) {
                 operation.fail(failure.message ?: "下载失败。")
+                signalFailure("mod:${target.id}")
             } catch (failure: Exception) {
                 operation.fail("下载失败：${failure.message}")
+                signalFailure("mod:${target.id}")
             } finally {
                 download = null
                 cancellation = null
@@ -613,6 +650,8 @@ class MarketController(
 
     /** 下载并检查通过之后，直接写进加载器（`mods/<ModId>/` 或 `disabled_mods/`）。 */
     private suspend fun installIntoLoader(result: PackageCheckReport, operation: Operations.Operation) {
+        // 市场里的 ID（封面、卡片都按它索引）；包里登记的 ModId 大小写可能不同。
+        val marketId = download?.modId ?: result.modId
         mainHandler.post { download = download?.copy(phase = DownloadState.Phase.INSTALL) }
         // shell 命令发出去之后就不能中断了。
         operation.allowCancel(false)
@@ -625,6 +664,7 @@ class MarketController(
             val text = "已安装 ${result.modName} v${result.registeredVersion}：${installed.files} 个文件 → $where"
             val cleaned = if (installed.removed > 0) "（清理 ${installed.removed} 个旧文件）" else ""
             operation.succeed("$text$cleaned。完全重启游戏后生效。")
+            signalLanding("mod:$marketId", marketId, result.modName, resource = false)
             report = null
             refreshInstalledBadges()
         } catch (failure: Exception) {
@@ -633,7 +673,21 @@ class MarketController(
             // 底层的错误文字自己可能带句号，去掉再接后半句，免得出现「。。」。
             val reason = (failure.message ?: failure::class.java.simpleName).trimEnd('。', '.', ' ')
             operation.fail("下载完成，但写入加载器失败：$reason。点「完成」后可以在检查报告里重试。")
+            signalFailure("mod:$marketId")
         }
+    }
+
+    private fun signalLanding(cardKey: String, coverKey: String, title: String, resource: Boolean) {
+        landing = InstallLanding(++signalSerial, cardKey, coverKey, title, resource, SystemClock.uptimeMillis())
+    }
+
+    private fun signalFailure(cardKey: String) {
+        failure = InstallFailure(++signalSerial, cardKey)
+    }
+
+    /** 界面放完（或决定不放）飞入动效之后调用。 */
+    fun consumeLanding() {
+        landing = null
     }
 
     /** 报告里那个包已经落盘了：再试一次写进加载器（失败原因修好后不用重新下载）。 */

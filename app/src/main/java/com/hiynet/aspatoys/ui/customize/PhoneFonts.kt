@@ -8,12 +8,22 @@ import android.graphics.fonts.FontFamily
 import android.graphics.fonts.SystemFonts
 import android.graphics.text.TextRunShaper
 import android.net.Uri
+import android.os.Build
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.security.DigestInputStream
 import android.provider.OpenableColumns
+
+private val importedName = Regex("[0-9a-f]{64}[.](ttf|ttc|otf)")
+
+internal fun importedFontFile(directory: File, source: String): File {
+    require(importedName.matches(source)) { "无效的导入字体文件名" }
+    val file = File(directory.canonicalFile, source)
+    require(file.canonicalFile == file && (!file.exists() || file.isFile)) { "无效的导入字体文件" }
+    return file
+}
 
 internal data class PhoneFace(
     val id: String, val name: String, val aliases: String, val font: Font,
@@ -26,6 +36,7 @@ internal class PhoneFonts(private val app: Context) {
     private val importNames = app.getSharedPreferences("font-import-names", Context.MODE_PRIVATE)
 
     fun catalog(): List<PhoneFace> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
         val entries = linkedMapOf<String, PhoneFace>()
         fun add(font: Font, source: String, imported: Boolean) {
             val index = font.ttcIndex
@@ -41,10 +52,15 @@ internal class PhoneFonts(private val app: Context) {
             val typeface = Typeface.CustomFallbackBuilder(family).setStyle(face.style).build()
             val paint = Paint().apply { this.typeface = typeface; textSize = 32f }
             val sample = "星引擎派对简体中文"
-            val glyphs = TextRunShaper.shapeTextRun(sample, 0, sample.length, 0, sample.length, 0f, 0f, false, paint)
-            val covered = glyphs.glyphCount() > 0 && (0 until glyphs.glyphCount()).all {
-                val actual = glyphs.getFont(it)
-                glyphs.getGlyphId(it) != 0 && actual.sourceIdentifier == face.sourceIdentifier && actual.ttcIndex == index
+            val covered = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val glyphs = TextRunShaper.shapeTextRun(sample, 0, sample.length, 0, sample.length, 0f, 0f, false, paint)
+                glyphs.glyphCount() > 0 && (0 until glyphs.glyphCount()).all {
+                    val actual = glyphs.getFont(it)
+                    glyphs.getGlyphId(it) != 0 && actual.sourceIdentifier == face.sourceIdentifier && actual.ttcIndex == index
+                }
+            } else {
+                // Android 10/11 无法区分系统回退字形，保留预览和导入，停用精确筛选。
+                false
             }
             entries[id] = PhoneFace(id, name, (names + filename).joinToString(" "), face, typeface, covered, imported)
         }
@@ -57,7 +73,10 @@ internal class PhoneFonts(private val app: Context) {
             }
         }
         for (font in SystemFonts.getAvailableFonts()) runCatching {
-            add(font, font.file?.absolutePath ?: "system-${font.sourceIdentifier}", false)
+            val source = font.file?.absolutePath ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                "system-${font.sourceIdentifier}"
+            } else return@runCatching
+            add(font, source, false)
         }
         return entries.values.sortedWith(compareByDescending<PhoneFace> { it.imported }.thenBy { it.name }.thenBy { it.id })
     }
@@ -94,6 +113,24 @@ internal class PhoneFonts(private val app: Context) {
             importNames.edit().putString(target.name, label).apply()
             return target.name
         } finally { temp.delete() }
+    }
+
+    /**
+     * 删除导入的字体文件（[sources] 为字面 id 里 `#` 前的文件名）。只动工具箱私有目录；
+     * 已应用到游戏的字体在字体模组目录里另有一份按哈希命名的副本，不受影响。
+     */
+    fun deleteImports(sources: Collection<String>) {
+        // 整批校验后再开始删除。部分失败时也要清掉已删除文件的显示名。
+        val files = sources.distinct().map { importedFontFile(imports, it) }
+        val editor = importNames.edit()
+        try {
+            for (file in files) {
+                check(!file.exists() || file.delete()) { "删除 ${importNames.getString(file.name, file.name)} 失败" }
+                editor.remove(file.name)
+            }
+        } finally {
+            editor.apply()
+        }
     }
 
     companion object {

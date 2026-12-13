@@ -59,6 +59,7 @@ import com.hiynet.aspatoys.ui.theme.toysPanel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.hiynet.aspatoys.ui.motion.ValidatedField
 
 private val AudioTypes = arrayOf("audio/*", "application/ogg", "video/mp4", "application/octet-stream")
 
@@ -98,7 +99,7 @@ fun AudioScreen(controller: AudioController, tabSelector: (@Composable () -> Uni
     val changed = controller.rows.count { it.rule != null }
 
     Column(modifier.fillMaxSize()) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        CustomizeLazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item { ToysPageHeading("自定义", "替换游戏里的音效、语音与背景音乐，方案可与 Win 版互相导入。") }
             item { CustomizeTabRow(tabSelector, controller.busy, controller::refresh) }
             controller.problem?.let { item { CustomizePanel { HintText(it) } } }
@@ -260,8 +261,7 @@ private fun SelectedScheme(controller: AudioController, profile: AudioSchemes.Pr
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(profile.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                val meta = listOfNotNull(profile.author.takeIf { it.isNotBlank() }?.let { "作者 $it" }, "$changed 条改动", profile.id).joinToString(" · ")
-                HintText(meta)
+                HintNumber(profile.author.takeIf { it.isNotBlank() }?.let { "作者 $it · " }.orEmpty(), "$changed", " 条改动 · ${profile.id}")
                 if (profile.description.isNotBlank()) HintText(profile.description)
             }
             Spacer(Modifier.width(8.dp))
@@ -333,8 +333,10 @@ private fun SchemeMetaDialog(
     val idValid = !askId || AudioSchemes.validId(id.trim())
     AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = {
         DialogColumn {
-            if (askId) OutlinedTextField(id, { id = it }, label = { Text("方案 ID（目录名）") }, singleLine = true, isError = !idValid,
-                supportingText = { Text("文字、数字、下划线或短横线") })
+            if (askId) ValidatedField(if (idValid) null else if (id.isBlank()) "不能为空" else "ID 格式不对") { field ->
+                OutlinedTextField(id, { id = it }, label = { Text("方案 ID（目录名）") }, singleLine = true, isError = !idValid,
+                    supportingText = { Text("文字、数字、下划线或短横线") }, modifier = field)
+            }
             OutlinedTextField(name, { name = it }, label = { Text("显示名称") }, placeholder = { Text("我的音效") }, singleLine = true)
             if (showDetails) {
                 OutlinedTextField(author, { author = it }, label = { Text("作者") }, singleLine = true)

@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import com.hiynet.aspatoys.ui.motion.filmReveal
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -79,7 +80,7 @@ fun CardCustomizationScreen(
     BackHandler(enabled = editing != null) { controller.closeEditor() }
     Column(modifier.fillMaxSize().testTag("customize.screen")) {
         if (editing == null) {
-            LazyColumn(
+            CustomizeLazyColumn(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -295,11 +296,13 @@ private fun Editor(controller: CardCustomizationController, id: String, modifier
     }
 }
 
+/** 卡面预览。同一张卡换图后灰度 → 彩色自下而上显影（demo-07），列表初次显示的卡面直接彩色。 */
 @Composable
 private fun CardPicture(file: File?, modifier: Modifier, fallback: String) {
     val modified = file?.lastModified()
-    val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, file?.path, modified) {
-        value = withContext(Dispatchers.IO) {
+    val key = file?.let { "${it.path}|$modified" }
+    val loaded by produceState<Pair<String?, androidx.compose.ui.graphics.ImageBitmap?>?>(null, file?.path, modified) {
+        value = key to withContext(Dispatchers.IO) {
             file?.takeIf(File::isFile)?.let { runCatching {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(it.path, bounds)
@@ -308,9 +311,12 @@ private fun CardPicture(file: File?, modifier: Modifier, fallback: String) {
             }.getOrNull() }
         }
     }
+    val bitmap = loaded?.second?.takeIf { file != null }
+    val film = rememberReplaceReveal(key, loaded?.takeIf { it.second != null }?.first)
     Box(modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
         val image = bitmap
-        if (image != null) Image(image, contentDescription = "卡面预览", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+        if (image != null) Image(image, contentDescription = "卡面预览", contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize().filmReveal({ film.progress }, MaterialTheme.colorScheme.primary))
         else Text(fallback, style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
     }
 }

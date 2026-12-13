@@ -3,6 +3,19 @@ package com.hiynet.aspatoys.ui.mods
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import com.hiynet.aspatoys.ui.components.rememberReducedMotion
+import com.hiynet.aspatoys.ui.motion.MotionSprings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
@@ -60,6 +73,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -90,6 +104,7 @@ import com.hiynet.aspatoys.ui.components.MessageBanner
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.components.PackageReportContent
 import com.hiynet.aspatoys.ui.components.Pill
+import com.hiynet.aspatoys.ui.components.SegmentedProgressRing
 import com.hiynet.aspatoys.ui.components.SkeletonList
 import com.hiynet.aspatoys.ui.components.TargetChip
 import com.hiynet.aspatoys.ui.components.rememberStoragePermissionRequest
@@ -134,6 +149,7 @@ fun ModsScreen(
     // 首次加载（还没有任何数据）用骨架屏，避免一片空白让人以为没有模组。
     val showSkeleton = controller.scanning && controller.installed.isEmpty()
     val configEditor = controller.configEditor
+    val reducedMotion = rememberReducedMotion()
 
     AnimatedContent(
         targetState = configEditor,
@@ -161,17 +177,42 @@ fun ModsScreen(
             )
         } else {
             val listState = rememberLazyListState()
+            // 离场只保留绘制层，离屏项目无需等回调清理，也不会再接收点击。
+            val rows = remember(controller.installed, controller.query, controller.sortBy, controller.sortAscending) {
+                controller.visibleInstalled
+            }
+
+            // 准备清单走完时不立刻消失：先让环填满、换成对勾，停一下再收起（demo-01 完成项收起）。
             val scanned = controller.scanMode.isNotBlank()
             val authorized = scanned && !controller.scanMode.startsWith("直读")
             val loaderInstalled = controller.installedSdkVersion != null
             val ready = authorized && loaderInstalled
-            val showReadiness = scanned && !ready
+            val readinessVisibility = remember { MutableTransitionState(scanned && !ready) }
+            var readinessLingering by remember { mutableStateOf(false) }
+            LaunchedEffect(scanned, ready, reducedMotion) {
+                when {
+                    scanned && !ready -> {
+                        readinessLingering = false
+                        readinessVisibility.targetState = true
+                    }
+                    ready && readinessVisibility.currentState -> {
+                        readinessLingering = true
+                        if (!reducedMotion) delay(READINESS_LINGER_MS)
+                        readinessVisibility.targetState = false
+                    }
+                    else -> readinessVisibility.targetState = false
+                }
+            }
+            LaunchedEffect(readinessVisibility.isIdle, readinessVisibility.currentState) {
+                if (readinessVisibility.isIdle && !readinessVisibility.currentState) readinessLingering = false
+            }
+
+            val showReadiness = (scanned && !ready) || readinessLingering
             val showScanError = controller.scanError != null && authorized
             val canGrantDirectAccess = StorageAccess.usesLegacyPermissions ||
                 !controller.loaderRootPath.contains("/Android/data/")
             val showStorageAccess = scanned && !authorized && !controller.storageAccessGranted && canGrantDirectAccess
             val issues = controller.issues
-            val visible = controller.visibleInstalled
 
             // 精确计算模组列表第一项在 LazyColumn 里的下标，供右侧快滑把手定位。
             val firstModIndex = 2 + // 标题 + 已装计数卡
@@ -246,7 +287,7 @@ fun ModsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                val visibleCount = controller.visibleInstalled.size
+                                val visibleCount = rows.size
                                 val filtered = controller.query.isNotBlank()
                                 Text(
                                     if (filtered) "已装模组（匹配 $visibleCount / ${controller.installed.size}）"
@@ -278,15 +319,24 @@ fun ModsScreen(
 
                 // 准备清单：每一步只看最近一次扫描的真实结果。还没扫过（scanMode 为空）时先不显示，免得闪一下。
                 if (showReadiness) {
-                    item {
-                        ReadinessCard(
-                            authorized = authorized,
-                            loaderInstalled = loaderInstalled,
-                            // 没授权时，扫描失败的原因就是「为什么没授权」，写进第一步里，不再单独弹一条红色横幅。
-                            authorizeDetail = if (!authorized) controller.scanError else null,
-                            onOpenLoader = onOpenLoader,
-                            modifier = Modifier.animateContentSize(),
-                        )
+                    item(key = "readiness") {
+                        AnimatedVisibility(
+                            visibleState = readinessVisibility,
+                            enter = if (reducedMotion) EnterTransition.None
+                            else expandVertically(badgeSpring(IntSize.VisibilityThreshold), expandFrom = Alignment.Top) + fadeIn(badgeSpring()),
+                            exit = if (reducedMotion) ExitTransition.None
+                            else shrinkVertically(badgeSpring(IntSize.VisibilityThreshold), shrinkTowards = Alignment.Top) + fadeOut(badgeSpring()),
+                        ) {
+                            ReadinessCard(
+                                authorized = authorized,
+                                loaderInstalled = loaderInstalled,
+                                // 没授权时，扫描失败的原因就是「为什么没授权」，写进第一步里，不再单独弹一条红色横幅。
+                                authorizeDetail = if (!authorized) controller.scanError else null,
+                                reducedMotion = reducedMotion,
+                                onOpenLoader = onOpenLoader,
+                                modifier = Modifier.animateContentSize(),
+                            )
+                        }
                     }
                 }
 
@@ -359,7 +409,7 @@ fun ModsScreen(
 
                 if (showSkeleton) {
                     item { SkeletonList(count = 5) }
-                } else if (controller.installed.isEmpty()) {
+                } else if (controller.installed.isEmpty() && rows.isEmpty()) {
                     item { EmptyHint("还没有模组。去市场装一个，或用上面的「从文件安装模组包」。") }
                 } else {
                     item {
@@ -372,7 +422,7 @@ fun ModsScreen(
                             onSelectSort = controller::selectSort,
                         )
                     }
-                    if (visible.isEmpty()) {
+                    if (rows.isEmpty()) {
                         item {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
@@ -386,25 +436,30 @@ fun ModsScreen(
                             }
                         }
                     } else {
-                        items(visible, key = { it.name.lowercase() }) { entry ->
+                        items(rows, key = { "mod:${it.name}" }) { entry ->
                             InstalledModCard(
                                 entry = entry,
                                 busy = controller.busyModId == entry.name,
+                                reducedMotion = reducedMotion,
                                 onToggle = { enabled -> controller.setEnabled(entry, enabled) },
                                 onConfig = { controller.openConfig(entry) },
-                                modifier = Modifier.animateItem(),
+                                modifier = if (reducedMotion) Modifier else Modifier.animateItem(
+                                    fadeInSpec = listSpring(),
+                                    placementSpec = listSpring(IntOffset.VisibilityThreshold),
+                                    fadeOutSpec = listSpring(),
+                                ),
                             )
                         }
                     }
                 }
             }
-            if (!showSkeleton && visible.isNotEmpty()) {
+            if (!showSkeleton && rows.isNotEmpty()) {
                 FastScroller(
                     listState = listState,
-                    itemCount = visible.size,
+                    itemCount = rows.size,
                     firstItemIndex = firstModIndex,
-                    labelForIndex = { idx -> ModListFilter.indexLabel(visible[idx], controller.sortBy) },
-                    subtitleForIndex = { idx -> visible[idx].shownName },
+                    labelForIndex = { idx -> ModListFilter.indexLabel(rows[idx], controller.sortBy) },
+                    subtitleForIndex = { idx -> rows[idx].shownName },
                 )
             }
             }
@@ -473,9 +528,11 @@ private fun ReadinessCard(
     authorized: Boolean,
     loaderInstalled: Boolean,
     authorizeDetail: String?,
+    reducedMotion: Boolean,
     onOpenLoader: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val done = (if (authorized) 1 else 0) + (if (loaderInstalled) 1 else 0)
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -485,7 +542,26 @@ private fun ReadinessCard(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("开始前还差几步", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                if (done == 2) "都准备好了" else "开始前还差几步",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+            // 两步各占一段：哪一步做完就填一段，两段都满时换成实心对勾（复用新手引导的分段进度环）。
+            SegmentedProgressRing(
+                segments = 2,
+                filled = done,
+                complete = done == 2,
+                reducedMotion = reducedMotion,
+                modifier = Modifier.size(36.dp),
+            )
+        }
         ReadinessStep(
             number = 1,
             title = "授权 Shizuku 或 Root",
@@ -628,12 +704,20 @@ private fun IssueCard(issue: ModIssue) {
 private fun InstalledModCard(
     entry: ModEntry,
     busy: Boolean,
+    reducedMotion: Boolean,
     onToggle: (Boolean) -> Unit,
     onConfig: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
     val interactions = remember { MutableInteractionSource() }
+    // 开关是先就地翻过去再搬目录的，忙碌时 entry.enabled 已经是目标状态。
+    val runState = when {
+        busy && entry.enabled -> ModRunState.Enabling
+        busy -> ModRunState.Disabling
+        entry.enabled -> ModRunState.Enabled
+        else -> ModRunState.Disabled
+    }
 
     Surface(
         modifier = modifier
@@ -685,21 +769,11 @@ private fun InstalledModCard(
                     )
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (busy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                        )
-                    }
-                    Switch(
-                        checked = entry.enabled,
-                        onCheckedChange = onToggle,
-                    )
-                }
+                // 忙碌转圈挪进了下面的状态徽章里，开关旁边不再单独放一个。
+                Switch(
+                    checked = entry.enabled,
+                    onCheckedChange = onToggle,
+                )
             }
 
             // 标签栏：版本、状态（启用/停用）、平台（仅 Android / 仅 Windows）、要求 SDK
@@ -712,19 +786,7 @@ private fun InstalledModCard(
                     container = scheme.secondaryContainer.copy(alpha = 0.8f),
                     content = scheme.onSecondaryContainer,
                 )
-                if (entry.enabled) {
-                    Pill(
-                        text = "已启用",
-                        container = scheme.primaryContainer.copy(alpha = 0.6f),
-                        content = scheme.onPrimaryContainer,
-                    )
-                } else {
-                    Pill(
-                        text = "已停用",
-                        container = scheme.surfaceVariant,
-                        content = scheme.onSurfaceVariant,
-                    )
-                }
+                ModStateBadge(state = runState, reducedMotion = reducedMotion)
                 entry.platformBadge?.let { badge ->
                     Pill(
                         text = badge,
@@ -739,6 +801,21 @@ private fun InstalledModCard(
                         content = scheme.onSurfaceVariant,
                     )
                 }
+            }
+
+            // 停用后补一句后果；重新启用时折叠收起（照 demo-10 暂停后控件折叠）。
+            AnimatedVisibility(
+                visible = runState == ModRunState.Disabled,
+                enter = if (reducedMotion) EnterTransition.None
+                else expandVertically(badgeSpring(), expandFrom = Alignment.Top) + fadeIn(badgeSpring()),
+                exit = if (reducedMotion) ExitTransition.None
+                else shrinkVertically(badgeSpring(), shrinkTowards = Alignment.Top) + fadeOut(badgeSpring()),
+            ) {
+                Text(
+                    text = "游戏启动时不会加载这个模组，文件和配置都还在。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                )
             }
 
             // 说明文案（若有）
@@ -863,5 +940,84 @@ private fun ModsSearchAndSortBar(
     }
 }
 
+// ============================== 动效：列表离场 / 回弹（demo-04） ==============================
 
+/** demo-04 的 spring(360, 30)。 */
+private fun <T> listSpring(visibilityThreshold: T? = null) = MotionSprings.Spec360x30.spec(visibilityThreshold)
 
+// ============================== 动效：态变状态徽章（demo-10） ==============================
+
+/** 卡片上的运行状态：启用 / 停用，以及正在搬目录的两个过渡态。 */
+private enum class ModRunState(val label: String) {
+    Enabled("已启用"),
+    Disabled("已停用"),
+    Enabling("启用中…"),
+    Disabling("停用中…"),
+}
+
+/** demo-10 的 spring(380, 32)。 */
+private fun <T> badgeSpring(visibilityThreshold: T? = null) = MotionSprings.Spec380x32.spec(visibilityThreshold)
+
+/**
+ * 态变状态徽章：胶囊底色弹簧过渡，文字上下交叉滚动（启用往上翻、停用往下翻），宽度跟着文字伸缩；
+ * 忙碌时胶囊里带一个小转圈。减少动态效果时只换颜色和文字，不滚动。
+ */
+@Composable
+private fun ModStateBadge(state: ModRunState, reducedMotion: Boolean) {
+    val scheme = MaterialTheme.colorScheme
+    val (container, content) = when (state) {
+        ModRunState.Enabled -> scheme.primaryContainer.copy(alpha = 0.6f) to scheme.onPrimaryContainer
+        ModRunState.Disabled -> scheme.surfaceVariant to scheme.onSurfaceVariant
+        ModRunState.Enabling, ModRunState.Disabling -> scheme.tertiaryContainer.copy(alpha = 0.8f) to scheme.onTertiaryContainer
+    }
+    val containerColor by animateColorAsState(container, badgeSpring(), label = "mod-badge-container")
+    val contentColor by animateColorAsState(content, badgeSpring(), label = "mod-badge-content")
+
+    AnimatedContent(
+        targetState = state,
+        transitionSpec = {
+            if (reducedMotion) {
+                EnterTransition.None togetherWith ExitTransition.None
+            } else {
+                // 往「更启用」的方向走时新文字从下面升上来，反之从上面落下。
+                val up = targetState == ModRunState.Enabled || targetState == ModRunState.Enabling
+                val enter = fadeIn(badgeSpring()) +
+                    slideInVertically(badgeSpring(IntOffset.VisibilityThreshold)) { if (up) it else -it }
+                val exit = fadeOut(badgeSpring()) +
+                    slideOutVertically(badgeSpring(IntOffset.VisibilityThreshold)) { if (up) -it else it }
+                (enter togetherWith exit).using(
+                    SizeTransform(clip = true) { _, _ -> badgeSpring(IntSize.VisibilityThreshold) }
+                )
+            }
+        },
+        contentAlignment = Alignment.CenterStart,
+        label = "mod-badge",
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(containerColor),
+    ) { shown ->
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (shown == ModRunState.Enabling || shown == ModRunState.Disabling) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(10.dp),
+                    strokeWidth = 1.5.dp,
+                    color = contentColor,
+                    trackColor = Color.Transparent,
+                )
+            }
+            Text(
+                text = shown.label,
+                style = MaterialTheme.typography.labelSmall,
+                color = contentColor,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/** 准备清单两步都完成后，带着满环对勾再停留多久才收起。 */
+private const val READINESS_LINGER_MS = 1_200L

@@ -7,6 +7,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,6 +28,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -98,6 +102,30 @@ import com.hiynet.aspatoys.ui.theme.ToysBackdrop
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import com.hiynet.aspatoys.ui.theme.toysPressFeedback
 import com.hiynet.aspatoys.ui.theme.OverlayAppearanceSync
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.boundsInRoot
+import com.hiynet.aspatoys.ui.components.rememberReducedMotion
+import com.hiynet.aspatoys.ui.components.LocalSystemReducedMotion
+import com.hiynet.aspatoys.ui.components.observeSystemReducedMotion
+import kotlin.math.sqrt
 
 /** 顶层目的地：窄屏悬浮 Dock 保留 5 项（遵循 Material 3 3–5 项规范），宽屏 NavigationRail 全部展示。 */
 enum class Destination(val label: String, val icon: Int) {
@@ -182,15 +210,23 @@ fun ToysApp() {
     }
 
     var destination by rememberSaveable { mutableStateOf(Destination.MODS) }
+    val reducedMotion = observeSystemReducedMotion()
+    val configuration = LocalConfiguration.current
+    val dockFlights = remember(configuration.screenWidthDp, configuration.screenHeightDp, reducedMotion) { DockFlights() }
 
     // 遵循 Android 导航规范：非首页顶层目的地按系统返回键先回到起始页（模组），子页面自带的 BackHandler 优先级更高。
     BackHandler(enabled = onboarding != true && destination != Destination.MODS) {
         destination = Destination.MODS
     }
 
-    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
+    CompositionLocalProvider(
+        LocalContentColor provides MaterialTheme.colorScheme.onBackground,
+        LocalSystemReducedMotion provides reducedMotion,
+        LocalDockFlights provides dockFlights,
+    ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val wide = maxWidth >= 600.dp
+            val modal = destination == Destination.MARKET && market.showingDetail
             val density = LocalDensity.current
             val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
             val imeBottomDp = with(density) { WindowInsets.ime.getBottom(density).toDp() }
@@ -198,34 +234,42 @@ fun ToysApp() {
             ToysBackdrop(settings = container.settings)
             if (wide) {
                 Row(modifier = Modifier.fillMaxSize()) {
-                    NavigationRail(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .windowInsetsPadding(
-                                WindowInsets.systemBars.union(WindowInsets.displayCutout)
-                                    .only(WindowInsetsSides.Start + WindowInsetsSides.Top + WindowInsetsSides.Bottom),
-                            )
-                            .verticalScroll(rememberScrollState()),
-                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
-                    ) {
-                        Spacer(Modifier.height(12.dp))
-                        Destination.entries.forEach { item ->
-                            val interactions = remember { MutableInteractionSource() }
-                            NavigationRailItem(
-                                selected = item == destination,
-                                onClick = { if (destination != item) destination = item },
-                                icon = { Icon(painterResource(item.icon), contentDescription = item.label) },
-                                label = { Text(item.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                modifier = Modifier.toysPressFeedback(interactions),
-                                interactionSource = interactions,
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                                    indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                ),
-                            )
+                    MarketNavigation(modal, market::dismissDetails) {
+                        NavigationRail(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .windowInsetsPadding(
+                                    WindowInsets.systemBars.union(WindowInsets.displayCutout)
+                                        .only(WindowInsetsSides.Start + WindowInsetsSides.Top + WindowInsetsSides.Bottom),
+                                )
+                                .verticalScroll(rememberScrollState()),
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                        ) {
+                            Spacer(Modifier.height(12.dp))
+                            Destination.entries.forEach { item ->
+                                val interactions = remember { MutableInteractionSource() }
+                                NavigationRailItem(
+                                    selected = item == destination,
+                                    onClick = { if (destination != item) destination = item },
+                                    icon = {
+                                        Icon(
+                                            painterResource(item.icon),
+                                            contentDescription = item.label,
+                                            modifier = Modifier.dockFlightTarget(dockFlights, item),
+                                        )
+                                    },
+                                    label = { Text(item.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    modifier = Modifier.toysPressFeedback(interactions),
+                                    interactionSource = interactions,
+                                    colors = NavigationRailItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                        indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ),
+                                )
+                            }
                         }
                     }
                     Box(
@@ -299,16 +343,22 @@ fun ToysApp() {
                             )
                             .padding(bottom = contentBottomPadding),
                     )
-                    ToysDock(
-                        destination = destination,
-                        onSelect = { destination = it },
+                    Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .windowInsetsPadding(
                                 WindowInsets.navigationBars.union(WindowInsets.displayCutout)
                                     .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
                             ),
-                    )
+                    ) {
+                        MarketNavigation(modal, market::dismissDetails) {
+                            ToysDock(
+                                destination = destination,
+                                onSelect = { destination = it },
+                                flights = dockFlights,
+                            )
+                        }
+                    }
                     ToysSnackbarHost(
                         Modifier
                             .align(Alignment.BottomCenter)
@@ -335,6 +385,25 @@ fun ToysApp() {
             // 多步骤操作的进度面板：放在外壳最外层，切页签不会丢。
             // 收起后的胶囊在窄屏要让开悬浮导航栏（约 90dp 高），宽屏贴着底边。
             OperationHost(pillBottomPadding = if (wide) 16.dp else 96.dp)
+            // 安装成功后封面飞进导航图标（demo-15）：画在最上层，不拦截触摸。
+            DockFlightOverlay(dockFlights)
+        }
+    }
+}
+
+// 详情层与列表共用一棵布局树，导航区也应属于模态遮罩。
+@Composable
+private fun MarketNavigation(modal: Boolean, dismiss: () -> Unit, content: @Composable () -> Unit) {
+    Box {
+        Box(if (modal) Modifier.clearAndSetSemantics { }.focusProperties { canFocus = false } else Modifier) {
+            content()
+        }
+        if (modal) {
+            Box(
+                Modifier.matchParentSize()
+                    .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f))
+                    .clickable(interactionSource = null, indication = null, onClickLabel = "关闭详情", onClick = dismiss),
+            )
         }
     }
 }
@@ -439,6 +508,7 @@ internal fun ToysDock(
     destination: Destination,
     onSelect: (Destination) -> Unit,
     modifier: Modifier = Modifier,
+    flights: DockFlights? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     Box(
@@ -485,6 +555,7 @@ internal fun ToysDock(
                     ) {
                         Box(
                             modifier = Modifier
+                                .then(if (flights != null) Modifier.dockFlightTarget(flights, item) else Modifier)
                                 .height(30.dp)
                                 .clip(RoundedCornerShape(15.dp))
                                 .background(
@@ -512,6 +583,186 @@ internal fun ToysDock(
                     }
                 }
             }
+        }
+    }
+}
+
+// ============================== 封面飞入导航（demo-15） ==============================
+
+/**
+ * 安装成功后「封面缩略图沿弧线飞进导航图标」的调度器（demo-15 弧线归档入袋）。
+ *
+ * Dock（竖屏）或 NavigationRail（横屏）的图标用 [dockFlightTarget] 登记自己在根坐标里的位置；
+ * 页面调 [launch] 把封面从它当前的位置抛向目标图标，[DockFlightOverlay] 在外壳最上层画飞行，
+ * 落入时目标图标弹一下（[bump]）。减少动画时调用方不发射即可。
+ */
+@Stable
+class DockFlights {
+    /** 各导航图标的根坐标位置；只在布局阶段写、发射时读，不需要是 State。 */
+    internal val targets = mutableMapOf<Destination, Rect>()
+    internal val flights = mutableStateListOf<DockFlight>()
+    internal val bumps = mutableStateMapOf<Destination, Int>()
+    private var nextId = 0L
+
+    /**
+     * 把封面从 [fromInRoot]（根坐标，像素）抛向 [target] 的图标。
+     * [cover] 为空时画 [fallback] 的首字。目标图标还没登记位置（比如被引导页挡着）时返回 false。
+     */
+    fun launch(fromInRoot: Rect, cover: ImageBitmap?, fallback: String, target: Destination): Boolean {
+        val to = targets[target] ?: return false
+        flights += DockFlight(nextId++, fromInRoot, to, cover, fallback, target)
+        return true
+    }
+
+    /** 让 [target] 的图标单独弹一下（没有起点可飞时用）。 */
+    fun bump(target: Destination) {
+        bumps[target] = (bumps[target] ?: 0) + 1
+    }
+}
+
+internal class DockFlight(
+    val id: Long,
+    val from: Rect,
+    val to: Rect,
+    val cover: ImageBitmap?,
+    val fallback: String,
+    val target: Destination,
+) {
+    val progress = Animatable(0f)
+}
+
+/** 外壳提供的飞行调度器；不在 [ToysApp] 里（比如 Preview）时为 null。 */
+val LocalDockFlights = staticCompositionLocalOf<DockFlights?> { null }
+
+/** 原版 demo-15 的飞行时长 0.46s 是桌面尺度；手机上从详情飞到底栏路程长得多，稍放慢一点。 */
+private const val DockFlightMillis = 560
+
+/** 原版 ease: [0.22, 1, 0.36, 1]，起步快、落袋前收住。 */
+private val DockFlightEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+/**
+ * 导航图标：登记位置，并在收到封面时轻弹一下（先快速放大，再用低阻尼弹簧回到原大小）。
+ * 位置登记放在缩放之前，量到的是静止时的尺寸。
+ */
+@Composable
+internal fun Modifier.dockFlightTarget(flights: DockFlights, item: Destination): Modifier {
+    val reducedMotion = rememberReducedMotion()
+    val scale = remember { Animatable(1f) }
+    val bump = flights.bumps[item] ?: 0
+    // 横竖屏切换会重建导航：只对之后新增的落入做反应，不把旧计数补弹一次。
+    var handled by remember { mutableIntStateOf(bump) }
+    LaunchedEffect(bump, reducedMotion) {
+        if (reducedMotion) scale.snapTo(1f)
+        if (bump == handled) return@LaunchedEffect
+        handled = bump
+        if (reducedMotion) return@LaunchedEffect
+        scale.animateTo(1.18f, tween(90, easing = FastOutLinearInEasing))
+        scale.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = 520f))
+    }
+    return this
+        .onGloballyPositioned {
+            val bounds = it.boundsInRoot()
+            if (bounds.isEmpty) flights.targets.remove(item) else flights.targets[item] = bounds
+        }
+        .graphicsLayer {
+            scaleX = scale.value
+            scaleY = scale.value
+        }
+}
+
+/** 飞行覆盖层：铺满外壳、不处理触摸；没有飞行时什么都不画。 */
+@Composable
+private fun DockFlightOverlay(flights: DockFlights) {
+    if (flights.flights.isEmpty()) return
+    val origin = remember { FlightOrigin() }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { origin.value = it.positionInRoot() }) {
+        flights.flights.toList().forEach { flight ->
+            key(flight.id) {
+                FlyingCover(
+                    flight = flight,
+                    origin = origin,
+                    onArrive = { flights.bump(flight.target) },
+                    onDone = { flights.flights.remove(flight) },
+                )
+            }
+        }
+    }
+}
+
+private class FlightOrigin(var value: Offset = Offset.Zero)
+
+/**
+ * 一张飞行中的封面。轨迹是二次贝塞尔：照原版「途中先抬到两端较高者上方一点再落下」，
+ * 反解控制点让弧线的最高点正好比起止点中较高的那个再高 32dp；
+ * 缩放照原版 1 → 1.06 → 收成图标大小，最后一小段淡出，像是钻进了图标里。
+ */
+@Composable
+private fun FlyingCover(
+    flight: DockFlight,
+    origin: FlightOrigin,
+    onArrive: () -> Unit,
+    onDone: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val startSize = with(density) { minOf(flight.from.width, flight.from.height).toDp() }
+    val endPx = with(density) { 26.dp.toPx() }
+    val liftPx = with(density) { 32.dp.toPx() }
+    val p0 = flight.from.center
+    val p2 = flight.to.center
+    val control = remember(p0, p2, liftPx) {
+        // 最高点 m（屏幕坐标 y 向下，越小越高）；二次贝塞尔 y 方向极值为 m 时控制点 cy = m - √((y0-m)(y2-m))。
+        val m = minOf(p0.y, p2.y) - liftPx
+        Offset((p0.x + p2.x) / 2f, m - sqrt((p0.y - m) * (p2.y - m)))
+    }
+    LaunchedEffect(flight) {
+        var arrived = false
+        flight.progress.animateTo(1f, tween(DockFlightMillis, easing = DockFlightEasing)) {
+            // 基本到位就让图标接住，不等最后那段淡出。
+            if (!arrived && value >= 0.92f) {
+                arrived = true
+                onArrive()
+            }
+        }
+        if (!arrived) onArrive()
+        onDone()
+    }
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .size(startSize)
+            .graphicsLayer {
+                val t = flight.progress.value
+                val u = 1f - t
+                val x = u * u * p0.x + 2f * u * t * control.x + t * t * p2.x - origin.value.x
+                val y = u * u * p0.y + 2f * u * t * control.y + t * t * p2.y - origin.value.y
+                translationX = x - size.width / 2f
+                translationY = y - size.height / 2f
+                val endScale = (endPx / size.width).coerceAtMost(1f)
+                val s = if (t < 0.5f) 1f + 0.06f * (t / 0.5f) else 1.06f + (endScale - 1.06f) * ((t - 0.5f) / 0.5f)
+                scaleX = s
+                scaleY = s
+                alpha = if (t > 0.85f) (1f - (t - 0.85f) / 0.15f).coerceIn(0f, 1f) else 1f
+                shadowElevation = 10.dp.toPx() * u
+                shape = RoundedCornerShape(12.dp)
+                clip = true
+            }
+            .background(scheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
+    ) {
+        val cover = flight.cover
+        if (cover != null) {
+            Image(
+                bitmap = cover,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                flight.fallback.take(1).ifBlank { "?" },
+                style = MaterialTheme.typography.titleLarge,
+                color = scheme.onSurfaceVariant,
+            )
         }
     }
 }

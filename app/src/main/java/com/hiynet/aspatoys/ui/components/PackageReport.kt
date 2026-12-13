@@ -1,6 +1,23 @@
 package com.hiynet.aspatoys.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
+import com.hiynet.aspatoys.ui.motion.GlidingSurfaceColumn
+import com.hiynet.aspatoys.ui.motion.MotionSprings
+import com.hiynet.aspatoys.ui.motion.specOrSnap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -75,9 +92,7 @@ fun PackageReportContent(report: PackageCheckReport, modifier: Modifier = Modifi
             Spacer(Modifier.height(16.dp))
             Text("检查结论", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                issues.forEach { issue -> IssueRow(issue) }
-            }
+            IssueAccordion(issues)
         }
 
         val mods = report.inspection?.mods.orEmpty()
@@ -129,25 +144,95 @@ fun PackageReportContent(report: PackageCheckReport, modifier: Modifier = Modifi
     }
 }
 
+/**
+ * 检查结论手风琴（demo-09）：每条结论前一个级别色点，收起时最多两行；展开的那条身后有一块
+ * 级别色的游走底板，点另一条时底板弹簧滑过去、颜色同步过渡，并拉伸到新那条的完整高度。
+ *
+ * 默认展开最严重的一条（有错误先看错误），让结论第一眼就落在最要紧的地方。
+ */
 @Composable
-private fun IssueRow(issue: CheckIssue) {
+private fun IssueAccordion(issues: List<CheckIssue>) {
+    var openIndex by remember(issues) {
+        mutableStateOf<Int?>(issues.indices.maxByOrNull { issues[it].level.ordinal })
+    }
+    val reduced = rememberReducedMotion()
+    val open = openIndex?.let { issues.getOrNull(it) }
+    val plate by animateColorAsState(
+        targetValue = open?.let { issueColors(it.level).first } ?: Color.Transparent,
+        animationSpec = MotionSprings.Surface.specOrSnap(reduced),
+        label = "issue-plate",
+    )
+    GlidingSurfaceColumn(
+        selectedKey = openIndex,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = plate,
+    ) {
+        issues.forEachIndexed { index, issue ->
+            IssueRow(
+                issue = issue,
+                open = openIndex == index,
+                reduced = reduced,
+                onClick = { openIndex = if (openIndex == index) null else index },
+                modifier = Modifier.highlightAnchor(index),
+            )
+        }
+    }
+}
+
+/** 级别 → (底板色, 底板上的文字色)。 */
+@Composable
+private fun issueColors(level: CheckIssue.Level): Pair<Color, Color> {
     val scheme = MaterialTheme.colorScheme
-    val (container, content) = when (issue.level) {
+    return when (level) {
         CheckIssue.Level.ERROR -> scheme.errorContainer to scheme.onErrorContainer
         CheckIssue.Level.WARNING -> scheme.tertiaryContainer to scheme.onTertiaryContainer
         CheckIssue.Level.INFO -> scheme.surfaceVariant to scheme.onSurfaceVariant
     }
+}
+
+@Composable
+private fun IssueRow(
+    issue: CheckIssue,
+    open: Boolean,
+    reduced: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val content = issueColors(issue.level).second
+    val dot = when (issue.level) {
+        CheckIssue.Level.ERROR -> scheme.error
+        CheckIssue.Level.WARNING -> scheme.tertiary
+        CheckIssue.Level.INFO -> scheme.outline
+    }
+    val textColor by animateColorAsState(
+        targetValue = if (open) content else scheme.onSurface,
+        animationSpec = MotionSprings.Surface.specOrSnap(reduced),
+        label = "issue-text",
+    )
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .background(container, RoundedCornerShape(10.dp))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .animateContentSize(MotionSprings.Surface.specOrSnap(reduced, IntSize(1, 1))),
         verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        Box(
+            modifier = Modifier
+                .padding(top = 5.dp)
+                .size(7.dp)
+                .background(dot, CircleShape),
+        )
         Text(
             text = issue.message,
             style = MaterialTheme.typography.bodySmall,
-            color = content,
+            color = textColor,
+            maxLines = if (open) Int.MAX_VALUE else 2,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
