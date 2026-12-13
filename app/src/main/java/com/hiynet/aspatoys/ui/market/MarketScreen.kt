@@ -1,8 +1,31 @@
 package com.hiynet.aspatoys.ui.market
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.BoundsTransform
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -11,10 +34,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +49,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,24 +57,29 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -66,12 +96,18 @@ import com.hiynet.aspatoys.ui.components.MessageBanner
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.components.PackageReportContent
 import com.hiynet.aspatoys.ui.components.Pill
+import com.hiynet.aspatoys.ui.components.SkeletonBlock
 import com.hiynet.aspatoys.ui.components.SkeletonDetail
+import com.hiynet.aspatoys.ui.components.SkeletonLine
 import com.hiynet.aspatoys.ui.components.SkeletonList
+import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.format.Formats
+import com.hiynet.aspatoys.ui.theme.ToysMotion
 import com.hiynet.aspatoys.ui.theme.ToysPageHeading
 import com.hiynet.aspatoys.ui.theme.toysPanel
 import com.hiynet.aspatoys.ui.theme.toysPressFeedback
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 /**
  * 市场页：搜索 / 排序 / 标签筛选 → 目录 → 详情 → 下载并安装。
@@ -79,7 +115,7 @@ import com.hiynet.aspatoys.ui.theme.toysPressFeedback
  * 下载边下边算 SHA-256，检查通过就直接经 Shizuku 写进加载器；检查没过则停在报告里，
  * 把「为什么没装」说清楚（哈希不符、包结构不对、SDK 门槛、降级）。
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun MarketScreen(
     controller: MarketController,
@@ -93,12 +129,35 @@ fun MarketScreen(
         if (controller.consentGranted && controller.items.isEmpty() && !controller.loading) controller.refresh()
     }
 
+    val reducedMotion = rememberReducedMotion()
+    // 点开列表卡片时记下的卡片头：详情还在加载时就有封面和名字可以变形过去。
+    var pendingModHeader by remember { mutableStateOf<CardHeader?>(null) }
+    var pendingResHeader by remember { mutableStateOf<CardHeader?>(null) }
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val wide = maxWidth >= 900.dp
         val detail = controller.detail
         val detailOpen = detail != null || controller.detailLoading || controller.detailError != null
         val resDetail = controller.resourceDetail
         val resDetailOpen = resDetail != null || controller.resourceDetailLoading || controller.resourceDetailError != null
+
+        // 详情加载好之后以详情为准；还在加载时用点开那张卡片的信息（从别的页面跳进来时没有，就等详情）。
+        val modHeader = detail?.let { CardHeader("mod:${it.id}", it.name.ifBlank { it.id }, it.id) }
+            ?: pendingModHeader?.takeIf { controller.detailLoading }
+        val resHeader = resDetail?.let { CardHeader("res:${it.id}", it.name.ifBlank { it.id }, "res:${it.id}") }
+            ?: pendingResHeader?.takeIf { controller.resourceDetailLoading }
+        // 当前「被拿起来」的那张卡：它在列表里的封面和标题让位给详情卡片头。
+        val liftedKey = when {
+            detailOpen -> modHeader?.key
+            resDetailOpen -> resHeader?.key
+            else -> null
+        }
+
+        SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+        CompositionLocalProvider(
+            LocalCardMorph provides if (reducedMotion) null else this,
+            LocalLiftedCard provides liftedKey,
+        ) {
 
         val currentEmpty = if (controller.mode == MarketController.Mode.RESOURCES) controller.resourceItems.isEmpty() else controller.items.isEmpty()
 
@@ -199,7 +258,14 @@ fun MarketScreen(
                         ResourceRow(
                             item = item,
                             coverPath = controller.covers["res:${item.summary.id}"],
-                            onOpen = { controller.openResourceDetail(item.summary.id) },
+                            onOpen = {
+                                pendingResHeader = CardHeader(
+                                    "res:${item.summary.id}",
+                                    item.summary.name.ifBlank { item.summary.id },
+                                    "res:${item.summary.id}",
+                                )
+                                controller.openResourceDetail(item.summary.id)
+                            },
                             modifier = Modifier
                                 .padding(horizontal = 12.dp)
                                 .animateItem(),
@@ -213,7 +279,14 @@ fun MarketScreen(
                         MarketRow(
                             item = item,
                             coverPath = controller.covers[item.summary.id],
-                            onOpen = { controller.openDetail(item.summary.id) },
+                            onOpen = {
+                                pendingModHeader = CardHeader(
+                                    "mod:${item.summary.id}",
+                                    item.summary.name.ifBlank { item.summary.id },
+                                    item.summary.id,
+                                )
+                                controller.openDetail(item.summary.id)
+                            },
                             modifier = Modifier
                                 .padding(horizontal = 12.dp)
                                 .animateItem(),
@@ -232,82 +305,29 @@ fun MarketScreen(
             )
         }
 
-        if (detailOpen) {
-            if (wide) {
-                Dialog(
-                    onDismissRequest = controller::closeDetail,
-                    properties = DialogProperties(usePlatformDefaultWidth = false),
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth(0.92f)
-                            .fillMaxHeight(0.9f)
-                            .widthIn(max = 760.dp),
-                        shape = RoundedCornerShape(20.dp),
-                        tonalElevation = 6.dp,
-                    ) {
-                        Column {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    "模组详情",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Spacer(Modifier.weight(1f))
-                                TextButton(onClick = controller::closeDetail) { Text("关闭") }
-                            }
-                            MarketDetailSheet(controller, detail)
-                        }
-                    }
-                }
-            } else {
-                ModalBottomSheet(
-                    onDismissRequest = controller::closeDetail,
-                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                ) {
-                    MarketDetailSheet(controller, detail)
-                }
-            }
+        // 详情层画在同一棵组合树里（不再用 ModalBottomSheet / Dialog 另开窗口），
+        // 列表卡片的封面和标题才能以共享元素的方式「长」进详情卡片头。
+        DetailLayer(
+            visible = detailOpen,
+            wide = wide,
+            title = "模组详情",
+            onDismiss = controller::closeDetail,
+        ) {
+            // 退场动画期间 controller.detail 已经清空：用最后一次的内容画完，卡片头才能变形回列表。
+            val shown = rememberLatest(detail, keep = detail != null)
+            val header = rememberLatest(modHeader, keep = modHeader != null)
+            MarketDetailSheet(controller, shown, header)
         }
 
-        if (resDetailOpen) {
-            if (wide) {
-                Dialog(
-                    onDismissRequest = controller::closeResourceDetail,
-                    properties = DialogProperties(usePlatformDefaultWidth = false),
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth(0.92f)
-                            .fillMaxHeight(0.9f)
-                            .widthIn(max = 760.dp),
-                        shape = RoundedCornerShape(20.dp),
-                        tonalElevation = 6.dp,
-                    ) {
-                        Column {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("资源详情", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Spacer(Modifier.weight(1f))
-                                TextButton(onClick = controller::closeResourceDetail) { Text("关闭") }
-                            }
-                            ResourceDetailSheet(controller, resDetail)
-                        }
-                    }
-                }
-            } else {
-                ModalBottomSheet(
-                    onDismissRequest = controller::closeResourceDetail,
-                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                ) {
-                    ResourceDetailSheet(controller, resDetail)
-                }
-            }
+        DetailLayer(
+            visible = resDetailOpen,
+            wide = wide,
+            title = "资源详情",
+            onDismiss = controller::closeResourceDetail,
+        ) {
+            val shown = rememberLatest(resDetail, keep = resDetail != null)
+            val header = rememberLatest(resHeader, keep = resHeader != null)
+            ResourceDetailSheet(controller, shown, header)
         }
 
         // 下载 / 安装进度画在全局进度面板（Operations）里；检查报告等面板关掉再弹，免得两层叠在一起。
@@ -354,6 +374,8 @@ fun MarketScreen(
                     }
                 }
             }
+        }
+        }
         }
     }
 }
@@ -516,9 +538,10 @@ private fun MarketRow(
             .padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        val cardKey = "mod:${summary.id}"
         CoverThumb(
             path = coverPath,
-            modifier = Modifier.size(64.dp),
+            modifier = Modifier.cardMorph(cardKey, MorphPart.Cover).size(64.dp),
             fallback = summary.name,
         )
         Column(modifier = Modifier.weight(1f)) {
@@ -529,7 +552,7 @@ private fun MarketRow(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier.weight(1f, fill = false).cardMorph(cardKey, MorphPart.Title),
                 )
                 if (item.installed) {
                     Spacer(Modifier.width(6.dp))
@@ -573,7 +596,7 @@ private fun MarketRow(
 }
 
 @Composable
-private fun MarketDetailSheet(controller: MarketController, detail: MarketModDetail?) {
+private fun MarketDetailSheet(controller: MarketController, detail: MarketModDetail?, header: CardHeader?) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -581,27 +604,32 @@ private fun MarketDetailSheet(controller: MarketController, detail: MarketModDet
             .padding(horizontal = 20.dp)
             .padding(bottom = 28.dp),
     ) {
-        val loading = controller.detailLoading
         val error = controller.detailError
 
-        if (loading && detail == null) {
-            SkeletonDetail()
-        } else if (error != null) {
+        if (error != null) {
             MessageBanner(error)
-        } else if (detail != null) {
+        } else if (header == null) {
+            SkeletonDetail()
+        } else {
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 CoverThumb(
-                    path = controller.covers[detail.id],
-                    modifier = Modifier.size(84.dp),
-                    fallback = detail.name,
+                    path = controller.covers[header.coverKey],
+                    modifier = Modifier.cardMorph(header.key, MorphPart.Cover).size(84.dp),
+                    fallback = header.title,
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        detail.name.ifBlank { detail.id },
+                        header.title,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.cardMorph(header.key, MorphPart.Title),
                     )
                     Spacer(Modifier.height(4.dp))
+                    if (detail == null) {
+                        // 卡片头已经到位，其余部分还在路上。
+                        SkeletonLine(0.45f, 11.dp)
+                        return@Column
+                    }
                     Text(
                         buildString {
                             if (detail.author.isNotBlank()) append(detail.author)
@@ -618,6 +646,11 @@ private fun MarketDetailSheet(controller: MarketController, detail: MarketModDet
                         }
                     }
                 }
+            }
+
+            if (detail == null) {
+                DetailBodySkeleton()
+                return@Column
             }
 
             if (detail.summary.isNotBlank()) {
@@ -906,7 +939,8 @@ private fun ResourceRow(
             .padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        CoverThumb(path = coverPath, modifier = Modifier.size(64.dp), fallback = s.name)
+        val cardKey = "res:${s.id}"
+        CoverThumb(path = coverPath, modifier = Modifier.cardMorph(cardKey, MorphPart.Cover).size(64.dp), fallback = s.name)
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Pill(s.typeName.ifBlank { resourceTypeLabel(s.type) })
@@ -916,7 +950,7 @@ private fun ResourceRow(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
+                    modifier = Modifier.weight(1f, fill = false).cardMorph(cardKey, MorphPart.Title),
                 )
                 if (item.installed) {
                     Pill(
@@ -954,7 +988,7 @@ private fun ResourceRow(
 }
 
 @Composable
-private fun ResourceDetailSheet(controller: MarketController, detail: ResourceDetail?) {
+private fun ResourceDetailSheet(controller: MarketController, detail: ResourceDetail?, header: CardHeader?) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -962,23 +996,38 @@ private fun ResourceDetailSheet(controller: MarketController, detail: ResourceDe
             .padding(horizontal = 20.dp)
             .padding(bottom = 28.dp),
     ) {
-        if (controller.resourceDetailLoading && detail == null) {
-            SkeletonDetail()
-        } else if (controller.resourceDetailError != null) {
+        if (controller.resourceDetailError != null) {
             MessageBanner(controller.resourceDetailError!!)
-        } else if (detail != null) {
+        } else if (header == null) {
+            SkeletonDetail()
+        } else {
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                CoverThumb(path = controller.covers["res:${detail.id}"], modifier = Modifier.size(84.dp), fallback = detail.name)
+                CoverThumb(
+                    path = controller.covers[header.coverKey],
+                    modifier = Modifier.cardMorph(header.key, MorphPart.Cover).size(84.dp),
+                    fallback = header.title,
+                )
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Pill(detail.typeName.ifBlank { resourceTypeLabel(detail.type) })
-                        if (detail.contentRating != "general" && detail.contentRating.isNotBlank()) {
-                            Pill(detail.contentRating)
+                    if (detail != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Pill(detail.typeName.ifBlank { resourceTypeLabel(detail.type) })
+                            if (detail.contentRating != "general" && detail.contentRating.isNotBlank()) {
+                                Pill(detail.contentRating)
+                            }
                         }
+                        Spacer(Modifier.height(4.dp))
                     }
+                    Text(
+                        header.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.cardMorph(header.key, MorphPart.Title),
+                    )
                     Spacer(Modifier.height(4.dp))
-                    Text(detail.name.ifBlank { detail.id }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(4.dp))
+                    if (detail == null) {
+                        SkeletonLine(0.45f, 11.dp)
+                        return@Column
+                    }
                     Text(
                         buildString {
                             if (detail.author.isNotBlank()) append(detail.author)
@@ -989,6 +1038,11 @@ private fun ResourceDetailSheet(controller: MarketController, detail: ResourceDe
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+
+            if (detail == null) {
+                DetailBodySkeleton()
+                return@Column
             }
 
             if (detail.summary.isNotBlank()) {
@@ -1089,5 +1143,209 @@ private fun ResourceVersionRow(
         EmphasisButton(primary = isLatest, onClick = onDownload, enabled = !downloading) {
             Text(if (isLatest) "下载并安装" else "安装此版本")
         }
+    }
+}
+
+// ============================== 卡片 → 详情 共享元素（demo-06） ==============================
+
+/**
+ * 详情卡片头：列表里点开时就已知的封面与名字。详情还在加载时先拿它画卡片头，
+ * 封面和标题才能在点下去的那一刻就开始从列表「长」进详情。
+ *
+ * [key] 是共享元素的身份（`mod:<id>` / `res:<id>`）；[coverKey] 是 [MarketController.covers] 里的键。
+ */
+private data class CardHeader(val key: String, val title: String, val coverKey: String)
+
+/** 一张卡片里参与变形的部件。 */
+private enum class MorphPart { Cover, Title }
+
+/** 共享元素的作用域；减少动画时为 null，所有部件原样显示、不做变形。 */
+private val LocalCardMorph = staticCompositionLocalOf<SharedTransitionScope?> { null }
+
+/** 详情层的显隐作用域；只在详情层里面有值，借此区分「列表这一头」和「详情那一头」。 */
+private val LocalDetailVisibility = compositionLocalOf<AnimatedVisibilityScope?> { null }
+
+/** 当前被拿起来、正在详情里显示的卡片 [CardHeader.key]；它在列表里的部件暂时让位。 */
+private val LocalLiftedCard = compositionLocalOf<String?> { null }
+
+/** 卡片变形走 demo-06 的 morph 弹簧 spring(440, 35)：阻尼比约 0.83，不过冲太多。 */
+@OptIn(ExperimentalSharedTransitionApi::class)
+private val CardMorphBounds = BoundsTransform { _, _ ->
+    spring(dampingRatio = 0.83f, stiffness = 440f, visibilityThreshold = Rect.VisibilityThreshold)
+}
+
+/**
+ * 把封面 / 标题标成卡片 [key] 的共享元素。
+ *
+ * 列表一头的显隐由我们自己管（卡片被拿起时隐藏），详情一头跟着详情层的进出动画走；
+ * 两头 key 相同，打开时从列表飞进详情，关闭时飞回原位。
+ */
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun Modifier.cardMorph(key: String, part: MorphPart): Modifier {
+    val scope = LocalCardMorph.current ?: return this
+    val detailScope = LocalDetailVisibility.current
+    val lifted = LocalLiftedCard.current
+    return with(scope) {
+        val state = rememberSharedContentState("${part.name}:$key")
+        if (detailScope != null) {
+            this@cardMorph.sharedElement(state, detailScope, boundsTransform = CardMorphBounds, zIndexInOverlay = 1f)
+        } else {
+            this@cardMorph.sharedElementWithCallerManagedVisibility(
+                state,
+                visible = lifted != key,
+                boundsTransform = CardMorphBounds,
+                zIndexInOverlay = 1f,
+            )
+        }
+    }
+}
+
+/** 退场动画期间数据已经清空时，继续用最后一次有效的值画完。 */
+@Composable
+private fun <T> rememberLatest(value: T, keep: Boolean): T {
+    // 普通容器而不是 State：只在组合里同步，不引起额外重组（同 OperationHost 的做法）。
+    val holder = remember { LatestHolder(value) }
+    if (keep) holder.value = value
+    return holder.value
+}
+
+private class LatestHolder<T>(var value: T)
+
+/**
+ * 自绘的详情层：竖屏是从底部升起的面板，横屏宽屏是居中的卡片。
+ *
+ * 与原来的 ModalBottomSheet / Dialog 相比，它和列表在同一棵组合树里，封面和标题可以做共享元素变形；
+ * 返回键、点遮罩、下拉把手都能关闭。它画在市场页内容区里，所以不会盖住底部 Dock。
+ */
+@Composable
+private fun DetailLayer(
+    visible: Boolean,
+    wide: Boolean,
+    title: String,
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val reducedMotion = rememberReducedMotion()
+    val scheme = MaterialTheme.colorScheme
+    BackHandler(enabled = visible, onBack = onDismiss)
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(ToysMotion.Enter)),
+        exit = fadeOut(tween(ToysMotion.Exit)),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(scheme.scrim.copy(alpha = 0.32f))
+                .clickable(interactionSource = null, indication = null, onClick = onDismiss),
+        )
+    }
+
+    val enter = when {
+        reducedMotion -> fadeIn(snap())
+        wide -> scaleIn(spring(dampingRatio = 0.83f, stiffness = 440f), initialScale = 0.94f) + fadeIn(tween(ToysMotion.Enter))
+        else -> slideInVertically(spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow)) { it } +
+            fadeIn(tween(ToysMotion.Enter))
+    }
+    val exit = when {
+        reducedMotion -> fadeOut(snap())
+        wide -> scaleOut(tween(ToysMotion.Exit), targetScale = 0.96f) + fadeOut(tween(ToysMotion.Exit))
+        else -> slideOutVertically(spring(dampingRatio = 1f, stiffness = Spring.StiffnessMedium)) { it } +
+            fadeOut(tween(ToysMotion.Exit))
+    }
+    AnimatedVisibility(visible = visible, enter = enter, exit = exit) {
+        CompositionLocalProvider(LocalDetailVisibility provides this) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = if (wide) Alignment.Center else Alignment.BottomCenter,
+            ) {
+                if (wide) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth(0.92f)
+                            .fillMaxHeight(0.9f)
+                            .widthIn(max = 760.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        tonalElevation = 6.dp,
+                    ) {
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.weight(1f))
+                                TextButton(onClick = onDismiss) { Text("关闭") }
+                            }
+                            content()
+                        }
+                    }
+                } else {
+                    DetailSheetSurface(onDismiss = onDismiss, reducedMotion = reducedMotion, content = content)
+                }
+            }
+        }
+    }
+}
+
+/** 竖屏详情面板：外观照 ModalBottomSheet（顶部大圆角 + 把手），把手可以往下拖关闭。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DetailSheetSurface(
+    onDismiss: () -> Unit,
+    reducedMotion: Boolean,
+    content: @Composable () -> Unit,
+) {
+    val dismissDistance = with(LocalDensity.current) { 96.dp.toPx() }
+    val drag = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val dragState = rememberDraggableState { delta ->
+        scope.launch { drag.snapTo((drag.value + delta).coerceAtLeast(0f)) }
+    }
+    Surface(
+        modifier = Modifier
+            .widthIn(max = BottomSheetDefaults.SheetMaxWidth)
+            .fillMaxWidth()
+            .padding(top = 24.dp)
+            .offset { IntOffset(0, drag.value.roundToInt()) },
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        color = BottomSheetDefaults.ContainerColor,
+        tonalElevation = 1.dp,
+    ) {
+        Column(modifier = if (reducedMotion) Modifier else Modifier.animateContentSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .draggable(
+                        state = dragState,
+                        orientation = Orientation.Vertical,
+                        onDragStopped = { velocity ->
+                            if (drag.value > dismissDistance || velocity > 1800f) {
+                                onDismiss()
+                            } else {
+                                drag.animateTo(0f, spring(dampingRatio = 1f, stiffness = Spring.StiffnessMedium))
+                            }
+                        },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                BottomSheetDefaults.DragHandle()
+            }
+            content()
+        }
+    }
+}
+
+/** 卡片头已经就位、正文还在加载时的占位。 */
+@Composable
+private fun DetailBodySkeleton() {
+    Column(modifier = Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SkeletonLine(1f, 11.dp)
+        SkeletonLine(0.92f, 11.dp)
+        SkeletonLine(0.6f, 11.dp)
+        Spacer(Modifier.height(8.dp))
+        repeat(2) { SkeletonBlock(modifier = Modifier.fillMaxWidth(), height = 64.dp, corner = 12.dp) }
     }
 }
