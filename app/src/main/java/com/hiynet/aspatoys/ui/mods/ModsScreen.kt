@@ -92,11 +92,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import com.hiynet.aspatoys.R
-import com.hiynet.aspatoys.data.apps.InstalledAppRepository
 import com.hiynet.aspatoys.data.mods.ModEntry
 import com.hiynet.aspatoys.data.mods.ModIssue
 import com.hiynet.aspatoys.data.mods.ModListFilter
@@ -110,11 +108,9 @@ import com.hiynet.aspatoys.ui.components.PackageReportContent
 import com.hiynet.aspatoys.ui.components.Pill
 import com.hiynet.aspatoys.ui.components.SegmentedProgressRing
 import com.hiynet.aspatoys.ui.components.SkeletonList
-import com.hiynet.aspatoys.ui.components.TargetChip
 import com.hiynet.aspatoys.ui.components.rememberStoragePermissionRequest
 import com.hiynet.aspatoys.ui.format.Formats
 import com.hiynet.aspatoys.ui.loader.CesiumLoaderSection
-import com.hiynet.cesiumloader.core.AndroidPaths
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import com.hiynet.aspatoys.ui.theme.ToysPageHeading
 import com.hiynet.aspatoys.ui.theme.toysPressFeedback
@@ -137,18 +133,12 @@ fun ModsScreen(
 ) {
     var showReport by remember { mutableStateOf(false) }
     LaunchedEffect(controller.report) { showReport = controller.report != null }
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     fun refreshAll() {
         controller.refresh()
         onCheckUpdates()
     }
-    // 标题上的目标标记：当前在改哪个包的游戏，包名换了要跟着换应用名。
-    val targetLabel = remember(controller.gamePackage) {
-        InstalledAppRepository.appLabel(context, controller.gamePackage)
-    }
-
     val pickZip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) controller.checkContentUri(uri)
     }
@@ -283,14 +273,6 @@ fun ModsScreen(
                             title = "模组",
                             subtitle = "管理 CesiumLoader 加载器与已装模组。",
                             modifier = Modifier.weight(1f),
-                            target = {
-                                TargetChip(
-                                    label = targetLabel,
-                                    packageName = controller.gamePackage,
-                                    knownChannel = AndroidPaths.isGamePackage(controller.gamePackage),
-                                    onClick = onOpenOverview,
-                                )
-                            },
                         )
                         if (onOpenAccount != null) {
                             OutlinedButton(

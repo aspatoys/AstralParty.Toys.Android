@@ -64,6 +64,9 @@ import com.hiynet.aspatoys.ui.theme.ToysMotion
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.BorderStroke
 
 /**
  * 一次性的轻提示（启用、停用、保存这类很快、做完就完的操作）。
@@ -134,7 +137,8 @@ object Snackbars {
  * - 点了「撤销」后，条里的元素从左到右错峰 38ms 回弹收起，再整条退场——
  *   和「到点自己消失」区分开，用户能看出撤销确实生效了。
  *
- * 颜色取主题的反色表面（inverseSurface），浅色主题下是深条，深色主题下是浅条，始终和背景拉开对比。
+ * 颜色见 [undoBarColors]：浅色主题用反色表面画深条；深色主题不再反成刺眼的浅条，
+ * 改用最高一级的深色容器 + 细描边，按钮用主色，和页面拉开层次但不晃眼。
  */
 @Composable
 fun ToysSnackbarHost(modifier: Modifier = Modifier) {
@@ -200,14 +204,15 @@ private fun <T> UndoBarSpring() = MotionSprings.Spec360x30.spec<T>()
 
 @Composable
 private fun AnimatedVisibilityScope.UndoBar(data: SnackbarData, reducedMotion: Boolean, onAction: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
+    val colors = undoBarColors()
     val visuals = data.visuals
     Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.BottomCenter) {
         Surface(
             modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            color = scheme.inverseSurface,
-            contentColor = scheme.inverseOnSurface,
+            color = colors.container,
+            contentColor = colors.content,
+            border = colors.border,
             shadowElevation = 8.dp,
         ) {
             Row(
@@ -220,7 +225,7 @@ private fun AnimatedVisibilityScope.UndoBar(data: SnackbarData, reducedMotion: B
                 Text(
                     visuals.message,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.inverseOnSurface,
+                    color = colors.content,
                     maxLines = 3,
                     modifier = Modifier
                         .weight(1f)
@@ -241,9 +246,9 @@ private fun AnimatedVisibilityScope.UndoBar(data: SnackbarData, reducedMotion: B
                             .graphicsLayer { scaleX = pressScale; scaleY = pressScale },
                         interactionSource = interaction,
                         shape = RoundedCornerShape(50),
-                        // 实心反色主色胶囊：在深条上最醒目的那一个点。
-                        color = scheme.inversePrimary,
-                        contentColor = scheme.inverseSurface,
+                        // 实心主色胶囊：条上最醒目的那一个点。
+                        color = colors.action,
+                        contentColor = colors.onAction,
                     ) {
                         Text(
                             if (label == "撤销") "↶ $label" else label,
@@ -255,6 +260,41 @@ private fun AnimatedVisibilityScope.UndoBar(data: SnackbarData, reducedMotion: B
                 }
             }
         }
+    }
+}
+
+private class UndoBarColors(
+    val container: Color,
+    val content: Color,
+    val action: Color,
+    val onAction: Color,
+    val border: BorderStroke?,
+)
+
+/**
+ * 撤销条配色。按当前表面色亮度判断深浅（跟随 App 自己的主题设置，而不只是系统深色模式）：
+ * - 浅色：反色表面深条 + 反色主色按钮（demo-04 原样）；
+ * - 深色：surfaceContainerHighest 深色条 + outlineVariant 细描边 + primary 实心按钮。
+ */
+@Composable
+private fun undoBarColors(): UndoBarColors {
+    val scheme = MaterialTheme.colorScheme
+    return if (scheme.surface.luminance() < 0.5f) {
+        UndoBarColors(
+            container = scheme.surfaceContainerHighest,
+            content = scheme.onSurface,
+            action = scheme.primary,
+            onAction = scheme.onPrimary,
+            border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f)),
+        )
+    } else {
+        UndoBarColors(
+            container = scheme.inverseSurface,
+            content = scheme.inverseOnSurface,
+            action = scheme.inversePrimary,
+            onAction = scheme.inverseSurface,
+            border = null,
+        )
     }
 }
 

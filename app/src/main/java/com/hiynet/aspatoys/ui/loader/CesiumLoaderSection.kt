@@ -31,6 +31,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.apps.InstalledAppRepository
@@ -139,19 +140,23 @@ fun CesiumLoaderSection(
                 }
             }
 
-            FlowRow(
+            // 两个主操作并排各占一半，都用实心高亮按钮。
+            Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 EmphasisButton(
-                    primary = status?.injected != true,
+                    primary = true,
+                    modifier = Modifier.weight(1f),
                     enabled = !operationBusy && status?.shizukuGranted == true,
                     onClick = { pendingAction = "安装内置加载器" },
-                ) { Text("安装内置加载器") }
-                OutlinedButton(
+                ) { Text("安装内置加载器", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                EmphasisButton(
+                    primary = true,
+                    modifier = Modifier.weight(1f),
                     enabled = !operationBusy && status?.shizukuGranted == true,
                     onClick = { pendingAction = "注入游戏" },
-                ) { Text("注入游戏") }
+                ) { Text("注入游戏", maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
 
             MotionExpandable(expanded = expanded) {

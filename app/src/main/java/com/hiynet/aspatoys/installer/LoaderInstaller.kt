@@ -273,6 +273,7 @@ class LoaderInstaller(
             useLegacyProfile = !isChannel,
             needsBundleUpgrade = { assetHooksState(it) == false },
             allowInPlaceUpgrade = { hookState(it) == true && assetHooksState(it) == false },
+            alreadyPatched = { hookState(it) == true },
             verifiedOriginalHashes = if (isChannel) emptySet() else setOf(HOT_UPDATE_2_0_0_SHA256),
         )
     }
