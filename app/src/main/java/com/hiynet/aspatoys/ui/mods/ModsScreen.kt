@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -80,9 +81,11 @@ import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.apps.InstalledAppRepository
 import com.hiynet.aspatoys.data.mods.ModEntry
 import com.hiynet.aspatoys.data.mods.ModIssue
+import com.hiynet.aspatoys.data.mods.ModListFilter
 import com.hiynet.aspatoys.data.mods.ModSort
 import com.hiynet.aspatoys.data.settings.StorageAccess
 import com.hiynet.aspatoys.ui.components.EmphasisButton
+import com.hiynet.aspatoys.ui.components.FastScroller
 import com.hiynet.aspatoys.ui.components.MessageBanner
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.components.PackageReportContent
@@ -157,12 +160,36 @@ fun ModsScreen(
                 onDismiss = controller::closeConfig,
             )
         } else {
+            val listState = rememberLazyListState()
+            val scanned = controller.scanMode.isNotBlank()
+            val authorized = scanned && !controller.scanMode.startsWith("直读")
+            val loaderInstalled = controller.installedSdkVersion != null
+            val ready = authorized && loaderInstalled
+            val showReadiness = scanned && !ready
+            val showScanError = controller.scanError != null && authorized
+            val canGrantDirectAccess = StorageAccess.usesLegacyPermissions ||
+                !controller.loaderRootPath.contains("/Android/data/")
+            val showStorageAccess = scanned && !authorized && !controller.storageAccessGranted && canGrantDirectAccess
+            val issues = controller.issues
+            val visible = controller.visibleInstalled
+
+            // 精确计算模组列表第一项在 LazyColumn 里的下标，供右侧快滑把手定位。
+            val firstModIndex = 2 + // 标题 + 已装计数卡
+                (if (showReadiness) 1 else 0) +
+                (if (showScanError) 1 else 0) +
+                (if (showStorageAccess) 1 else 0) +
+                2 + // 消息横幅 + 本地安装按钮
+                (if (issues.isNotEmpty()) 1 + issues.size else 0) +
+                1 // 搜索与排序栏
+
             PullToRefreshBox(
                 isRefreshing = controller.scanning && controller.installed.isNotEmpty(),
                 onRefresh = controller::refresh,
                 modifier = Modifier.fillMaxSize(),
             ) {
+            Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -250,11 +277,7 @@ fun ModsScreen(
                 }
 
                 // 准备清单：每一步只看最近一次扫描的真实结果。还没扫过（scanMode 为空）时先不显示，免得闪一下。
-                val scanned = controller.scanMode.isNotBlank()
-                val authorized = scanned && !controller.scanMode.startsWith("直读")
-                val loaderInstalled = controller.installedSdkVersion != null
-                val ready = authorized && loaderInstalled
-                if (scanned && !ready) {
+                if (showReadiness) {
                     item {
                         ReadinessCard(
                             authorized = authorized,
@@ -267,7 +290,7 @@ fun ModsScreen(
                     }
                 }
 
-                if (controller.scanError != null && authorized) {
+                if (showScanError) {
                     item {
                         MessageBanner(
                             text = controller.scanError!!,
@@ -279,9 +302,7 @@ fun ModsScreen(
                 }
 
                 // Android 11+ 的所有文件访问权限仍受 Android/data 的目录限制。
-                val canGrantDirectAccess = StorageAccess.usesLegacyPermissions ||
-                    !controller.loaderRootPath.contains("/Android/data/")
-                if (scanned && !authorized && !controller.storageAccessGranted && canGrantDirectAccess) {
+                if (showStorageAccess) {
                     item { StorageAccessCard(requestStoragePermission, controller::refreshAccess) }
                 }
 
@@ -325,7 +346,6 @@ fun ModsScreen(
                     }
                 }
 
-                val issues = controller.issues
                 if (issues.isNotEmpty()) {
                     item {
                         Text(
@@ -352,7 +372,6 @@ fun ModsScreen(
                             onSelectSort = controller::selectSort,
                         )
                     }
-                    val visible = controller.visibleInstalled
                     if (visible.isEmpty()) {
                         item {
                             Column(
@@ -378,6 +397,16 @@ fun ModsScreen(
                         }
                     }
                 }
+            }
+            if (!showSkeleton && visible.isNotEmpty()) {
+                FastScroller(
+                    listState = listState,
+                    itemCount = visible.size,
+                    firstItemIndex = firstModIndex,
+                    labelForIndex = { idx -> ModListFilter.indexLabel(visible[idx], controller.sortBy) },
+                    subtitleForIndex = { idx -> visible[idx].shownName },
+                )
+            }
             }
             }
         }

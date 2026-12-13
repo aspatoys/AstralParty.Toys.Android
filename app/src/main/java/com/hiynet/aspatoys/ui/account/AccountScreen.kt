@@ -693,12 +693,27 @@ private fun AccountStatsCard(
             "皮肤数" to overview.skinCount.toString(),
             "饰品数" to overview.adornCount.toString(),
             "通关地图" to overview.winMaps.size.toString(),
-            "最常用角色" to if (overview.useHeroId > 0) catalog.heroName(overview.useHeroId, language) else "—",
             "信誉分" to "${overview.creditScore} / 100",
-            "注册时间" to formatEpochSec(overview.createdAtSec),
-            "上次登录" to formatEpochSec(overview.lastLoginAtSec),
         )
         MetricGrid(metrics)
+
+        // 时间与较长字段单独占全宽展示，避免在 3 列网格里被截断。
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (overview.useHeroId > 0) {
+                    AccountDetailRow("最常用角色", catalog.heroName(overview.useHeroId, language))
+                }
+                AccountDetailRow("注册时间", formatEpochSec(overview.createdAtSec), monospace = true)
+                AccountDetailRow("上次登录", formatEpochSec(overview.lastLoginAtSec), monospace = true)
+            }
+        }
 
         if (overview.achieveIds.isNotEmpty()) {
             Spacer(Modifier.height(4.dp))
@@ -765,6 +780,27 @@ private fun AccountStatsCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AccountDetailRow(label: String, value: String, monospace: Boolean = false) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
+        )
     }
 }
 

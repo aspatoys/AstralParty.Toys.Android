@@ -4,6 +4,8 @@ import com.hiynet.aspatoys.data.loader.InMemoryLoaderFs
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.File
+import java.time.LocalDate
+import java.time.ZoneId
 
 class ModListFilterTest {
     private fun mod(
@@ -36,12 +38,13 @@ class ModListFilterTest {
     )
 
     @Test
-    fun sortsByNameAscendingAndDescending() {
+    fun sortsByNameAscendingAndDescendingWithChinesePinyin() {
         val asc = ModListFilter.apply(sample, "", ModSort.NAME, ascending = true)
-        assertEquals(listOf("AlphaMod", "NoTimeMod", "ZetaMod", "SpeedHackMod"), asc.map { it.name })
+        // 变速（B）按中文拼音排在 Alpha（A）之后、Zeta（Z）之前
+        assertEquals(listOf("AlphaMod", "NoTimeMod", "SpeedHackMod", "ZetaMod"), asc.map { it.name })
 
         val desc = ModListFilter.apply(sample, "", ModSort.NAME, ascending = false)
-        assertEquals(listOf("SpeedHackMod", "ZetaMod", "NoTimeMod", "AlphaMod"), desc.map { it.name })
+        assertEquals(listOf("ZetaMod", "SpeedHackMod", "NoTimeMod", "AlphaMod"), desc.map { it.name })
     }
 
     @Test
@@ -56,10 +59,35 @@ class ModListFilterTest {
     @Test
     fun sortsByEnabledStatusWithAlphabeticalTieBreak() {
         val enabledFirst = ModListFilter.apply(sample, "", ModSort.STATUS, ascending = false)
-        assertEquals(listOf("ZetaMod", "SpeedHackMod", "AlphaMod", "NoTimeMod"), enabledFirst.map { it.name })
+        // 已启用组内按拼音：变速（B）在 Zeta（Z）前
+        assertEquals(listOf("SpeedHackMod", "ZetaMod", "AlphaMod", "NoTimeMod"), enabledFirst.map { it.name })
 
         val disabledFirst = ModListFilter.apply(sample, "", ModSort.STATUS, ascending = true)
-        assertEquals(listOf("AlphaMod", "NoTimeMod", "ZetaMod", "SpeedHackMod"), disabledFirst.map { it.name })
+        assertEquals(listOf("AlphaMod", "NoTimeMod", "SpeedHackMod", "ZetaMod"), disabledFirst.map { it.name })
+    }
+
+    @Test
+    fun indexLabelMatchesEachSortMode() {
+        val zone = ZoneId.of("UTC")
+        val nowMs = LocalDate.of(2026, 12, 13).atStartOfDay(zone).toInstant().toEpochMilli() + 3_600_000L
+
+        assertEquals("A", ModListFilter.indexLabel(mod("AlphaMod", displayName = "Alpha 助手"), ModSort.NAME, nowMs, zone))
+        assertEquals("B", ModListFilter.indexLabel(mod("SpeedHackMod", displayName = "变速"), ModSort.NAME, nowMs, zone))
+        assertEquals("Z", ModListFilter.indexLabel(mod("CombatMod", displayName = "战斗概率"), ModSort.NAME, nowMs, zone))
+        assertEquals("#", ModListFilter.indexLabel(mod("123Mod", displayName = "123 模组"), ModSort.NAME, nowMs, zone))
+
+        assertEquals("已启用", ModListFilter.indexLabel(mod("A", enabled = true), ModSort.STATUS, nowMs, zone))
+        assertEquals("已停用", ModListFilter.indexLabel(mod("B", enabled = false), ModSort.STATUS, nowMs, zone))
+
+        val todayMs = LocalDate.of(2026, 12, 13).atStartOfDay(zone).toInstant().toEpochMilli()
+        val weekMs = LocalDate.of(2026, 12, 9).atStartOfDay(zone).toInstant().toEpochMilli()
+        val monthMs = LocalDate.of(2026, 12, 1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val olderMs = LocalDate.of(2026, 10, 15).atStartOfDay(zone).toInstant().toEpochMilli()
+        assertEquals("今天", ModListFilter.indexLabel(mod("T1", modifiedEpochMs = todayMs), ModSort.TIME, nowMs, zone))
+        assertEquals("7 天内", ModListFilter.indexLabel(mod("T2", modifiedEpochMs = weekMs), ModSort.TIME, nowMs, zone))
+        assertEquals("本月", ModListFilter.indexLabel(mod("T3", modifiedEpochMs = monthMs), ModSort.TIME, nowMs, zone))
+        assertEquals("2026-10", ModListFilter.indexLabel(mod("T4", modifiedEpochMs = olderMs), ModSort.TIME, nowMs, zone))
+        assertEquals("未知", ModListFilter.indexLabel(mod("T5", modifiedEpochMs = 0L), ModSort.TIME, nowMs, zone))
     }
 
     @Test
