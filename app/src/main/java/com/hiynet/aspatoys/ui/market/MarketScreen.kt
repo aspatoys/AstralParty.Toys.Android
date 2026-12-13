@@ -1,5 +1,7 @@
 package com.hiynet.aspatoys.ui.market
 
+import android.graphics.BitmapFactory
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
@@ -64,6 +66,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -71,16 +74,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.hiynet.aspatoys.data.market.MarketListItem
@@ -90,6 +98,8 @@ import com.hiynet.aspatoys.data.market.ResourceDetail
 import com.hiynet.aspatoys.data.market.ResourceListItem
 import com.hiynet.aspatoys.data.market.ResourceVersion
 import com.hiynet.aspatoys.data.settings.AppSettings
+import com.hiynet.aspatoys.ui.Destination
+import com.hiynet.aspatoys.ui.LocalDockFlights
 import com.hiynet.aspatoys.ui.components.CoverThumb
 import com.hiynet.aspatoys.ui.components.EmphasisButton
 import com.hiynet.aspatoys.ui.components.MessageBanner
@@ -107,7 +117,10 @@ import com.hiynet.aspatoys.ui.theme.ToysPageHeading
 import com.hiynet.aspatoys.ui.theme.toysPanel
 import com.hiynet.aspatoys.ui.theme.toysPressFeedback
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 市场页：搜索 / 排序 / 标签筛选 → 目录 → 详情 → 下载并安装。
@@ -134,6 +147,30 @@ fun MarketScreen(
     var pendingModHeader by remember { mutableStateOf<CardHeader?>(null) }
     var pendingResHeader by remember { mutableStateOf<CardHeader?>(null) }
 
+    // 安装成功 → 封面飞进底部导航（demo-15）。
+    val coverAnchors = remember { mutableMapOf<String, Rect>() }
+    val dockFlights = LocalDockFlights.current
+    val enteredAt = remember { SystemClock.uptimeMillis() }
+    val landing = controller.landing
+    LaunchedEffect(landing) {
+        val signal = landing ?: return@LaunchedEffect
+        // 页面不在时完成的安装不补放；减少动画时不飞。
+        if (signal.at < enteredAt || dockFlights == null || reducedMotion) {
+            controller.consumeLanding()
+            return@LaunchedEffect
+        }
+        // 进度面板是独立窗口，飞行画在它下面看不见：等它关掉或收成胶囊再飞。
+        snapshotFlow { Operations.current == null || Operations.collapsed }.first { it }
+        val target = if (signal.resource) Destination.CUSTOMIZE else Destination.MODS
+        // 详情开着就从详情卡片头起飞，否则从列表里那张卡片起飞；都不在屏幕上就只让图标弹一下。
+        val from = coverAnchors[DetailAnchorPrefix + signal.cardKey] ?: coverAnchors[signal.cardKey]
+        val cover = controller.covers[signal.coverKey]?.let { path ->
+            withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull() }
+        }
+        if (from == null || !dockFlights.launch(from, cover, signal.title, target)) dockFlights.bump(target)
+        controller.consumeLanding()
+    }
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val wide = maxWidth >= 900.dp
         val detail = controller.detail
@@ -157,6 +194,7 @@ fun MarketScreen(
         CompositionLocalProvider(
             LocalCardMorph provides if (reducedMotion) null else this,
             LocalLiftedCard provides liftedKey,
+            LocalCoverAnchors provides coverAnchors,
         ) {
 
         val currentEmpty = if (controller.mode == MarketController.Mode.RESOURCES) controller.resourceItems.isEmpty() else controller.items.isEmpty()
@@ -541,7 +579,7 @@ private fun MarketRow(
         val cardKey = "mod:${summary.id}"
         CoverThumb(
             path = coverPath,
-            modifier = Modifier.cardMorph(cardKey, MorphPart.Cover).size(64.dp),
+            modifier = Modifier.coverAnchor(cardKey).cardMorph(cardKey, MorphPart.Cover).size(64.dp),
             fallback = summary.name,
         )
         Column(modifier = Modifier.weight(1f)) {
@@ -614,7 +652,7 @@ private fun MarketDetailSheet(controller: MarketController, detail: MarketModDet
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 CoverThumb(
                     path = controller.covers[header.coverKey],
-                    modifier = Modifier.cardMorph(header.key, MorphPart.Cover).size(84.dp),
+                    modifier = Modifier.coverAnchor(header.key).cardMorph(header.key, MorphPart.Cover).size(84.dp),
                     fallback = header.title,
                 )
                 Column(modifier = Modifier.weight(1f)) {
@@ -940,7 +978,7 @@ private fun ResourceRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         val cardKey = "res:${s.id}"
-        CoverThumb(path = coverPath, modifier = Modifier.cardMorph(cardKey, MorphPart.Cover).size(64.dp), fallback = s.name)
+        CoverThumb(path = coverPath, modifier = Modifier.coverAnchor(cardKey).cardMorph(cardKey, MorphPart.Cover).size(64.dp), fallback = s.name)
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Pill(s.typeName.ifBlank { resourceTypeLabel(s.type) })
@@ -1004,7 +1042,7 @@ private fun ResourceDetailSheet(controller: MarketController, detail: ResourceDe
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 CoverThumb(
                     path = controller.covers[header.coverKey],
-                    modifier = Modifier.cardMorph(header.key, MorphPart.Cover).size(84.dp),
+                    modifier = Modifier.coverAnchor(header.key).cardMorph(header.key, MorphPart.Cover).size(84.dp),
                     fallback = header.title,
                 )
                 Column(modifier = Modifier.weight(1f)) {
@@ -1349,3 +1387,21 @@ private fun DetailBodySkeleton() {
         repeat(2) { SkeletonBlock(modifier = Modifier.fillMaxWidth(), height = 64.dp, corner = 12.dp) }
     }
 }
+
+// ============================== 封面起飞点（demo-15） ==============================
+
+/** 各卡片封面在根坐标里的位置，安装成功时封面从这里起飞；只在布局阶段写、起飞时读。 */
+private val LocalCoverAnchors = staticCompositionLocalOf<MutableMap<String, Rect>?> { null }
+
+/** 详情卡片头的封面登记时加的前缀：同一张卡在详情和列表里各有一个位置，详情优先。 */
+private const val DetailAnchorPrefix = "detail:"
+
+/** 登记封面位置（不受滚动容器裁剪，取真实位置）；离开组合时注销，免得从已经滚走的卡片起飞。 */
+@Composable
+private fun Modifier.coverAnchor(key: String): Modifier {
+    val anchors = LocalCoverAnchors.current ?: return this
+    val anchorKey = if (LocalDetailVisibility.current != null) DetailAnchorPrefix + key else key
+    DisposableEffect(anchors, anchorKey) { onDispose { anchors.remove(anchorKey) } }
+    return onGloballyPositioned { anchors[anchorKey] = Rect(it.positionInRoot(), it.size.toSize()) }
+}
+
