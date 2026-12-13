@@ -77,6 +77,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -102,6 +103,7 @@ import com.hiynet.aspatoys.ui.components.MessageBanner
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.components.PackageReportContent
 import com.hiynet.aspatoys.ui.components.Pill
+import com.hiynet.aspatoys.ui.components.SegmentedProgressRing
 import com.hiynet.aspatoys.ui.components.SkeletonList
 import com.hiynet.aspatoys.ui.components.TargetChip
 import com.hiynet.aspatoys.ui.components.rememberStoragePermissionRequest
@@ -175,6 +177,30 @@ fun ModsScreen(
             // 从列表里消失的卡片先留一会儿，播完向上收敛再真正移走；同一个模组回来时原位弹回。
             val departing = rememberDepartingMods()
             val rows = departing.merge(controller.visibleInstalled)
+
+            // 准备清单走完时不立刻消失：先让环填满、换成对勾，停一下再收起（demo-01 完成项收起）。
+            val readinessScanned = controller.scanMode.isNotBlank()
+            val readinessReady = readinessScanned && !controller.scanMode.startsWith("直读") &&
+                controller.installedSdkVersion != null
+            val readinessVisibility = remember { MutableTransitionState(readinessScanned && !readinessReady) }
+            var readinessLingering by remember { mutableStateOf(false) }
+            LaunchedEffect(readinessScanned, readinessReady) {
+                when {
+                    readinessScanned && !readinessReady -> {
+                        readinessLingering = false
+                        readinessVisibility.targetState = true
+                    }
+                    readinessReady && readinessVisibility.currentState -> {
+                        readinessLingering = true
+                        delay(READINESS_LINGER_MS)
+                        readinessVisibility.targetState = false
+                    }
+                    else -> readinessVisibility.targetState = false
+                }
+            }
+            LaunchedEffect(readinessVisibility.isIdle, readinessVisibility.currentState) {
+                if (readinessVisibility.isIdle && !readinessVisibility.currentState) readinessLingering = false
+            }
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 12.dp),
@@ -245,16 +271,25 @@ fun ModsScreen(
                 val authorized = scanned && !controller.scanMode.startsWith("直读")
                 val loaderInstalled = controller.installedSdkVersion != null
                 val ready = authorized && loaderInstalled
-                if (scanned && !ready) {
-                    item {
-                        ReadinessCard(
-                            authorized = authorized,
-                            loaderInstalled = loaderInstalled,
-                            // 没授权时，扫描失败的原因就是「为什么没授权」，写进第一步里，不再单独弹一条红色横幅。
-                            authorizeDetail = if (!authorized) controller.scanError else null,
-                            onOpenLoader = onOpenLoader,
-                            modifier = Modifier.animateContentSize(),
-                        )
+                if (scanned && !ready || readinessLingering) {
+                    item(key = "readiness") {
+                        AnimatedVisibility(
+                            visibleState = readinessVisibility,
+                            enter = if (reducedMotion) EnterTransition.None
+                            else expandVertically(badgeSpring(IntSize.VisibilityThreshold), expandFrom = Alignment.Top) + fadeIn(badgeSpring()),
+                            exit = if (reducedMotion) ExitTransition.None
+                            else shrinkVertically(badgeSpring(IntSize.VisibilityThreshold), shrinkTowards = Alignment.Top) + fadeOut(badgeSpring()),
+                        ) {
+                            ReadinessCard(
+                                authorized = authorized,
+                                loaderInstalled = loaderInstalled,
+                                // 没授权时，扫描失败的原因就是「为什么没授权」，写进第一步里，不再单独弹一条红色横幅。
+                                authorizeDetail = if (!authorized) controller.scanError else null,
+                                reducedMotion = reducedMotion,
+                                onOpenLoader = onOpenLoader,
+                                modifier = Modifier.animateContentSize(),
+                            )
+                        }
                     }
                 }
 
@@ -445,9 +480,11 @@ private fun ReadinessCard(
     authorized: Boolean,
     loaderInstalled: Boolean,
     authorizeDetail: String?,
+    reducedMotion: Boolean,
     onOpenLoader: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val done = (if (authorized) 1 else 0) + (if (loaderInstalled) 1 else 0)
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -457,7 +494,26 @@ private fun ReadinessCard(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text("开始前还差几步", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                if (done == 2) "都准备好了" else "开始前还差几步",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+            // 两步各占一段：哪一步做完就填一段，两段都满时换成实心对勾（复用新手引导的分段进度环）。
+            SegmentedProgressRing(
+                segments = 2,
+                filled = done,
+                complete = done == 2,
+                reducedMotion = reducedMotion,
+                modifier = Modifier.size(36.dp),
+            )
+        }
         ReadinessStep(
             number = 1,
             title = "授权 Shizuku 或 Root",
@@ -1014,3 +1070,6 @@ private fun ModStateBadge(state: ModRunState, reducedMotion: Boolean) {
         }
     }
 }
+
+/** 准备清单两步都完成后，带着满环对勾再停留多久才收起。 */
+private const val READINESS_LINGER_MS = 1_200L
