@@ -70,12 +70,13 @@ class ContentPatcherController(
         private set
 
     private var lastRoot = ""
+    private var lastLoaderVersion = -1
     private var autoTransitionCheckedRoot = ""
     @Volatile private var panel: Operations.Operation? = null
 
     fun enter() {
-        val root = container.settings.loaderRootPath
-        if (lastRoot != root || (packs.isEmpty() && connectionProblem == null)) {
+        val root = container.workspace.loaderRootPath
+        if (lastRoot != root || lastLoaderVersion != container.loader.version || packs.isEmpty()) {
             refresh(autoTransitionLegacy = true)
         }
     }
@@ -88,7 +89,8 @@ class ContentPatcherController(
     fun closeInspector() { inspectingFolder = null; inspectingManifest = null; inspectingDocument = null }
 
     private suspend fun refreshNow(autoTransitionLegacy: Boolean = false) {
-        val root = container.settings.loaderRootPath
+        val root = container.workspace.loaderRootPath
+        val revision = container.loader.version
         val result: Snapshot = withContext(Dispatchers.IO) {
             val emptyMod = ModLocation(ContentPackManager.ModId, false, false, "", "")
             if (!fs.isAvailable()) return@withContext Snapshot(
@@ -107,7 +109,7 @@ class ContentPatcherController(
                 candidates = emptyList(),
                 activeLegacyMods = emptyList(),
                 assetHooksInstalled = null,
-                problem = "当前目录未安装加载器，请先在加载器页安装。",
+                problem = "当前目录未安装加载器，请先在「模组」页安装 CesiumLoader。",
                 notice = null,
             )
             // 首次进入页面时，与 Windows Toys 一致：若已装 ContentPatcherMod 且检测到旧皮肤模组仍启用，自动切到 Content Patcher。
@@ -127,7 +129,7 @@ class ContentPatcherController(
             val list = manager.listPacks(root)
             val candidates = runCatching { manager.discoverLegacyCandidates(root, localCardStore) }.getOrDefault(emptyList())
             val activeLegacy = LegacyModMigration.activeLegacyMods(fs, root)
-            val hasHooks = runCatching { LoaderInstaller(app, container.settings.gamePackage).hasAssetHooks() }.getOrNull()
+            val hasHooks = runCatching { LoaderInstaller(app, container.workspace.gamePackage).hasAssetHooks() }.getOrNull()
             Snapshot(cfg, list, candidates, activeLegacy, hasHooks, null, migratedMsg)
         }
 
@@ -139,6 +141,7 @@ class ContentPatcherController(
         connectionProblem = result.problem
         if (result.notice != null && notice == null) notice = result.notice
         lastRoot = root
+        lastLoaderVersion = revision
     }
 
     private data class Snapshot(
@@ -152,7 +155,7 @@ class ContentPatcherController(
     )
 
     fun disableLegacyModsNow() = operation("正在切换至 ContentPatcherMod") {
-        val root = container.settings.loaderRootPath
+        val root = container.workspace.loaderRootPath
         val res = withContext(Dispatchers.IO) {
             LegacyModMigration.transitionToContentPatcher(fs, root, enableContentPatcher = true)
         }
@@ -170,7 +173,7 @@ class ContentPatcherController(
         fixCharacterFlicker: Boolean = settings.fixCharacterFlicker,
         debugLogging: Boolean = settings.debugLogging,
     ) = operation("正在保存 Content Patcher 设置") {
-        val root = container.settings.loaderRootPath
+        val root = container.workspace.loaderRootPath
         val updated = withContext(Dispatchers.IO) {
             manager.saveSettings(
                 root,
@@ -187,20 +190,20 @@ class ContentPatcherController(
     }
 
     fun togglePack(pack: ContentPackSummary, enabled: Boolean) = operation("正在切换内容包状态") {
-        val root = container.settings.loaderRootPath
+        val root = container.workspace.loaderRootPath
         withContext(Dispatchers.IO) { manager.setPackEnabled(root, pack.id, enabled) }
         refreshNow()
         notice = if (enabled) "已启用「${pack.name}」。" else "已停用「${pack.name}」。"
     }
 
     fun setPackOption(packId: String, key: String, value: String) = operation("正在更新内容包选项") {
-        val root = container.settings.loaderRootPath
+        val root = container.workspace.loaderRootPath
         withContext(Dispatchers.IO) { manager.setPackOption(root, packId, key, value) }
         refreshNow()
     }
 
     fun openInspector(folderName: String) = operation("正在读取内容包规则") {
-        val root = container.settings.loaderRootPath
+        val root = container.workspace.loaderRootPath
         val (manifest, doc) = withContext(Dispatchers.IO) { manager.loadPack(root, folderName) }
         inspectingFolder = folderName
         inspectingManifest = manifest
@@ -208,14 +211,14 @@ class ContentPatcherController(
     }
 
     fun toggleRule(folderName: String, index: Int, enabled: Boolean) = operation("正在保存规则") {
-        val root = container.settings.loaderRootPath
+        val root = container.workspace.loaderRootPath
         val updated = withContext(Dispatchers.IO) { manager.setRuleEnabled(root, folderName, index, enabled) }
         inspectingDocument = updated
         refreshNow()
     }
 
     fun deleteRule(folderName: String, index: Int) = operation("正在删除规则") {
-        val root = container.settings.loaderRootPath
+        val root = container.workspace.loaderRootPath
         val updated = withContext(Dispatchers.IO) { manager.deleteRule(root, folderName, index) }
         inspectingDocument = updated
         refreshNow()
@@ -223,14 +226,14 @@ class ContentPatcherController(
     }
 
     fun createPack(id: String, name: String, author: String, description: String) = operation("正在创建内容包") {
-        val root = container.settings.loaderRootPath
+        val root = container.workspace.loaderRootPath
         val created = withContext(Dispatchers.IO) { manager.createPack(root, id, name, author, description) }
         refreshNow()
         notice = "已创建内容包「${created.name}」。"
     }
 
     fun deletePack(pack: ContentPackSummary) = operation("正在删除内容包", title = "删除内容包「${pack.name}」") {
-        val root = container.settings.loaderRootPath
+        val root = container.workspace.loaderRootPath
         withContext(Dispatchers.IO) { manager.deletePack(root, pack.folderName) }
         if (inspectingFolder == pack.folderName) closeInspector()
         refreshNow()
@@ -238,7 +241,7 @@ class ContentPatcherController(
     }
 
     fun importZip(uri: Uri) = operation("正在导入内容包 ZIP", title = "导入内容包 / 旧皮肤 ZIP") {
-        val root = container.settings.loaderRootPath
+        val root = container.workspace.loaderRootPath
         val display = withContext(Dispatchers.IO) { displayName(uri) }
         val tmp = File(tempDir.apply { mkdirs() }, "import-${UUID.randomUUID()}.zip")
         try {
@@ -262,7 +265,7 @@ class ContentPatcherController(
     }
 
     fun exportZip(pack: ContentPackSummary, uri: Uri) = operation("正在导出内容包 ZIP", title = "导出内容包「${pack.name}」") {
-        val root = container.settings.loaderRootPath
+        val root = container.workspace.loaderRootPath
         val tmp = File(tempDir.apply { mkdirs() }, "export-${UUID.randomUUID()}.zip")
         try {
             withContext(Dispatchers.IO) {
@@ -281,7 +284,7 @@ class ContentPatcherController(
         "正在转换「${candidate.name}」",
         title = "转换${candidate.kind.label}「${candidate.name}」",
     ) {
-        val root = container.settings.loaderRootPath
+        val root = container.workspace.loaderRootPath
         val summary = withContext(Dispatchers.IO) {
             when (candidate.kind) {
                 LegacyMigrationCandidate.Kind.CARD -> manager.migrateLegacyCardPack(

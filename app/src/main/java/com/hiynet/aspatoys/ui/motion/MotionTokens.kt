@@ -82,6 +82,9 @@ object MotionSprings {
     /** demo-14 明文卡片原地收敛成列表行：350/30/m.95（ζ≈0.82）。 */
     val CardMorph = MotionSpring(350f, 30f, 0.95f)
 
+    /** demo-01 进度环单段填充：300/28（ζ≈0.81）。 */
+    val RingFill = MotionSpring(300f, 28f)
+
     // ---- 规格页标注的 spring(k, c)，mass = 1 ----
 
     /** demo-01 分段进度环：350/32（ζ≈0.86）。 */

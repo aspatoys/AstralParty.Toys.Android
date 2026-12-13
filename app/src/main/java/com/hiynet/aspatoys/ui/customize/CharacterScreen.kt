@@ -1,5 +1,8 @@
 package com.hiynet.aspatoys.ui.customize
 
+import com.hiynet.aspatoys.ui.components.rememberReducedMotion
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.animation.AnimatedContent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -52,25 +55,40 @@ import com.hiynet.aspatoys.data.characters.CharacterManifest
 import com.hiynet.aspatoys.data.characters.CharacterSkinFormat
 import com.hiynet.aspatoys.data.characters.CharacterSkins
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
-import com.hiynet.aspatoys.ui.theme.ToysPageHeading
 import com.hiynet.aspatoys.ui.theme.toysPanel
 
 private val ZipTypes = arrayOf("application/zip", "application/octet-stream", "*/*")
 
+private data class CharacterPage(val schemeId: String?, val manifest: CharacterManifest?) {
+    val depth get() = if (manifest != null) 2 else if (schemeId != null) 1 else 0
+    val key get() = "$depth:${schemeId.orEmpty()}:${manifest?.id.orEmpty()}"
+}
+
 @Composable
-fun CharacterScreen(controller: CharacterController, tabSelector: (@Composable () -> Unit)?, modifier: Modifier = Modifier) {
+fun CharacterScreen(controller: CharacterController, onBack: (() -> Unit)? = null, modifier: Modifier = Modifier) {
     LaunchedEffect(Unit) { controller.enter() }
     val schemeId = controller.openScheme
     val packageId = controller.openPackage
     BackHandler(enabled = schemeId != null || packageId != null) {
         if (packageId != null) controller.showPackage(null) else controller.showScheme(null)
     }
+    val pages = rememberSaveableStateHolder()
+    val reduced = rememberReducedMotion()
     Column(modifier.fillMaxSize()) {
-        val manifest = controller.manifest(packageId)
-        when {
-            packageId != null && manifest != null -> PackageEditor(controller, manifest, Modifier.weight(1f))
-            schemeId != null -> SchemeDetail(controller, schemeId, Modifier.weight(1f))
-            else -> SchemeList(controller, tabSelector, Modifier.weight(1f))
+        AnimatedContent(
+            targetState = CharacterPage(schemeId, controller.manifest(packageId)),
+            contentKey = { it.key },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            transitionSpec = { customizeTransition(targetState.depth > initialState.depth, reduced) },
+            label = "character-pages",
+        ) { page ->
+            pages.SaveableStateProvider(page.key) {
+                when {
+                    page.manifest != null -> PackageEditor(controller, page.manifest, Modifier.fillMaxSize())
+                    page.schemeId != null -> SchemeDetail(controller, page.schemeId, Modifier.fillMaxSize())
+                    else -> SchemeList(controller, onBack, Modifier.fillMaxSize())
+                }
+            }
         }
         CustomizeFooter(controller)
     }
@@ -79,7 +97,7 @@ fun CharacterScreen(controller: CharacterController, tabSelector: (@Composable (
 // ====================================================================== 方案列表
 
 @Composable
-private fun SchemeList(controller: CharacterController, tabSelector: (@Composable () -> Unit)?, modifier: Modifier) {
+private fun SchemeList(controller: CharacterController, onBack: (() -> Unit)?, modifier: Modifier) {
     var createOpen by rememberSaveable { mutableStateOf(false) }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var exportId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -89,9 +107,16 @@ private fun SchemeList(controller: CharacterController, tabSelector: (@Composabl
         val id = exportId; if (uri != null && id != null) controller.exportScheme(id, uri); exportId = null
     }
     val settings = controller.settings
-    CustomizeLazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { ToysPageHeading("自定义", "把人物换成其他官方皮肤，或用自己的立绘、动画与文案。") }
-        item { CustomizeTabRow(tabSelector, controller.busy, controller::refresh) }
+    LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            CustomizeSubHeader(
+                title = "旧版角色",
+                subtitle = "把人物换成其他官方皮肤，或用自己的立绘、动画与文案。",
+                onBack = onBack,
+                busy = controller.busy,
+                onRefresh = controller::refresh,
+            )
+        }
         controller.problem?.let { item { CustomizePanel { HintText(it) } } }
         if (settings != null) {
             item { RuntimePanel(controller, settings) }

@@ -1,5 +1,8 @@
 package com.hiynet.aspatoys.ui.components
 
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
 import android.os.Build
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.AnimatedContent
@@ -60,7 +63,6 @@ import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -83,26 +85,28 @@ object Snackbars {
         accessibilityManager = manager
     }
 
-    /** 可以在任何线程调用。 */
+    // 普通提示可互相替换。删除的撤销窗口由发起操作的工作区持有，超时从真正显示时算起。
+    private val display = Mutex()
+
     fun show(text: String, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
         if (text.isBlank()) return
         scope.launch {
-            // 取消上一条的协程，SnackbarHostState 会把它立刻收起。
             current?.cancel()
             current = launch {
-                val timeoutMs = recommendedTimeoutMillis(text, hasAction = !actionLabel.isNullOrBlank())
-                val timer = launch {
-                    delay(timeoutMs)
-                    host.currentSnackbarData?.dismiss()
-                }
-                val result = host.showSnackbar(
-                    message = text,
-                    actionLabel = actionLabel,
-                    duration = SnackbarDuration.Indefinite,
-                )
-                timer.cancel()
-                if (result == SnackbarResult.ActionPerformed) onAction?.invoke()
+                if (present(text, actionLabel) == SnackbarResult.ActionPerformed) onAction?.invoke()
             }
+        }
+    }
+
+    /** 仅完整倒计时结束返回 false。切包取消协程或外部关闭都不能触发删除。 */
+    internal suspend fun awaitUndo(text: String): Boolean {
+        current?.cancel()
+        return present(text, "撤销") != null
+    }
+
+    private suspend fun present(text: String, action: String?): SnackbarResult? = display.withLock {
+        withTimeoutOrNull(recommendedTimeoutMillis(text, !action.isNullOrBlank())) {
+            host.showSnackbar(text, actionLabel = action, duration = SnackbarDuration.Indefinite)
         }
     }
 
@@ -242,7 +246,7 @@ private fun AnimatedVisibilityScope.UndoBar(data: SnackbarData, reducedMotion: B
                         contentColor = scheme.inverseSurface,
                     ) {
                         Text(
-                            "↶ $label",
+                            if (label == "撤销") "↶ $label" else label,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),

@@ -1,11 +1,12 @@
 package com.hiynet.aspatoys.ui.onboarding
 
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -86,10 +87,11 @@ import com.hiynet.aspatoys.ui.components.SegmentedProgressRing
 import com.hiynet.aspatoys.ui.components.Snackbars
 import com.hiynet.aspatoys.ui.components.TargetChip
 import com.hiynet.aspatoys.ui.components.centerInRoot
-import com.hiynet.aspatoys.ui.components.framerSpring
 import com.hiynet.aspatoys.ui.components.rememberParticleArcState
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.loader.TargetAppList
+import com.hiynet.aspatoys.ui.motion.MotionSprings
+import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.cesiumloader.core.AndroidPaths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -120,7 +122,7 @@ private const val AllSetDelayMillis = 340L
  * 落下那一刻填满一段，随后这一项收起、移进底部「已完成」，下一项自动展开。三项都完成后环弹成对勾，
  * 弹出「进入应用」。已完成的项点一下能重新展开修改。
  *
- * 这一步只允许选**一个**目标（安卓版一次只管理一个游戏），之后随时能在加载器页或设置里换。
+ * 这一步只允许选**一个**目标（安卓版一次只管理一个游戏），之后随时能在概览页换。
  * 未在安装时可随时退出，退出会把 [AppSettings.onboardingCompleted] 标上，不反复弹。
  */
 @Composable
@@ -424,9 +426,9 @@ fun LoaderOnboarding(
                         modifier = itemMotion(reducedMotion),
                         enter = if (reducedMotion) EnterTransition.None else
                             fadeIn(tween(220)) +
-                                expandVertically(framerSpring(420f, 34f, 0.8f)) +
-                                slideInVertically(framerSpring(420f, 34f, 0.8f)) { -it / 8 } +
-                                scaleIn(framerSpring(460f, 24f, 0.75f), initialScale = 0.92f),
+                                expandVertically(MotionSprings.Smooth.spec()) +
+                                slideInVertically(MotionSprings.Smooth.spec()) { -it / 8 } +
+                                scaleIn(MotionSprings.Bouncy.spec(), initialScale = 0.92f),
                         exit = if (reducedMotion) ExitTransition.None else
                             fadeOut(tween(150)) + shrinkVertically() + scaleOut(targetScale = 0.96f),
                     ) {
@@ -483,7 +485,14 @@ fun LoaderOnboarding(
             }
 
             TextButton(onClick = { finish() }, enabled = !installing, modifier = Modifier.align(Alignment.Start)) {
-                Text(if (allSet) "稍后重启游戏" else "稍后再说")
+                RollingReel(
+                    targetState = allSet,
+                    direction = { _, to -> if (to) 1 else -1 },
+                    contentAlignment = Alignment.Center,
+                    label = "onboarding-skip",
+                ) { done ->
+                    Text(if (done) "稍后重启游戏" else "稍后再说", maxLines = 1)
+                }
             }
         }
 
@@ -498,7 +507,7 @@ private fun LazyItemScope.itemMotion(reducedMotion: Boolean): Modifier =
     } else {
         Modifier.animateItem(
             fadeInSpec = tween(200),
-            placementSpec = framerSpring(420f, 34f, 0.8f),
+            placementSpec = MotionSprings.Smooth.spec(),
             fadeOutSpec = tween(160),
         )
     }
@@ -528,8 +537,7 @@ private fun ChecklistRow(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
-            .then(if (reducedMotion) Modifier else Modifier.animateContentSize(framerSpring(420f, 34f, 0.8f))),
+            .clip(shape),
         shape = shape,
         color = container,
     ) {
@@ -586,9 +594,9 @@ private fun ChecklistRow(
             AnimatedVisibility(
                 visible = expanded,
                 enter = if (reducedMotion) EnterTransition.None else
-                    fadeIn(tween(200)) + expandVertically(framerSpring(420f, 34f, 0.8f)),
+                    fadeIn(tween(200)) + expandVertically(MotionSprings.Smooth.spec()),
                 exit = if (reducedMotion) ExitTransition.None else
-                    fadeOut(tween(150)) + shrinkVertically(framerSpring(420f, 34f, 0.8f)),
+                    fadeOut(tween(150)) + shrinkVertically(MotionSprings.Smooth.spec()),
             ) {
                 Column(modifier = Modifier.padding(top = 12.dp, start = 30.dp)) { body() }
             }
@@ -611,7 +619,7 @@ private fun StatusDot(
     val track = scheme.outline.copy(alpha = 0.55f)
     val doneScale by animateFloatAsState(
         targetValue = if (done) 1f else 0f,
-        animationSpec = if (reducedMotion) snap() else framerSpring(460f, 24f, 0.75f),
+        animationSpec = if (reducedMotion) snap() else MotionSprings.Bouncy.spec(),
         label = "dot-done",
     )
     val rotation = if (busy && !done && !reducedMotion) {
@@ -626,6 +634,10 @@ private fun StatusDot(
         0f
     }
     val sizeDp = if (small) 18.dp else 20.dp
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val busyDash = remember(density) { with(density) { PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())) } }
+    val idleDash = remember(density) { with(density) { PathEffect.dashPathEffect(floatArrayOf(2.5f.dp.toPx(), 2.5f.dp.toPx())) } }
+    val checkPath = remember { androidx.compose.ui.graphics.Path() }
     Canvas(modifier = modifier.size(sizeDp)) {
         val r = size.minDimension / 2f
         val c = Offset(size.width / 2f, size.height / 2f)
@@ -637,7 +649,7 @@ private fun StatusDot(
                     radius = r - 1.5f.dp.toPx(),
                     center = c,
                     alpha = idleAlpha,
-                    style = Stroke(1.6f.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx()))),
+                    style = Stroke(1.6f.dp.toPx(), pathEffect = busyDash),
                 )
                 drawArc(
                     color = active,
@@ -655,7 +667,7 @@ private fun StatusDot(
                     radius = r - 1.5f.dp.toPx(),
                     center = c,
                     alpha = idleAlpha,
-                    style = Stroke(1.5f.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.5f.dp.toPx(), 2.5f.dp.toPx()))),
+                    style = Stroke(1.5f.dp.toPx(), pathEffect = idleDash),
                 )
             }
         }
@@ -664,13 +676,12 @@ private fun StatusDot(
             val alpha = doneScale.coerceIn(0f, 1f)
             drawCircle(color = active, radius = r * s, center = c, alpha = alpha)
             val u = r / 9f * s
-            val path = androidx.compose.ui.graphics.Path().apply {
-                moveTo(c.x - 3.6f * u, c.y + 0.2f * u)
-                lineTo(c.x - 1f * u, c.y + 2.8f * u)
-                lineTo(c.x + 3.8f * u, c.y - 2.4f * u)
-            }
+            checkPath.reset()
+            checkPath.moveTo(c.x - 3.6f * u, c.y + 0.2f * u)
+            checkPath.lineTo(c.x - 1f * u, c.y + 2.8f * u)
+            checkPath.lineTo(c.x + 3.8f * u, c.y - 2.4f * u)
             drawPath(
-                path = path,
+                path = checkPath,
                 color = onActive,
                 alpha = alpha,
                 style = Stroke(width = 1.9f * u, cap = StrokeCap.Round, join = StrokeJoin.Round),
@@ -690,7 +701,7 @@ private fun CompletedHeader(
     val scheme = MaterialTheme.colorScheme
     val rotation by animateFloatAsState(
         targetValue = if (open) 0f else 180f,
-        animationSpec = if (reducedMotion) snap() else framerSpring(520f, 36f, 0.72f),
+        animationSpec = if (reducedMotion) snap() else MotionSprings.Snappy.spec(),
         label = "completed-chevron",
     )
     Row(
@@ -707,15 +718,15 @@ private fun CompletedHeader(
             color = scheme.onSurfaceVariant,
         )
         val chevron = scheme.onSurfaceVariant
+        val chevronPath = remember { androidx.compose.ui.graphics.Path() }
         Canvas(modifier = Modifier.size(14.dp).graphicsLayer { rotationZ = rotation }) {
             val w = size.width
             val h = size.height
-            val path = androidx.compose.ui.graphics.Path().apply {
-                moveTo(w * 0.25f, h * 0.38f)
-                lineTo(w * 0.5f, h * 0.62f)
-                lineTo(w * 0.75f, h * 0.38f)
-            }
-            drawPath(path, chevron, style = Stroke(1.6f.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            chevronPath.reset()
+            chevronPath.moveTo(w * 0.25f, h * 0.38f)
+            chevronPath.lineTo(w * 0.5f, h * 0.62f)
+            chevronPath.lineTo(w * 0.75f, h * 0.38f)
+            drawPath(chevronPath, chevron, style = Stroke(1.6f.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
     }
 }
@@ -783,21 +794,61 @@ private fun PrivilegeAction(
             EmphasisButton(primary = !root, onClick = { onModeChanged(AppSettings.PrivilegeShizuku) }) { Text("Shizuku") }
             EmphasisButton(primary = root, onClick = { onModeChanged(AppSettings.PrivilegeRoot) }) { Text("Root") }
         }
-        Text(
-            if (root) "Root 模式直接用 su，不需要 Shizuku 服务。" else "需要先安装并启动 Shizuku，再回到这里授权。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        EmphasisButton(
-            primary = !granted,
-            onClick = { if (root) onRecheckRoot() else onGrantShizuku() },
-            modifier = anchor,
-        ) { Text(if (root) "重新检测 Root" else "授权 Shizuku") }
-        Text(
-            if (granted) "已就绪。" else "还没有可用的提权：可以先看下一项，但装不了加载器。",
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-        )
+        RollingReel(
+            targetState = root,
+            direction = { _, to -> if (to) 1 else -1 },
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.TopStart,
+            label = "onboarding-priv-desc",
+        ) { isRoot ->
+            Text(
+                if (isRoot) "Root 模式直接用 su，不需要 Shizuku 服务。" else "需要先安装并启动 Shizuku，再回到这里授权。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        val uriHandler = LocalUriHandler.current
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            EmphasisButton(
+                primary = !granted,
+                onClick = { if (root) onRecheckRoot() else onGrantShizuku() },
+                modifier = anchor,
+            ) {
+                RollingReel(
+                    targetState = root,
+                    direction = { _, to -> if (to) 1 else -1 },
+                    contentAlignment = Alignment.Center,
+                    label = "onboarding-priv-btn",
+                ) { isRoot ->
+                    Text(if (isRoot) "重新检测 Root" else "授权 Shizuku", maxLines = 1)
+                }
+            }
+            if (!root) {
+                OutlinedButton(onClick = {
+                    try {
+                        uriHandler.openUri("https://shizuku.rikka.app/zh-hans/download/")
+                    } catch (_: Exception) {
+                        Snackbars.show("无法打开下载页，请使用浏览器访问 https://shizuku.rikka.app/zh-hans/download/")
+                    }
+                }) { Text("下载 Shizuku ↗") }
+            }
+        }
+        RollingReel(
+            targetState = granted,
+            direction = { _, to -> if (to) 1 else -1 },
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.TopStart,
+            label = "onboarding-priv-status",
+        ) { isGranted ->
+            Text(
+                if (isGranted) "已就绪。" else "还没有可用的提权：可以先看下一项，但装不了加载器。",
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (isGranted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            )
+        }
     }
 }
 
@@ -840,7 +891,14 @@ private fun InstallAction(
             )
         }
         EmphasisButton(primary = true, enabled = targetConfirmed && granted && !installing && !checking, onClick = onInstall, modifier = anchor) {
-            Text(if (installed) "重新安装" else "安装内置加载器")
+            RollingReel(
+                targetState = installed,
+                direction = { _, to -> if (to) 1 else -1 },
+                contentAlignment = Alignment.Center,
+                label = "onboarding-install-btn",
+            ) { has ->
+                Text(if (has) "重新安装" else "安装内置加载器", maxLines = 1)
+            }
         }
         Spacer(Modifier.height(2.dp))
         Text(
@@ -858,12 +916,9 @@ private fun SwapText(text: String, reducedMotion: Boolean, content: @Composable 
         content(text)
         return
     }
-    AnimatedContent(
+    RollingReel(
         targetState = text,
-        transitionSpec = {
-            (fadeIn(tween(150)) + slideInVertically(tween(150)) { it / 4 }) togetherWith
-                (fadeOut(tween(150)) + androidx.compose.animation.slideOutVertically(tween(150)) { -it / 4 })
-        },
+        contentAlignment = Alignment.TopStart,
         label = "swap-text",
     ) { content(it) }
 }

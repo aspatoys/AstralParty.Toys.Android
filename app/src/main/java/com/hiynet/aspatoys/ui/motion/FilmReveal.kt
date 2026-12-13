@@ -144,12 +144,15 @@ class FilmRevealState internal constructor(initialProgress: Float) {
 /**
  * 记住一个显影状态：`trigger` 每变一次（且不为 null）就从 0 重新显影；首次组合默认直接是彩色（进度 1），
  * 传 `revealOnFirstComposition = true` 则一出现就显影。减弱动画时直接跳到 1。
+ *
+ * @param waitUntil 若传入，开始显影前先停在灰度（`0f`）并等待该条件完成（例如等前景弹窗关掉）。
  */
 @Composable
 fun rememberFilmRevealState(
     trigger: Any?,
     revealOnFirstComposition: Boolean = false,
     durationMillis: Int = MotionDurations.FilmReveal,
+    waitUntil: (suspend () -> Unit)? = null,
 ): FilmRevealState {
     val reduced = rememberMotionReduced()
     val animate = revealOnFirstComposition && !reduced
@@ -157,7 +160,13 @@ fun rememberFilmRevealState(
     val gate = remember(reduced) { TriggerGate() }
     LaunchedEffect(trigger, reduced) {
         val fire = gate.fire(trigger) || (animate && state.progress == 0f)
-        if (!fire || reduced) state.snapTo(1f) else state.reveal(durationMillis)
+        if (!fire || reduced) {
+            state.snapTo(1f)
+        } else {
+            state.snapTo(0f)
+            waitUntil?.invoke()
+            state.reveal(durationMillis)
+        }
     }
     return state
 }

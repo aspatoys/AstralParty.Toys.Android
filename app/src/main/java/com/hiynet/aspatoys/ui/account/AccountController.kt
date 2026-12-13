@@ -1,5 +1,8 @@
 package com.hiynet.aspatoys.ui.account
 
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.CancellationException
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -114,6 +117,7 @@ class AccountController(
 
     @Volatile
     private var session: AccountSession? = null
+    private var connectionJob: Job? = null
     private var mapLookupJob: Job? = null
 
     val language: String get() = settings.language()
@@ -132,18 +136,16 @@ class AccountController(
 
     fun onEnter() {
         if (!consentGranted) return
-        if (credentials.isEmpty() && !scanning) {
-            refreshEnvironment()
-        }
+        refreshEnvironment()
     }
 
     fun refreshEnvironment() {
-        if (scanning) return
+        if (scanning || connecting || !consentGranted) return
         scanning = true
         scanError = null
         scope.launch {
             try {
-                val root = settings.loaderRootPath
+                val root = container.workspace.loaderRootPath
                 val snapshot = withContext(Dispatchers.IO) {
                     catalog.ensureLoaded()
                     val ws = container.loader.scan()
@@ -157,6 +159,7 @@ class AccountController(
                     }
                     Triple(credMod, list, fs.lastError)
                 }
+                if (!consentGranted) return@launch
                 val (mod, list, fsErr) = snapshot
                 credentialModInstalled = mod != null
                 credentialModEnabled = mod?.enabled == true
@@ -168,6 +171,7 @@ class AccountController(
                     fsErr
                 }
                 val current = selectedUid
+                if (connected && list.none { it.uid == current }) disconnect()
                 selectedUid = when {
                     current != null && list.any { it.uid == current } -> current
                     else -> list.firstOrNull()?.uid
@@ -208,12 +212,13 @@ class AccountController(
     }
 
     fun deleteSelectedCredential() {
+        if (scanning || connecting || !consentGranted) return
         val uid = selectedUid ?: return
         if (connected) disconnect()
         scope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    AccountCredentials.delete(fs, settings.loaderRootPath, uid)
+                    AccountCredentials.delete(fs, container.workspace.loaderRootPath, uid)
                 }
                 Snackbars.show("已删除 UID $uid 的本地账号凭据")
                 refreshEnvironment()
@@ -228,25 +233,24 @@ class AccountController(
             statusError = "请先选择一个账号凭据。"
             return
         }
-        if (connecting) return
+        if (connecting || scanning || !consentGranted) return
         disconnect()
         connecting = true
         statusError = null
-        scope.launch {
+        connectionJob = scope.launch {
+            var pending: AccountSession? = null
             try {
-                val (newSession, data) = withContext(Dispatchers.IO) {
+                val data = withContext(Dispatchers.IO) {
                     catalog.ensureLoaded()
-                    val cred = AccountCredentials.read(fs, settings.loaderRootPath, uid)
-                    val s = AccountSession(cred, catalog)
-                    try {
-                        val ov = s.connectAndFetchOverview()
-                        s to ov
-                    } catch (e: Throwable) {
-                        runCatching { s.close() }
-                        throw e
-                    }
+                    val cred = AccountCredentials.read(fs, container.workspace.loaderRootPath, uid)
+                    ensureActive()
+                    val candidate = AccountSession(cred, catalog)
+                    pending = candidate
+                    candidate.connectAndFetchOverview()
                 }
-                session = newSession
+                if (!consentGranted || selectedUid != uid) return@launch
+                session = pending
+                pending = null
                 overview = data
                 connected = true
                 friends = emptyList()
@@ -255,6 +259,8 @@ class AccountController(
                 matchDetails = emptyMap()
                 loadFriends(force = true)
                 resolveReplayMaps(data.region, data.recentMatches)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: AccountQueryException) {
                 statusError = e.message
                 connected = false
@@ -262,12 +268,17 @@ class AccountController(
                 statusError = "连接失败：${e.message ?: e.javaClass.simpleName}"
                 connected = false
             } finally {
+                pending?.let { candidate ->
+                    withContext(NonCancellable + Dispatchers.IO) { runCatching { candidate.close() } }
+                }
                 connecting = false
             }
         }
     }
 
     fun disconnect() {
+        connectionJob?.cancel()
+        connectionJob = null
         mapLookupJob?.cancel()
         mapLookupJob = null
         val old = session
@@ -280,7 +291,8 @@ class AccountController(
         matchDetails = emptyMap()
         matchDetailError = null
         if (old != null) {
-            scope.launch(Dispatchers.IO) { runCatching { old.close() } }
+            // 外壳销毁时工作区作用域也会取消，关闭旧连接不能依赖其生命周期。
+            Dispatchers.IO.dispatch(kotlin.coroutines.EmptyCoroutineContext) { runCatching { old.close() } }
         }
     }
 

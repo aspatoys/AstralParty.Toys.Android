@@ -1,5 +1,7 @@
 package com.hiynet.aspatoys.ui.settings
 
+import com.hiynet.aspatoys.data.updates.Updates
+import com.hiynet.aspatoys.ui.components.Operations
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -13,7 +15,6 @@ import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.IntOffset
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.ErrorCapsule
+import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.motion.SlidingHighlightBox
 import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
 import com.hiynet.aspatoys.ui.motion.shake
@@ -37,6 +39,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -196,7 +200,7 @@ fun SettingsScreen(
                 onOpenAccount = onOpenAccount,
             )
         } else {
-            BackHandler { currentSection = null }
+            BackHandler(enabled = section == currentSection) { currentSection = null }
             SettingsDetailView(
                 section = section,
                 settings = settings,
@@ -303,7 +307,9 @@ private fun SettingsCategoryList(
         SlidingHighlightBox(
             selectedKey = highlighted,
             modifier = Modifier.fillMaxWidth(),
-            highlight = { SectionHalo() },
+            highlight = {
+                SectionHalo()
+            },
             spring = MotionSprings.Surface,
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -315,6 +321,7 @@ private fun SettingsCategoryList(
                         else if (pressedSection == section) pressedSection = null
                     }
                     val summary = getSectionSummary(section, settings, selectedTheme, accessGranted)
+                    val isHighlighted = highlighted == section
 
                     Surface(
                         modifier = Modifier
@@ -328,8 +335,17 @@ private fun SettingsCategoryList(
                                 onClick = { onSelectSection(section) },
                             ),
                         shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.52f)),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(
+                            alpha = if (isHighlighted) 0.78f else 0.96f,
+                        ),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isHighlighted) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.52f)
+                            },
+                        ),
                     ) {
                         Row(
                             modifier = Modifier
@@ -395,20 +411,20 @@ private fun SectionHalo() {
         Modifier
             .fillMaxSize()
             .drawBehind {
-                val spread = 3.dp.toPx()
+                val spread = 4.dp.toPx()
                 val radius = CornerRadius(18.dp.toPx() + spread)
                 drawRoundRect(
-                    color = tint.copy(alpha = 0.14f),
+                    color = tint.copy(alpha = 0.24f),
                     topLeft = Offset(-spread, -spread),
                     size = Size(size.width + spread * 2, size.height + spread * 2),
                     cornerRadius = radius,
                 )
                 drawRoundRect(
-                    color = tint.copy(alpha = 0.55f),
+                    color = tint.copy(alpha = 0.72f),
                     topLeft = Offset(-spread, -spread),
                     size = Size(size.width + spread * 2, size.height + spread * 2),
                     cornerRadius = radius,
-                    style = Stroke(width = 1.5.dp.toPx()),
+                    style = Stroke(width = 2.dp.toPx()),
                 )
             },
     )
@@ -679,10 +695,19 @@ private fun SettingsDetailView(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        "当前状态：${if (settings.marketConsentGranted) "已同意（版本 ${settings.marketConsentVersion}）" else "未同意"}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("当前状态：", style = MaterialTheme.typography.bodySmall)
+                        RollingReel(
+                            targetState = settings.marketConsentGranted to settings.marketConsentVersion,
+                            direction = { _, to -> if (to.first) 1 else -1 },
+                            label = "settings-consent-status",
+                        ) { (granted, ver) ->
+                            Text(
+                                if (granted) "已同意（版本 $ver）" else "未同意",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -705,6 +730,7 @@ private fun SettingsDetailView(
 
             SettingsSection.LANGUAGE -> {
                 ToysSection("展示语言") {
+                    var language by remember { mutableStateOf(settings.languageOverride) }
                     Text(
                         "市场会按所选语言返回模组名称与说明；「跟随系统」由设备当前语言决定。",
                         style = MaterialTheme.typography.bodySmall,
@@ -713,9 +739,10 @@ private fun SettingsDetailView(
                     // 单选改成滑动胶囊分段器（demo-05）：选中胶囊在选项间弹簧滑移。
                     SlidingPillSegmentedRow(
                         options = LanguageOptions.map { it.first },
-                        selected = settings.languageOverride,
+                        selected = language,
                         onSelect = { value ->
-                            if (settings.languageOverride != value) {
+                            if (language != value) {
+                                language = value
                                 settings.languageOverride = value
                                 onChanged()
                             }
@@ -733,6 +760,7 @@ private fun SettingsDetailView(
             }
 
             SettingsSection.STORAGE -> {
+                val canChangeRoot = !Operations.busy && !Updates.get(context).loaderBusy
                 var loaderRootDraft by remember(settings.loaderRootPath) { mutableStateOf(settings.loaderRootPath) }
                 var downloadsDraft by remember(settings.downloadsPath) { mutableStateOf(settings.downloadsPath) }
                 var notice by remember { mutableStateOf<String?>(null) }
@@ -750,10 +778,19 @@ private fun SettingsDetailView(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Text(
-                        "存储访问状态：${if (accessGranted) "已授权" else "未授权"}",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("存储访问状态：", style = MaterialTheme.typography.bodySmall)
+                        RollingReel(
+                            targetState = accessGranted,
+                            direction = { _, to -> if (to) 1 else -1 },
+                            label = "settings-storage-status",
+                        ) { granted ->
+                            Text(
+                                if (granted) "已授权" else "未授权",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -774,17 +811,19 @@ private fun SettingsDetailView(
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        "安卓版 CesiumLoader 根目录默认为 /sdcard/CesiumLoader；模组与它的 config.json 都在 mods/<ModId>/ 下（停用的在 disabled_mods/），日志在 logs/。",
+                        "默认根目录为 Android/data/${settings.gamePackage}/files/CesiumLoader；模组与它的 config.json 都在 mods/<ModId>/ 下（停用的在 disabled_mods/），日志在 logs/。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     OutlinedTextField(
                         value = loaderRootDraft,
+                        enabled = canChangeRoot,
                         onValueChange = { loaderRootDraft = it },
                         label = { Text("根目录路径") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = {
+                            if (!canChangeRoot) return@KeyboardActions
                             settings.loaderRootPath = loaderRootDraft
                             loaderRootDraft = settings.loaderRootPath
                             notice = "加载器根目录已保存。"
@@ -798,13 +837,13 @@ private fun SettingsDetailView(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        FilledTonalButton(onClick = {
+                        FilledTonalButton(enabled = canChangeRoot, onClick = {
                             settings.loaderRootPath = loaderRootDraft
                             loaderRootDraft = settings.loaderRootPath
                             notice = "加载器根目录已保存。"
                             onChanged()
                         }) { Text("保存") }
-                        OutlinedButton(onClick = {
+                        OutlinedButton(enabled = canChangeRoot, onClick = {
                             settings.loaderRootPath = ""
                             loaderRootDraft = settings.loaderRootPath
                             notice = "已恢复默认工作区。"
@@ -1029,11 +1068,33 @@ private fun SettingsBreadcrumb(section: SettingsSection, onBack: () -> Unit) {
 @Composable
 private fun Modifier.holographicSheen(shape: Shape): Modifier {
     val reducedMotion = rememberReducedMotion()
-    val scope = rememberCoroutineScope()
     val glare = remember { Animatable(0f) }
     val tiltX = remember { Animatable(0f) }
     val tiltY = remember { Animatable(0f) }
     var touch by remember { mutableStateOf(Offset.Unspecified) }
+    val tiltTargets = remember { Channel<Pair<Float, Float>?>(Channel.CONFLATED) }
+    val glareTargets = remember { Channel<Float>(Channel.CONFLATED) }
+    LaunchedEffect(reducedMotion) {
+        coroutineScope {
+            launch {
+                for (goal in glareTargets) {
+                    val dur = if (goal > 0f) ToysMotion.Enter else ToysMotion.Enter * 2
+                    glare.animateTo(goal, tween(dur))
+                }
+            }
+            launch {
+                for (target in tiltTargets) {
+                    if (target == null || reducedMotion) {
+                        launch { tiltX.animateTo(0f, TiltSpring) }
+                        launch { tiltY.animateTo(0f, TiltSpring) }
+                    } else {
+                        launch { tiltY.animateTo(target.first, TiltSpring) }
+                        launch { tiltX.animateTo(target.second, TiltSpring) }
+                    }
+                }
+            }
+        }
+    }
     val scheme = MaterialTheme.colorScheme
     val dark = scheme.surface.luminance() < 0.5f
     val sheenA = scheme.primary.copy(alpha = if (dark) 0.22f else 0.16f)
@@ -1041,31 +1102,47 @@ private fun Modifier.holographicSheen(shape: Shape): Modifier {
     val specular = Color.White.copy(alpha = if (dark) 0.16f else 0.5f)
     return this
         .pointerInput(reducedMotion) {
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val change = event.changes.firstOrNull() ?: continue
-                    val mouse = change.type == PointerType.Mouse
-                    val active = when (event.type) {
-                        PointerEventType.Exit -> false
-                        PointerEventType.Release -> mouse
-                        else -> change.pressed || mouse
-                    }
-                    if (active && size.width > 0 && size.height > 0) {
-                        touch = change.position
-                        val nx = (change.position.x / size.width).coerceIn(0f, 1f) - 0.5f
-                        val ny = (change.position.y / size.height).coerceIn(0f, 1f) - 0.5f
-                        scope.launch { glare.animateTo(1f, tween(ToysMotion.Enter)) }
-                        if (!reducedMotion) {
-                            scope.launch { tiltY.animateTo(nx * MaxTiltDegrees * 2, TiltSpring) }
-                            scope.launch { tiltX.animateTo(-ny * MaxTiltDegrees * 2, TiltSpring) }
+            try {
+                awaitPointerEventScope {
+                    var wasActive = false
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull()
+                        if (change == null) {
+                            if (wasActive || glare.targetValue != 0f || tiltX.targetValue != 0f || tiltY.targetValue != 0f) {
+                                wasActive = false
+                                glareTargets.trySend(0f)
+                                tiltTargets.trySend(null)
+                            }
+                            continue
                         }
-                    } else if (glare.targetValue != 0f) {
-                        scope.launch { glare.animateTo(0f, tween(ToysMotion.Enter * 2)) }
-                        scope.launch { tiltX.animateTo(0f, TiltSpring) }
-                        scope.launch { tiltY.animateTo(0f, TiltSpring) }
+                        val mouse = change.type == PointerType.Mouse
+                        val active = when (event.type) {
+                            PointerEventType.Exit -> false
+                            PointerEventType.Release -> mouse
+                            else -> change.pressed || mouse
+                        }
+                        if (active && size.width > 0 && size.height > 0) {
+                            touch = change.position
+                            val nx = (change.position.x / size.width).coerceIn(0f, 1f) - 0.5f
+                            val ny = (change.position.y / size.height).coerceIn(0f, 1f) - 0.5f
+                            if (!wasActive || glare.targetValue != 1f) {
+                                glareTargets.trySend(1f)
+                            }
+                            wasActive = true
+                            if (!reducedMotion) {
+                                tiltTargets.trySend((nx * MaxTiltDegrees * 2) to (-ny * MaxTiltDegrees * 2))
+                            }
+                        } else if (wasActive || glare.targetValue != 0f || tiltX.targetValue != 0f || tiltY.targetValue != 0f) {
+                            wasActive = false
+                            glareTargets.trySend(0f)
+                            tiltTargets.trySend(null)
+                        }
                     }
                 }
+            } finally {
+                glareTargets.trySend(0f)
+                tiltTargets.trySend(null)
             }
         }
         .graphicsLayer {

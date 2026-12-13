@@ -51,14 +51,14 @@ class CharacterController(private val container: AppContainer, scope: CoroutineS
     fun scheme(id: String?) = schemes.firstOrNull { it.id == id }?.scheme
     fun manifest(id: String?) = id?.takeIf { it.isNotEmpty() }?.let { packages[it]?.manifest }
 
-    fun enter() { if (lastRoot != container.settings.loaderRootPath || settings == null) refresh() }
+    fun enter() { if (lastRoot != container.workspace.loaderRootPath || settings == null) refresh() }
     fun refresh() = operation("正在读取角色皮肤") { reload() }
 
     private suspend fun reload() {
-        val root = container.settings.loaderRootPath
+        val root = container.workspace.loaderRootPath
         lastRoot = root
         if (!io { fs.isAvailable() }) { problem = "连接 Shizuku 或 Root 后可读取和修改角色皮肤。"; settings = null; schemes = emptyList(); packages = emptyMap(); return }
-        if (!io { ModLocation.loaderInstalled(fs, root) }) { problem = "当前目录未安装加载器，请先到加载器页安装。"; settings = null; schemes = emptyList(); packages = emptyMap(); return }
+        if (!io { ModLocation.loaderInstalled(fs, root) }) { problem = "当前目录未安装加载器，请先到「模组」页安装 CesiumLoader。"; settings = null; schemes = emptyList(); packages = emptyMap(); return }
         problem = null
         settings = io { repo.settings(root) }
         schemes = io { repo.schemes(root) }
@@ -71,14 +71,14 @@ class CharacterController(private val container: AppContainer, scope: CoroutineS
     fun showPackage(id: String?) { openPackage = id }
 
     fun installRuntime() = operation("正在安装角色皮肤模组", title = "安装角色皮肤模组 CharacterSkinMod") {
-        io { installer.install(container.settings.loaderRootPath, CharacterSkins.AssetDir, CharacterSkins.ModId) { step(it) } }
+        io { installer.install(container.workspace.loaderRootPath, CharacterSkins.AssetDir, CharacterSkins.ModId) { step(it) } }
         container.loader.invalidate()
         reload()
         notice = "角色皮肤模组 $bundledVersion 已安装。完全退出并重启游戏后生效。"
     }
 
     fun activate(id: String) = operation("正在启用方案", title = "启用角色方案「${schemeName(id)}」") {
-        val root = container.settings.loaderRootPath
+        val root = container.workspace.loaderRootPath
         io {
             val mod = ModLocation.find(fs, root, CharacterSkins.ModId)
             if (updateRequired || !mod.installed) installer.install(root, CharacterSkins.AssetDir, CharacterSkins.ModId) { step(it) }
@@ -92,25 +92,25 @@ class CharacterController(private val container: AppContainer, scope: CoroutineS
     }
 
     fun deactivate() = operation("正在停用角色方案") {
-        io { repo.setActive(container.settings.loaderRootPath, "") }
+        io { repo.setActive(container.workspace.loaderRootPath, "") }
         reload()
         notice = "已停用角色皮肤方案，重启游戏后恢复官方形象。"
     }
 
     fun createScheme(name: String) = operation("正在创建方案") {
-        val scheme = io { repo.createScheme(container.settings.loaderRootPath, name) }
+        val scheme = io { repo.createScheme(container.workspace.loaderRootPath, name) }
         reload()
         openScheme = scheme.id
         notice = "方案已创建，点「添加人物皮肤」开始搭配。"
     }
 
     fun updateSchemeMeta(id: String, name: String, author: String, description: String) = operation("正在保存方案信息") {
-        io { repo.updateSchemeMetadata(container.settings.loaderRootPath, id, name, author, description) }
+        io { repo.updateSchemeMetadata(container.workspace.loaderRootPath, id, name, author, description) }
         reload(); notice = "方案信息已保存。"
     }
 
     fun deleteScheme(id: String) = operation("正在删除方案", title = "删除角色方案「${schemeName(id)}」") {
-        io { repo.deleteScheme(container.settings.loaderRootPath, id) }
+        io { repo.deleteScheme(container.workspace.loaderRootPath, id) }
         if (openScheme == id) openScheme = null
         reload(); notice = "方案已删除（移到 .deleted），用到的皮肤包保留。"
     }
@@ -118,31 +118,31 @@ class CharacterController(private val container: AppContainer, scope: CoroutineS
     fun importScheme(uri: Uri) = operation("正在读取 ZIP", title = "导入角色方案") {
         val zip = File(work.apply { mkdirs() }, "${UUID.randomUUID()}.zip")
         try {
-            val id = io { CustomizeImages.copyToFile(app, uri, zip); repo.importScheme(container.settings.loaderRootPath, zip) { step(it) } }
+            val id = io { CustomizeImages.copyToFile(app, uri, zip); repo.importScheme(container.workspace.loaderRootPath, zip) { step(it) } }
             reload(); openScheme = id
             notice = "已导入方案「${schemeName(id)}」。点「启用」后完全重启游戏生效。"
         } finally { zip.delete() }
     }
 
-    fun exportScheme(id: String, uri: Uri) = export("导出角色方案「${schemeName(id)}」", uri) { repo.exportScheme(container.settings.loaderRootPath, id, it) { s -> step(s) } }
+    fun exportScheme(id: String, uri: Uri) = export("导出角色方案「${schemeName(id)}」", uri) { repo.exportScheme(container.workspace.loaderRootPath, id, it) { s -> step(s) } }
 
     fun importPackage(schemeId: String, uri: Uri) = operation("正在读取 ZIP", title = "导入人物皮肤包") {
         val zip = File(work.apply { mkdirs() }, "${UUID.randomUUID()}.zip")
         try {
-            val id = io { CustomizeImages.copyToFile(app, uri, zip); repo.importPackage(container.settings.loaderRootPath, schemeId, zip) { step(it) } }
+            val id = io { CustomizeImages.copyToFile(app, uri, zip); repo.importPackage(container.workspace.loaderRootPath, schemeId, zip) { step(it) } }
             reload()
             notice = "已导入皮肤包「${manifest(id)?.name ?: id}」并加入方案。" + if (settings?.activeSchemeId == schemeId) " 完全重启游戏后生效。" else ""
         } finally { zip.delete() }
     }
 
-    fun exportPackage(id: String, uri: Uri) = export("导出皮肤包「${manifest(id)?.name ?: id}」", uri) { repo.exportPackage(container.settings.loaderRootPath, id, it) { s -> step(s) } }
+    fun exportPackage(id: String, uri: Uri) = export("导出皮肤包「${manifest(id)?.name ?: id}」", uri) { repo.exportPackage(container.workspace.loaderRootPath, id, it) { s -> step(s) } }
 
     /**
      * 新增或修改一条规则。[source] 需要自定义包时，[packageId] 为空就新建一个空皮肤包（之后在包编辑里放图）。
      * 返回后若新建了包，直接打开包编辑。
      */
     fun saveRule(schemeId: String, ruleId: String?, heroId: Int, target: Int, source: Source, official: Int, packageId: String?) = operation("正在保存人物皮肤") {
-        val root = container.settings.loaderRootPath
+        val root = container.workspace.loaderRootPath
         var created: String? = null
         io {
             val pkg = when (source) {
@@ -160,12 +160,12 @@ class CharacterController(private val container: AppContainer, scope: CoroutineS
     }
 
     fun removeRule(schemeId: String, ruleId: String) = operation("正在移除") {
-        io { repo.removeRule(container.settings.loaderRootPath, schemeId, ruleId) }
+        io { repo.removeRule(container.workspace.loaderRootPath, schemeId, ruleId) }
         reload(); notice = "已从方案移除，皮肤包保留。"
     }
 
     fun deletePackage(id: String) = operation("正在删除皮肤包") {
-        io { repo.deletePackage(container.settings.loaderRootPath, id) }
+        io { repo.deletePackage(container.workspace.loaderRootPath, id) }
         if (openPackage == id) openPackage = null
         reload(); notice = "皮肤包已删除（移到 .deleted）。"
     }
@@ -182,7 +182,7 @@ class CharacterController(private val container: AppContainer, scope: CoroutineS
                 if (size != null) { step("按原版尺寸 ${size.width}×${size.height} 裁切"); CustomizeImages.coverCrop(app, uri, png, size.width, size.height) }
                 else CustomizeImages.toPng(app, uri, png, 2048)
                 step("正在写入游戏目录")
-                repo.setImage(container.settings.loaderRootPath, packageId, slot, png)
+                repo.setImage(container.workspace.loaderRootPath, packageId, slot, png)
             }
             reload(); notice = "图片已保存，完全退出并重启游戏后生效。"
         } finally { png.delete() }
@@ -205,14 +205,14 @@ class CharacterController(private val container: AppContainer, scope: CoroutineS
                     File(dir, "%04d.png".format(i)).also { CustomizeImages.toPng(app, uri, it, 2048) }
                 }
             }
-            io { repo.setFrames(container.settings.loaderRootPath, packageId, action, files, fps, loop) { step(it) } }
+            io { repo.setFrames(container.workspace.loaderRootPath, packageId, action, files, fps, loop) { step(it) } }
             reload(); notice = "已导入 ${files.size} 帧，完全退出并重启游戏后生效。"
         } finally { dir.deleteRecursively() }
     }
 
     fun packageImage(packageId: String, relative: String): File? {
-        val key = "${container.settings.loaderRootPath}|$packageId|$relative"
-        return previews.get(key) { repo.readPackageFile(container.settings.loaderRootPath, packageId, relative) }
+        val key = "${container.workspace.loaderRootPath}|$packageId|$relative"
+        return previews.get(key) { repo.readPackageFile(container.workspace.loaderRootPath, packageId, relative) }
     }
 
     fun thumbnail(manifest: CharacterManifest): String? =
@@ -222,7 +222,7 @@ class CharacterController(private val container: AppContainer, scope: CoroutineS
     fun schemeName(id: String) = scheme(id)?.name?.ifBlank { null } ?: id
 
     private fun simple(message: String, block: (String) -> Unit) = operation(message) {
-        io { block(container.settings.loaderRootPath) }
+        io { block(container.workspace.loaderRootPath) }
         reload(); notice = "已保存，完全退出并重启游戏后生效。"
     }
 

@@ -80,7 +80,7 @@ class ResourcePackageInstaller(
         zipFile: File,
         progress: (String) -> Unit = {},
     ): InstallOutcome {
-        check(fs.isAvailable()) { "请先在加载器页连接 Shizuku 或 Root。" }
+        check(fs.isAvailable()) { "请先在「概览」页连接 Shizuku 或 Root。" }
         check(zipFile.isFile) { "找不到下载的资源压缩包。" }
 
         val type = detail.type.trim().lowercase()

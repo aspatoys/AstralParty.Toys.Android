@@ -1,5 +1,7 @@
 package com.hiynet.aspatoys.ui.mods
 
+import com.hiynet.aspatoys.data.market.marketVersion
+import com.hiynet.aspatoys.data.market.MarketListItem
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -16,10 +18,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.motion.MotionSprings
+import com.hiynet.aspatoys.ui.motion.RollingNumber
+import com.hiynet.aspatoys.ui.motion.RollingReel
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -61,7 +65,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -74,16 +77,17 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -109,29 +113,37 @@ import com.hiynet.aspatoys.ui.components.SkeletonList
 import com.hiynet.aspatoys.ui.components.TargetChip
 import com.hiynet.aspatoys.ui.components.rememberStoragePermissionRequest
 import com.hiynet.aspatoys.ui.format.Formats
+import com.hiynet.aspatoys.ui.loader.CesiumLoaderSection
 import com.hiynet.cesiumloader.core.AndroidPaths
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import com.hiynet.aspatoys.ui.theme.ToysPageHeading
-import com.hiynet.aspatoys.ui.theme.toysPanel
 import com.hiynet.aspatoys.ui.theme.toysPressFeedback
 
 /**
  * 模组页：已装模组（启用/停用、配置）、下载目录里的模组包、本地包检查与安装。
  *
- * 加载器目录的信息（路径、SDK、读取方式）挪到「加载器」页：那些是加载器的状态，
- * 放在模组列表上面只是挡路。
+ * 管理栏显示安装与启停状态，概览显示包体、权限和目录。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModsScreen(
     controller: ModsController,
     modifier: Modifier = Modifier,
-    onOpenLoader: () -> Unit = {},
+    onOpenOverview: () -> Unit = {},
     onOpenAccount: (() -> Unit)? = null,
+    updates: Map<String, MarketListItem> = emptyMap(),
+    onOpenUpdate: (String) -> Unit = {},
+    onCheckUpdates: () -> Unit = {},
 ) {
     var showReport by remember { mutableStateOf(false) }
     LaunchedEffect(controller.report) { showReport = controller.report != null }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    fun refreshAll() {
+        controller.refresh()
+        onCheckUpdates()
+    }
     // 标题上的目标标记：当前在改哪个包的游戏，包名换了要跟着换应用名。
     val targetLabel = remember(controller.gamePackage) {
         InstalledAppRepository.appLabel(context, controller.gamePackage)
@@ -158,7 +170,9 @@ fun ModsScreen(
         // 这里只把「切换模组」算作导航，编辑内容的变化原地更新。
         contentKey = { it?.modId },
         transitionSpec = {
-            if (targetState != null) {
+            if (reducedMotion) {
+                fadeIn(snap()) togetherWith fadeOut(snap())
+            } else if (targetState != null) {
                 (slideInHorizontally(tween(ToysMotion.Enter)) { it / 5 } + fadeIn(tween(ToysMotion.Enter)))
                     .togetherWith(slideOutHorizontally(tween(ToysMotion.Exit)) { -it / 6 } + fadeOut(tween(ToysMotion.Fast)))
             } else {
@@ -176,11 +190,18 @@ fun ModsScreen(
                 onDismiss = controller::closeConfig,
             )
         } else {
-            val listState = rememberLazyListState()
             // 离场只保留绘制层，离屏项目无需等回调清理，也不会再接收点击。
-            val rows = remember(controller.installed, controller.query, controller.sortBy, controller.sortAscending) {
-                controller.visibleInstalled
+            val rows = remember(
+                controller.installed,
+                controller.pendingDeleteIds,
+                controller.query,
+                controller.sortBy,
+                controller.sortAscending,
+                updates,
+            ) {
+                controller.visibleInstalled.sortedByDescending { it.name in updates }
             }
+            val updateCount = rows.takeWhile { it.name in updates }.size
 
             // 准备清单走完时不立刻消失：先让环填满、换成对勾，停一下再收起（demo-01 完成项收起）。
             val scanned = controller.scanMode.isNotBlank()
@@ -215,7 +236,7 @@ fun ModsScreen(
             val issues = controller.issues
 
             // 精确计算模组列表第一项在 LazyColumn 里的下标，供右侧快滑把手定位。
-            val firstModIndex = 2 + // 标题 + 已装计数卡
+            val firstModIndex = 3 + // 标题 + CesiumLoader 栏 + 已装计数卡
                 (if (showReadiness) 1 else 0) +
                 (if (showScanError) 1 else 0) +
                 (if (showStorageAccess) 1 else 0) +
@@ -223,9 +244,26 @@ fun ModsScreen(
                 (if (issues.isNotEmpty()) 1 + issues.size else 0) +
                 1 // 搜索与排序栏
 
+            LaunchedEffect(controller.focusUpdates, firstModIndex, updateCount) {
+                if (!controller.focusUpdates) return@LaunchedEffect
+                if (updateCount > 0) {
+                    // 标题与搜索框共用一个条目，快滑定位仍以第一张模组卡片为起点。
+                    listState.scrollToItem(firstModIndex - 1)
+                }
+                controller.consumeUpdatesFocus()
+            }
+
+            LaunchedEffect(controller.recentlyRestoredModId, rows) {
+                val restored = controller.recentlyRestoredModId ?: return@LaunchedEffect
+                val index = rows.indexOfFirst { it.name == restored }
+                if (index < 0 || listState.layoutInfo.visibleItemsInfo.any { it.key == "mod:$restored" }) return@LaunchedEffect
+                if (reducedMotion) listState.scrollToItem(firstModIndex + index)
+                else listState.animateScrollToItem(firstModIndex + index)
+            }
+
             PullToRefreshBox(
                 isRefreshing = controller.scanning && controller.installed.isNotEmpty(),
-                onRefresh = controller::refresh,
+                onRefresh = ::refreshAll,
                 modifier = Modifier.fillMaxSize(),
             ) {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -242,15 +280,15 @@ fun ModsScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         ToysPageHeading(
-                            title = "模组管理",
-                            subtitle = "管理已装模组，或从本地导入模组包。",
+                            title = "模组",
+                            subtitle = "管理 CesiumLoader 加载器与已装模组。",
                             modifier = Modifier.weight(1f),
                             target = {
                                 TargetChip(
                                     label = targetLabel,
                                     packageName = controller.gamePackage,
                                     knownChannel = AndroidPaths.isGamePackage(controller.gamePackage),
-                                    onClick = onOpenLoader,
+                                    onClick = onOpenOverview,
                                 )
                             },
                         )
@@ -272,6 +310,9 @@ fun ModsScreen(
                         }
                     }
                 }
+                item(key = "cesium-loader") {
+                    CesiumLoaderSection(mods = controller)
+                }
                 item {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -288,13 +329,33 @@ fun ModsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 val visibleCount = rows.size
+                                val totalCount = controller.installed.count { it.name !in controller.pendingDeleteIds }
                                 val filtered = controller.query.isNotBlank()
-                                Text(
-                                    if (filtered) "已装模组（匹配 $visibleCount / ${controller.installed.size}）"
-                                    else "已装模组（${controller.installed.size}）",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    val boldHeading = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                    Text(
+                                        if (filtered) "已装模组（匹配 " else "已装模组（",
+                                        style = boldHeading,
+                                    )
+                                    if (filtered) {
+                                        RollingNumber(
+                                            text = "$visibleCount",
+                                            style = boldHeading,
+                                        )
+                                        Text(
+                                            " / ",
+                                            style = boldHeading,
+                                        )
+                                    }
+                                    RollingNumber(
+                                        text = "$totalCount",
+                                        style = boldHeading,
+                                    )
+                                    Text(
+                                        "）",
+                                        style = boldHeading,
+                                    )
+                                }
                                 Spacer(Modifier.height(2.dp))
                                 Text(
                                     buildString {
@@ -306,12 +367,14 @@ fun ModsScreen(
                                 )
                             }
                             OutlinedButton(
-                                onClick = controller::refresh,
+                                onClick = ::refreshAll,
                                 enabled = !controller.scanning,
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             ) {
-                                Text(if (controller.scanning) "刷新中…" else "刷新", style = MaterialTheme.typography.labelMedium)
+                                RollingReel(controller.scanning, modifier = Modifier.width(56.dp), contentAlignment = Alignment.Center) { scanning ->
+                                    Text(if (scanning) "刷新中…" else "刷新", style = MaterialTheme.typography.labelMedium)
+                                }
                             }
                         }
                     }
@@ -333,8 +396,15 @@ fun ModsScreen(
                                 // 没授权时，扫描失败的原因就是「为什么没授权」，写进第一步里，不再单独弹一条红色横幅。
                                 authorizeDetail = if (!authorized) controller.scanError else null,
                                 reducedMotion = reducedMotion,
-                                onOpenLoader = onOpenLoader,
-                                modifier = Modifier.animateContentSize(),
+                                onOpenOverview = onOpenOverview,
+                                onFocusLoader = {
+                                    controller.loaderExpanded = true
+                                    scope.launch {
+                                            if (reducedMotion) listState.scrollToItem(1)
+                                            else listState.animateScrollToItem(1)
+                                        }
+                                },
+                                modifier = if (reducedMotion) Modifier else Modifier.animateContentSize(listSpring(IntSize.VisibilityThreshold)),
                             )
                         }
                     }
@@ -346,7 +416,7 @@ fun ModsScreen(
                             text = controller.scanError!!,
                             container = MaterialTheme.colorScheme.errorContainer,
                             content = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.animateContentSize(),
+                            modifier = if (reducedMotion) Modifier else Modifier.animateContentSize(listSpring(IntSize.VisibilityThreshold)),
                         )
                     }
                 }
@@ -359,8 +429,8 @@ fun ModsScreen(
                 item {
                     AnimatedVisibility(
                         visible = controller.message != null,
-                        enter = fadeIn() + slideInVertically { -it / 2 },
-                        exit = fadeOut() + slideOutVertically { -it / 2 },
+                        enter = if (reducedMotion) EnterTransition.None else fadeIn() + slideInVertically { -it / 2 },
+                        exit = if (reducedMotion) ExitTransition.None else fadeOut() + slideOutVertically { -it / 2 },
                     ) {
                         Column {
                             MessageBanner(
@@ -412,26 +482,39 @@ fun ModsScreen(
                 } else if (controller.installed.isEmpty() && rows.isEmpty()) {
                     item { EmptyHint("还没有模组。去市场装一个，或用上面的「从文件安装模组包」。") }
                 } else {
-                    item {
-                        ModsSearchAndSortBar(
-                            query = controller.query,
-                            sortBy = controller.sortBy,
-                            sortAscending = controller.sortAscending,
-                            onQueryChange = controller::updateQuery,
-                            onClearQuery = controller::clearQuery,
-                            onSelectSort = controller::selectSort,
-                        )
+                    item(key = "mod-search") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            ModsSearchAndSortBar(
+                                query = controller.query,
+                                sortBy = controller.sortBy,
+                                sortAscending = controller.sortAscending,
+                                onQueryChange = controller::updateQuery,
+                                onClearQuery = controller::clearQuery,
+                                onSelectSort = controller::selectSort,
+                            )
+                            if (updateCount > 0) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                    Text("可更新", style = style, color = MaterialTheme.colorScheme.primary)
+                                    RollingNumber(updateCount.toLong(), style = style, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
                     }
                     if (rows.isEmpty()) {
                         item {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                EmptyHint("没有匹配「${controller.query.trim()}」的模组。")
-                                OutlinedButton(onClick = controller::clearQuery) {
-                                    Text("清空搜索")
+                            if (controller.query.isBlank()) {
+                                EmptyHint("还没有模组。去市场装一个，或用上面的「从文件安装模组包」。")
+                            } else {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    EmptyHint("没有匹配「${controller.query.trim()}」的模组。")
+                                    OutlinedButton(onClick = controller::clearQuery) {
+                                        Text("清空搜索")
+                                    }
                                 }
                             }
                         }
@@ -439,7 +522,11 @@ fun ModsScreen(
                         items(rows, key = { "mod:${it.name}" }) { entry ->
                             InstalledModCard(
                                 entry = entry,
-                                busy = controller.busyModId == entry.name,
+                                update = updates[entry.name],
+                                onOpenUpdate = onOpenUpdate,
+                                busy = entry.name in controller.busyModIds,
+                                interactive = !controller.loaderBusy && !Operations.busy,
+                                restoredHighlight = controller.recentlyRestoredModId == entry.name,
                                 reducedMotion = reducedMotion,
                                 onToggle = { enabled -> controller.setEnabled(entry, enabled) },
                                 onConfig = { controller.openConfig(entry) },
@@ -458,7 +545,7 @@ fun ModsScreen(
                     listState = listState,
                     itemCount = rows.size,
                     firstItemIndex = firstModIndex,
-                    labelForIndex = { idx -> ModListFilter.indexLabel(rows[idx], controller.sortBy) },
+                    labelForIndex = { idx -> if (idx < updateCount) "可更新" else ModListFilter.indexLabel(rows[idx], controller.sortBy) },
                     subtitleForIndex = { idx -> rows[idx].shownName },
                 )
             }
@@ -521,7 +608,7 @@ fun ModsScreen(
 
 /**
  * 开始前的准备清单，照 Win 版概览页的首次引导：按顺序列出还差哪一步，只有当前这一步带按钮（也是这一页的主按钮）。
- * 两步的位置都在加载器页，按钮直接带过去。
+ * 第一步前往概览授权，第二步定位当前页的加载器栏。
  */
 @Composable
 private fun ReadinessCard(
@@ -529,7 +616,8 @@ private fun ReadinessCard(
     loaderInstalled: Boolean,
     authorizeDetail: String?,
     reducedMotion: Boolean,
-    onOpenLoader: () -> Unit,
+    onOpenOverview: () -> Unit,
+    onFocusLoader: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val done = (if (authorized) 1 else 0) + (if (loaderInstalled) 1 else 0)
@@ -568,17 +656,17 @@ private fun ReadinessCard(
             detail = authorizeDetail ?: "读写游戏里的加载器目录需要提权。",
             done = authorized,
             current = !authorized,
-            actionLabel = "去加载器页授权",
-            onAction = onOpenLoader,
+            actionLabel = "去概览页授权",
+            onAction = onOpenOverview,
         )
         ReadinessStep(
             number = 2,
             title = "安装加载器",
-            detail = if (authorized) "在加载器页安装内置加载器，或导入发布包。" else "授权之后才能检测和安装。",
+            detail = if (authorized) "在上方 CesiumLoader 栏安装内置加载器，或导入发布包。" else "授权之后才能检测和安装。",
             done = loaderInstalled,
             current = authorized && !loaderInstalled,
-            actionLabel = "去加载器页安装",
-            onAction = onOpenLoader,
+            actionLabel = "定位到加载器",
+            onAction = onFocusLoader,
         )
     }
 }
@@ -703,7 +791,11 @@ private fun IssueCard(issue: ModIssue) {
 @Composable
 private fun InstalledModCard(
     entry: ModEntry,
+    update: MarketListItem?,
+    onOpenUpdate: (String) -> Unit,
     busy: Boolean,
+    interactive: Boolean,
+    restoredHighlight: Boolean,
     reducedMotion: Boolean,
     onToggle: (Boolean) -> Unit,
     onConfig: () -> Unit,
@@ -711,6 +803,15 @@ private fun InstalledModCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     val interactions = remember { MutableInteractionSource() }
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            restoredHighlight -> scheme.primary
+            update != null -> scheme.primary.copy(alpha = 0.42f)
+            else -> scheme.outlineVariant.copy(alpha = 0.5f)
+        },
+        animationSpec = if (reducedMotion) snap() else tween(ToysMotion.Enter),
+        label = "mod-card-border",
+    )
     // 开关是先就地翻过去再搬目录的，忙碌时 entry.enabled 已经是目标状态。
     val runState = when {
         busy && entry.enabled -> ModRunState.Enabling
@@ -727,12 +828,12 @@ private fun InstalledModCard(
             .clickable(
                 interactionSource = interactions,
                 indication = androidx.compose.foundation.LocalIndication.current,
+                enabled = interactive && !busy,
                 onClick = onConfig,
-            )
-            .animateContentSize(),
+            ),
         shape = RoundedCornerShape(18.dp),
         color = scheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f)),
+        border = BorderStroke(if (restoredHighlight) 1.5.dp else 1.dp, borderColor),
     ) {
         Column(
             modifier = Modifier
@@ -773,6 +874,7 @@ private fun InstalledModCard(
                 Switch(
                     checked = entry.enabled,
                     onCheckedChange = onToggle,
+                    enabled = interactive,
                 )
             }
 
@@ -782,11 +884,27 @@ private fun InstalledModCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Pill(
-                    text = "v${entry.version.ifBlank { "?" }}",
+                    text = "v${marketVersion(entry.version).ifBlank { "?" }}",
                     container = scheme.secondaryContainer.copy(alpha = 0.8f),
                     content = scheme.onSecondaryContainer,
                 )
-                ModStateBadge(state = runState, reducedMotion = reducedMotion)
+                if (update != null) {
+                Surface(
+                    onClick = { onOpenUpdate(update.summary.id) },
+                    enabled = interactive && !busy,
+                    shape = RoundedCornerShape(12.dp),
+                    color = scheme.primaryContainer,
+                    contentColor = scheme.onPrimaryContainer,
+                ) {
+                    Text(
+                        "↑ 可更新至 v${marketVersion(update.summary.latestVersion)}",
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+            ModStateBadge(state = runState, reducedMotion = reducedMotion)
                 entry.platformBadge?.let { badge ->
                     Pill(
                         text = badge,
@@ -858,6 +976,7 @@ private fun InstalledModCard(
                 Spacer(Modifier.width(8.dp))
 
                 OutlinedButton(
+                    enabled = interactive && !busy,
                     onClick = onConfig,
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -925,15 +1044,24 @@ private fun ModsSearchAndSortBar(
         ) {
             ModSort.entries.forEach { sort ->
                 val selected = sortBy == sort
-                val arrow = when {
-                    !selected -> ""
-                    sortAscending -> " ↑"
-                    else -> " ↓"
-                }
                 FilterChip(
                     selected = selected,
                     onClick = { onSelectSort(sort) },
-                    label = { Text("${sort.label}$arrow") },
+                    label = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(sort.label, maxLines = 1)
+                            if (selected) {
+                                RollingReel(
+                                    targetState = sortAscending,
+                                    direction = { _, asc -> if (asc) 1 else -1 },
+                                    contentAlignment = Alignment.Center,
+                                    label = "mods-sort-arrow",
+                                ) { asc ->
+                                    Text(if (asc) " ↑" else " ↓", maxLines = 1)
+                                }
+                            }
+                        }
+                    },
                 )
             }
         }

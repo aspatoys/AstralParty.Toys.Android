@@ -52,7 +52,7 @@ import com.hiynet.aspatoys.data.background.HomeBackgroundRepository
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.format.Formats
-import com.hiynet.aspatoys.ui.theme.ToysPageHeading
+import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.theme.toysPanel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -64,7 +64,7 @@ fun HomeBackgroundScreen(
     loaderVersion: Int,
     onOpenMarketMod: (String) -> Unit,
     onOpenLoader: () -> Unit,
-    tabSelector: (@Composable () -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     LaunchedEffect(loaderVersion) { controller.enter() }
@@ -115,17 +115,19 @@ fun HomeBackgroundScreen(
     val scheme = MaterialTheme.colorScheme
 
     Column(modifier.fillMaxSize().testTag("homebg.screen")) {
-        CustomizeLazyColumn(
+        LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            item { ToysPageHeading("自定义", "替换游戏主页的背景图片或视频。") }
             item {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { tabSelector?.invoke() }
-                    TextButton(onClick = { controller.refresh() }, enabled = !controller.busy) { Text("刷新") }
-                }
+                CustomizeSubHeader(
+                    title = "主页背景",
+                    subtitle = "替换游戏主页的背景图片或视频。",
+                    onBack = onBack,
+                    busy = controller.busy,
+                    onRefresh = { controller.refresh() },
+                )
             }
 
             if (!status.loaderReady) {
@@ -137,7 +139,7 @@ fun HomeBackgroundScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = scheme.onSurfaceVariant,
                         )
-                        Button(onClick = onOpenLoader) { Text("前往加载器") }
+                        Button(onClick = onOpenLoader) { Text("前往模组页") }
                     }
                 }
             } else if (!status.modInstalled) {
@@ -262,11 +264,19 @@ fun HomeBackgroundScreen(
                                 )
                             }
                         }
-                        Text(
-                            status.scaleMode.description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = scheme.onSurfaceVariant,
-                        )
+                        RollingReel(
+                            targetState = status.scaleMode,
+                            direction = { from, to -> if (to.ordinal >= from.ordinal) 1 else -1 },
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.TopStart,
+                            label = "homebg-scale-desc",
+                        ) { mode ->
+                            Text(
+                                mode.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
                         if (!status.supportsScaleMode) {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(

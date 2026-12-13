@@ -12,17 +12,27 @@ import java.util.Locale
  * 应用设置（SharedPreferences）。
  *
  * 路径只在这里解析，界面与数据层不各自拼路径：
- * - [loaderRoot]：CesiumLoader 的加载器根目录。安卓版加载器装在 `/sdcard/CesiumLoader`，
+ * - [loaderRoot]：CesiumLoader 的加载器根目录。默认位于目标包体的 Android/data 目录，
  *   市场下载、随包内置与更新替换的模组都落在它的 `mods/<ModId>/` 下；
  * - [downloadsDir]：市场下载与本地包暂存处；
  * - [coverCacheDir]：市场封面缓存（可随时删）。
  *
  * 读写共享存储中的目录需要对应系统版本的存储权限（[StorageAccess]）。
- *
- * 注：这里写作 `/sdcard/CesiumLoader`，对应 [Environment.getExternalStorageDirectory]
- * （即 `/storage/emulated/0/CesiumLoader`），两者是同一位置。
  */
 class AppSettings(context: Context) {
+    data class Workspace(val gamePackage: String, val loaderRootPath: String)
+
+    val workspace: Workspace
+        get() = Workspace(gamePackage, loaderRoot.absolutePath)
+
+    fun observeWorkspace(onChanged: (Workspace) -> Unit): () -> Unit {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == KeyGamePackage || key == loaderRootKey(gamePackage)) onChanged(workspace)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        return { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
     private val app = context.applicationContext
     private val prefs = app.getSharedPreferences("aspatoys", Context.MODE_PRIVATE)
 
@@ -53,15 +63,8 @@ class AppSettings(context: Context) {
         return { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
-    fun observeLoaderRoot(onChanged: (String) -> Unit): () -> Unit {
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == KeyGamePackage || key == KeyLoaderRoot || key.startsWith("$KeyLoaderRoot.")) {
-                onChanged(loaderRootPath)
-            }
-        }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        return { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
+    fun observeLoaderRoot(onChanged: (String) -> Unit): () -> Unit =
+        observeWorkspace { onChanged(it.loaderRootPath) }
 
     /** 市场地址；永远是规范化后的合法地址。 */
     var marketBaseUrl: String
@@ -121,9 +124,8 @@ class AppSettings(context: Context) {
             prefs.edit().putInt(KeyDownloadThreads, clamped).apply()
         }
 
-    var forceChannelCompatibility: Boolean
-        get() = prefs.getBoolean(KeyForceChannelCompatibility, true)
-        set(value) { prefs.edit().putBoolean(KeyForceChannelCompatibility, value).apply() }
+    /** 渠道资源兼容已默认常开（界面不再提供开关）。 */
+    val forceChannelCompatibility: Boolean get() = true
 
     /**
      * 首次使用引导是否已经走完（或用户主动跳过）。
@@ -227,7 +229,6 @@ class AppSettings(context: Context) {
         private const val KeyBackgroundImage = "ui.background"
         private const val KeyPrivilegeMode = "privilege.mode"
         private const val KeyGamePackage = "game.package"
-        private const val KeyForceChannelCompatibility = "loader.forceChannelCompatibility"
         private const val KeyOnboardingCompleted = "onboarding.completed"
         private const val KeyLoaderRoot = "paths.loaderRoot"
         private const val KeyDownloads = "paths.downloads"

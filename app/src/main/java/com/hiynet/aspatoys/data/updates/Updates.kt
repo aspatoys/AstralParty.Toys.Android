@@ -173,15 +173,26 @@ class Updates private constructor(context: Context) {
     }
     fun cancelApp() { appCancel?.cancel() }
 
+    private var installedRoot by mutableStateOf<String?>(null)
+    fun installedVersionFor(root: String): String = if (root == installedRoot) installedLoader else ""
+    private var installedJob: Job? = null
+
     fun refreshInstalled() {
-        scope.launch {
-            installedLoader = withContext(Dispatchers.IO) {
-                val root = AppSettings(app).loaderRootPath
+        val root = AppSettings(app).workspace.loaderRootPath
+        if (installedRoot != root) {
+            installedRoot = root
+            installedLoader = ""
+        }
+        installedJob?.cancel()
+        installedJob = scope.launch {
+            val version = withContext(Dispatchers.IO) {
                 val obj = fs.readText("$root/installed.json")?.let(::parseJsonObjectOrNull)
                 if (obj == null) "" else obj.string("loaderVersion").ifBlank { obj.string("sdkVersion") }
             }
+            if (root == AppSettings(app).workspace.loaderRootPath) installedLoader = version
         }
     }
+
     fun checkLoader() {
         if (loaderBusy) return
         loaderBusy = true; loaderStatus = "正在检查 GitHub 加载器"; val cancel = HttpCancellation(); loaderCancel = cancel
@@ -238,7 +249,7 @@ class Updates private constructor(context: Context) {
             val stage = File(app.cacheDir, "updates/loader-stage-${java.util.UUID.randomUUID()}")
             try {
                 val (result, overlayOutcome, hasLegacyBootstrap) = withContext(Dispatchers.IO) {
-                    check(fs.isAvailable()) { "请先在加载器页连接 Shizuku / Root。" }
+                    check(fs.isAvailable()) { "请先在「概览」页连接 Shizuku / Root。" }
                     listener?.step("正在下载加载器 ${release.version}…")
                     github.download(release, zipFile, cancel) { count, total ->
                         loaderStatus = "下载加载器 ${if (total > 0) "${count * 100 / total}%" else "${count / 1024} KB"}"
@@ -263,9 +274,9 @@ class Updates private constructor(context: Context) {
                     if (result.skippedLocalMods.isNotEmpty())
                         append(" 以下模组在启用和停用目录中同时存在，已保留本地文件并跳过更新：${result.skippedLocalMods.joinToString("、")}。")
                     if (overlayOutcome.overlayDisabled)
-                        append(" 注意：悬浮窗模组当前处于停用状态，如需显示请在模组页或加载器页重新启用。")
+                        append(" 注意：悬浮窗模组当前处于停用状态，如需显示请在「模组」页重新启用。")
                     if (hasLegacyBootstrap)
-                        append(" 检测到旧版引导残留，如重启后未生效请在加载器页点一次「安装内置加载器」更新游戏缓存入口。")
+                        append(" 检测到旧版引导残留，如重启后未生效请在「模组」页点一次「安装内置加载器」更新游戏缓存入口。")
                 }
                 listener?.finished(true, loaderStatus)
                 refreshInstalled(); onUpdated()
@@ -288,7 +299,7 @@ class Updates private constructor(context: Context) {
             val stage = File(app.cacheDir, "updates/loader-stage-${java.util.UUID.randomUUID()}")
             try {
                 val (pkg, result, overlayOutcome, hasLegacyBootstrap) = withContext(Dispatchers.IO) {
-                    check(fs.isAvailable()) { "请先在加载器页连接 Shizuku / Root。" }
+                    check(fs.isAvailable()) { "请先在「概览」页连接 Shizuku / Root。" }
                     stage.mkdirs()
                     val localZip = File(stage, "imported-loader.zip")
                     val input = app.contentResolver.openInputStream(uri) ?: error("无法读取所选发布包。")
@@ -321,9 +332,9 @@ class Updates private constructor(context: Context) {
                     if (result.skippedLocalMods.isNotEmpty())
                         append(" 以下模组在启用和停用目录中同时存在，已保留本地文件并跳过更新：${result.skippedLocalMods.joinToString("、")}。")
                     if (overlayOutcome.overlayDisabled)
-                        append(" 注意：悬浮窗模组当前处于停用状态，如需显示请在模组页或加载器页重新启用。")
+                        append(" 注意：悬浮窗模组当前处于停用状态，如需显示请在「模组」页重新启用。")
                     if (hasLegacyBootstrap)
-                        append(" 检测到旧版引导残留，如重启后未生效请在加载器页点一次「安装内置加载器」更新游戏缓存入口。")
+                        append(" 检测到旧版引导残留，如重启后未生效请在「模组」页点一次「安装内置加载器」更新游戏缓存入口。")
                 }
                 listener?.finished(true, loaderStatus)
                 refreshInstalled(); onUpdated()

@@ -49,7 +49,6 @@ import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.data.resources.GameResourceMods
 import com.hiynet.aspatoys.data.resources.ResourcePack
 import com.hiynet.aspatoys.installer.ShizukuShell
-import com.hiynet.aspatoys.ui.theme.ToysPageHeading
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 
@@ -148,7 +147,7 @@ private class ResourceModsController(context: Context, pkg: String, scope: Corou
 }
 
 @Composable
-internal fun ResourceModsScreen(pkg: String, tabs: @Composable () -> Unit, modifier: Modifier) {
+internal fun ResourceModsScreen(pkg: String, onBack: (() -> Unit)? = null, modifier: Modifier = Modifier) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val controller = remember(pkg, scope) { ResourceModsController(context, pkg, scope) }
@@ -189,10 +188,17 @@ internal fun ResourceModsScreen(pkg: String, tabs: @Composable () -> Unit, modif
         else ResourcePackEditor(pack, id in active, controller, onDismiss = { editing = null })
     }
     Column(modifier.fillMaxSize()) {
-        CustomizeLazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(20.dp),
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item { ToysPageHeading("自定义", "用安卓资源包替换游戏安装包或热更新缓存中的贴图。") }
-            item { CustomizeTabRow(tabs, controller.busy) { controller.refresh() } }
+            item {
+                CustomizeSubHeader(
+                    title = "资源 MOD",
+                    subtitle = "用安卓资源包替换游戏安装包或热更新缓存中的贴图。",
+                    onBack = if (picked.isNotEmpty()) ({ pickedRaw = emptySet() }) else onBack,
+                    busy = controller.busy,
+                    onRefresh = { controller.refresh() },
+                )
+            }
             item {
                 CustomizePanel {
                     PanelTitle("资源 MOD", pkg)
@@ -205,7 +211,7 @@ internal fun ResourceModsScreen(pkg: String, tabs: @Composable () -> Unit, modif
                     controller.problem?.let { HintText(it, error = true) }
                 }
             }
-            if (present.isNotEmpty()) item(key = "selection-bar") {
+            if (present.isNotEmpty()) stickyHeader(key = "selection-bar") {
                 val ready = controller.catalog != null && controller.problem == null && !controller.busy
                 SelectionTopBar(picked.size, onClear = { pickedRaw = emptySet() }, idle = {
                     Text("共 ${present.size} 个资源 MOD", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)

@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.ui.theme.AstralPartyToysTheme
+import kotlin.math.roundToInt
 
 /** [RollingNumber] 的滚动方向。 */
 enum class RollDirection {
@@ -133,7 +134,50 @@ fun RollingPercent(
     modifier: Modifier = Modifier,
     style: TextStyle = LocalTextStyle.current,
     color: Color = Color.Unspecified,
-) = RollingNumber("${(fraction * 100f).toInt().coerceIn(0, 100)}%", modifier, style, color, RollDirection.Auto)
+) = RollingNumber("${roundPercent(fraction)}%", modifier, style, color, RollDirection.Auto)
+
+/**
+ * 滚轮式文字切换（demo-10 月份滚轮）：旧内容沿垂直方向滑出、新内容从反方向滑入，
+ * 裁切在自身边界窗口内（`clipToBounds()`），采用与数字滚轮一致的弹簧（默认 [MotionSprings.Digit]，
+ * 对应原版 `spring(500, 36, mass=0.72)`），不加模糊或缩放。
+ *
+ * - [direction] 返回 `>= 0` 时向上滚（新内容从下方 `+100%` 滚入、旧内容向上 `-100%` 滚出）；
+ *   返回 `< 0` 时向下滚（新内容从上方 `-100%` 滚入、旧内容向下 `+100%` 滚出）。
+ * - 减弱动画时直接渲染新内容，不做过渡。
+ */
+@Composable
+fun <T> RollingReel(
+    targetState: T,
+    direction: (initial: T, target: T) -> Int = { _, _ -> 1 },
+    modifier: Modifier = Modifier,
+    animationSpec: MotionSpring = MotionSprings.Digit,
+    sizeSpec: MotionSpring = MotionSprings.Smooth,
+    contentAlignment: Alignment = Alignment.CenterStart,
+    label: String = "rolling-reel",
+    content: @Composable (T) -> Unit,
+) {
+    if (rememberMotionReduced()) {
+        Box(modifier, contentAlignment = contentAlignment) { content(targetState) }
+        return
+    }
+    val slideSpec = animationSpec.spec(visibilityThreshold = IntOffset(1, 1))
+    val fadeSpec = animationSpec.spec<Float>()
+    val containerSizeSpec = sizeSpec.spec(visibilityThreshold = IntSize(1, 1))
+    AnimatedContent(
+        targetState = targetState,
+        modifier = modifier.clipToBounds(),
+        contentAlignment = contentAlignment,
+        transitionSpec = {
+            val dir = if (direction(initialState, targetState) >= 0) 1 else -1
+            (slideInVertically(slideSpec) { h -> dir * h } + fadeIn(fadeSpec)) togetherWith
+                (slideOutVertically(slideSpec) { h -> -dir * h } + fadeOut(fadeSpec)) using
+                SizeTransform(clip = true) { _, _ -> containerSizeSpec }
+        },
+        label = label,
+    ) { state ->
+        content(state)
+    }
+}
 
 @Composable
 private fun DigitSlot(
@@ -175,7 +219,7 @@ private class DirectionTracker {
     private var sign = 1
 
     fun update(text: String, direction: RollDirection): Int {
-        val value = parseNumber(text)
+        val value = parseRollingNumber(text)
         when (direction) {
             RollDirection.Up -> sign = 1
             RollDirection.Down -> sign = -1
@@ -187,10 +231,15 @@ private class DirectionTracker {
         if (value != null) last = value
         return sign
     }
-
-    private fun parseNumber(text: String): Double? =
-        text.filter { it.isDigit() || it == '.' || it == '-' }.takeIf { it.isNotEmpty() }?.toDoubleOrNull()
 }
+
+private val FIRST_NUMBER_REGEX = Regex("-?\\d+(?:\\.\\d+)?")
+
+internal fun parseRollingNumber(text: String): Double? =
+    FIRST_NUMBER_REGEX.find(text)?.value?.toDoubleOrNull()
+
+internal fun roundPercent(fraction: Float): Int =
+    (fraction * 100f).roundToInt().coerceIn(0, 100)
 
 @Preview(showBackground = true, name = "RollingNumber")
 @Composable

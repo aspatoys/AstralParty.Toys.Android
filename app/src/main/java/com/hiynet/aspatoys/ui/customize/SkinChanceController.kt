@@ -31,13 +31,13 @@ class SkinChanceController(private val container: AppContainer, scope: Coroutine
     private var lastLoaderVersion = -1
 
     fun enter() {
-        if (lastRoot != container.settings.loaderRootPath || state == null || lastLoaderVersion != container.loader.version) refresh()
+        if (lastRoot != container.workspace.loaderRootPath || state == null || lastLoaderVersion != container.loader.version) refresh()
     }
 
     fun refresh() = operation("正在读取战损立绘") { reload() }
 
     private suspend fun reload() {
-        val root = container.settings.loaderRootPath
+        val root = container.workspace.loaderRootPath
         lastRoot = root; lastLoaderVersion = container.loader.version
         if (!io { fs.isAvailable() }) { problem = "连接 Shizuku 或 Root 后可读取和修改战损立绘。"; state = null; return }
         problem = null
@@ -52,13 +52,13 @@ class SkinChanceController(private val container: AppContainer, scope: Coroutine
     }
 
     fun saveRoot(options: SkinChanceRepository.RootOptions) = operation("正在保存模组设置") {
-        io { repo.saveRoot(container.settings.loaderRootPath, options) }
+        io { repo.saveRoot(container.workspace.loaderRootPath, options) }
         reload()
         notice = "设置已保存，游戏里 2 秒内生效。"
     }
 
     fun open(folder: String) = operation("正在打开皮肤") {
-        editing = io { repo.skin(container.settings.loaderRootPath, folder) }
+        editing = io { repo.skin(container.workspace.loaderRootPath, folder) }
     }
 
     fun close() { editing = null }
@@ -78,25 +78,25 @@ class SkinChanceController(private val container: AppContainer, scope: Coroutine
         try {
             val (w, h) = io { CustomizeImages.toPng(app, uri, png, 2048) }
             step("图片 ${w}×$h，正在写入游戏目录")
-            io { repo.setStageImage(container.settings.loaderRootPath, folderOrThrow(), index, png) }
+            io { repo.setStageImage(container.workspace.loaderRootPath, folderOrThrow(), index, png) }
             refreshEditing()
             notice = "贴图已导入，游戏里 2 秒内生效。"
         } finally { png.delete() }
     }
 
     fun previewFile(skin: SkinChanceRepository.Skin, image: String): File? {
-        val key = "${container.settings.loaderRootPath}|${skin.folder}|$image"
-        return previews.get(key) { repo.readImage(container.settings.loaderRootPath, skin.folder, image) }
+        val key = "${container.workspace.loaderRootPath}|${skin.folder}|$image"
+        return previews.get(key) { repo.readImage(container.workspace.loaderRootPath, skin.folder, image) }
     }
 
     private fun edit(message: String, block: (String) -> Unit) = operation(message) {
-        io { block(container.settings.loaderRootPath) }
+        io { block(container.workspace.loaderRootPath) }
         refreshEditing()
         notice = "已保存，游戏里 2 秒内生效。"
     }
 
     private suspend fun refreshEditing() {
-        val root = container.settings.loaderRootPath
+        val root = container.workspace.loaderRootPath
         val folder = folderOrThrow()
         editing = io { repo.skin(root, folder) }
         state = io { repo.state(root) }

@@ -375,7 +375,7 @@ private fun ManualPackageDialog(
 }
 
 @Composable
-private fun rememberAppIcon(repository: InstalledAppRepository, packageName: String): ImageBitmap? =
+internal fun rememberAppIcon(repository: InstalledAppRepository, packageName: String): ImageBitmap? =
     remember(packageName) { runCatching { repository.icon(packageName)?.toImageBitmap() }.getOrNull() }
 
 /** Drawable → Compose 位图；图标一律是自适应图标，按实际尺寸画一遍就行。 */

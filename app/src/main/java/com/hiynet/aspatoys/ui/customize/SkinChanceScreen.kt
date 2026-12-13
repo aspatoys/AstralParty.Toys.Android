@@ -42,7 +42,7 @@ import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.data.skinchance.SkinChanceRepository
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
 import com.hiynet.aspatoys.ui.motion.RollingNumber
-import com.hiynet.aspatoys.ui.theme.ToysPageHeading
+import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.theme.toysPanel
 
 @Composable
@@ -51,34 +51,41 @@ fun SkinChanceScreen(
     loaderVersion: Int,
     onOpenMarketMod: (String) -> Unit,
     onOpenLoader: () -> Unit,
-    tabSelector: (@Composable () -> Unit)?,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     LaunchedEffect(loaderVersion) { controller.enter() }
     val editing = controller.editing
     BackHandler(enabled = editing != null) { controller.close() }
     Column(modifier.fillMaxSize()) {
-        if (editing == null) SkinList(controller, onOpenMarketMod, onOpenLoader, tabSelector, Modifier.weight(1f))
+        if (editing == null) SkinList(controller, onOpenMarketMod, onOpenLoader, onBack, Modifier.weight(1f))
         else SkinEditor(controller, editing, Modifier.weight(1f))
         CustomizeFooter(controller)
     }
 }
 
 @Composable
-private fun SkinList(controller: SkinChanceController, onOpenMarketMod: (String) -> Unit, onOpenLoader: () -> Unit, tabSelector: (@Composable () -> Unit)?, modifier: Modifier) {
+private fun SkinList(controller: SkinChanceController, onOpenMarketMod: (String) -> Unit, onOpenLoader: () -> Unit, onBack: (() -> Unit)?, modifier: Modifier) {
     var hero by rememberSaveable { mutableIntStateOf(0) }
     var search by rememberSaveable { mutableStateOf("") }
     var onlyConfigured by rememberSaveable { mutableStateOf(false) }
     val state = controller.state
     val mod = state?.mod
-    CustomizeLazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { ToysPageHeading("自定义", "按血量自动切换对局左下角自己的立绘。") }
-        item { CustomizeTabRow(tabSelector, controller.busy, controller::refresh) }
+    LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            CustomizeSubHeader(
+                title = "战损立绘",
+                subtitle = "按血量自动切换对局左下角自己的立绘。",
+                onBack = onBack,
+                busy = controller.busy,
+                onRefresh = controller::refresh,
+            )
+        }
         controller.problem?.let { item { CustomizePanel { HintText(it) } } }
         if (state != null && !state.loaderInstalled && mod?.installed != true) item {
             CustomizePanel {
-                PanelTitle("还没有安装加载器", "战损立绘靠加载器里的模组实现，要先到「加载器」页安装 CesiumLoader。")
-                Button(onClick = onOpenLoader) { Text("前往加载器") }
+                PanelTitle("还没有安装加载器", "战损立绘靠加载器里的模组实现，要先在「模组」页安装 CesiumLoader。")
+                Button(onClick = onOpenLoader) { Text("前往模组页") }
             }
         } else if (state != null && mod?.installed != true) item {
             CustomizePanel {
@@ -123,12 +130,40 @@ private fun StatusPanel(controller: SkinChanceController, state: SkinChanceRepos
     CustomizePanel {
         Column {
             PanelTitle("战损立绘 ${mod.version.ifBlank { "" }}".trim())
-            HintText(if (mod.enabled) "已启用（重启游戏后加载）" else "已停用（在 disabled_mods 里）")
-            HintNumber("已配置 ", "${state.configuredCount} / ${state.skins.size}", " 张皮肤")
+            RollingReel(
+                targetState = mod.enabled,
+                direction = { _, to -> if (to) 1 else -1 },
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.TopStart,
+                label = "skinchance-mod-status",
+            ) { enabled ->
+                HintText(if (enabled) "已启用（重启游戏后加载）" else "已停用（在 disabled_mods 里）")
+            }
+            val hintStyle = MaterialTheme.typography.bodySmall
+            val hintColor = MaterialTheme.colorScheme.onSurfaceVariant
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("已配置 ", style = hintStyle, color = hintColor)
+                RollingNumber("${state.configuredCount}", style = hintStyle, color = hintColor)
+                Text(" / ", style = hintStyle, color = hintColor)
+                RollingNumber("${state.skins.size}", style = hintStyle, color = hintColor)
+                Text(" 张皮肤", style = hintStyle, color = hintColor)
+            }
         }
         if (!state.compatible) HintText("当前模组版本过旧（需要 1.2.0 及以上的「每张皮肤一个 config.json」结构），请到市场更新。", error = true)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { controller.setModEnabled(!mod.enabled) }, enabled = !controller.busy) { Text(if (mod.enabled) "停用模组" else "启用模组") }
+            OutlinedButton(onClick = { controller.setModEnabled(!mod.enabled) }, enabled = !controller.busy) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    RollingReel(
+                        targetState = mod.enabled,
+                        direction = { _, to -> if (to) 1 else -1 },
+                        contentAlignment = Alignment.Center,
+                        label = "skinchance-mod-btn",
+                    ) { enabled ->
+                        Text(if (enabled) "停用" else "启用", maxLines = 1)
+                    }
+                    Text("模组", maxLines = 1)
+                }
+            }
         }
         Text("模组设置", style = MaterialTheme.typography.titleSmall)
         Row(verticalAlignment = Alignment.CenterVertically) {

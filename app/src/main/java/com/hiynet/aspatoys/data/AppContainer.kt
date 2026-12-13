@@ -1,5 +1,6 @@
 package com.hiynet.aspatoys.data
 
+import com.hiynet.aspatoys.data.loader.BuiltinModDeployer
 import android.content.Context
 import com.hiynet.aspatoys.BuildConfig
 import com.hiynet.aspatoys.core.Http
@@ -15,20 +16,21 @@ import com.hiynet.aspatoys.data.mods.ModPackageInspector
 import com.hiynet.aspatoys.data.settings.AppSettings
 import java.io.File
 
-/**
- * 依赖装配：整个 App 只有一份网络客户端、一份设置、一份加载器通道，模组目录布局随设置实时重建。
- *
- * [layout] / [packageService] 是函数而不是字段：改了工作区路径之后，下一次调用就指向新目录，
- * 不需要重启 App 或重建界面。
- */
-class AppContainer(val context: Context) {
-    val settings = AppSettings(context)
-
+/** 每个工作区独立持有缓存、安装目标和控制器。异步任务始终使用发起时的路径。 */
+class AppContainer(
+    val context: Context,
+    val settings: AppSettings = AppSettings(context),
+    val workspace: AppSettings.Workspace = settings.workspace,
+) {
     val client = MarketClient(Http.userAgent(BuildConfig.VERSION_NAME.ifBlank { "0.0.0" }))
 
     val coverStore = CoverStore(settings.coverCacheDir)
 
     val accountCatalog = AccountGameCatalog(context)
+
+    val builtInModIds by lazy {
+        context.assets.list(BuiltinModDeployer.MODS_ASSET_DIR).orEmpty().map { it.lowercase() }.toSet()
+    }
 
     /**
      * 加载器目录的读写入口；模组页、市场页、安装流程共用这一份。
@@ -47,7 +49,7 @@ class AppContainer(val context: Context) {
         tempDir = File(context.cacheDir, "resource-market-install"),
     )
 
-    fun layout(): ModLayout = ModLayout(settings.loaderRoot)
+    fun layout(): ModLayout = ModLayout(File(workspace.loaderRootPath))
 
     fun packageService(): ModPackageService =
         ModPackageService(

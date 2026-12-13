@@ -88,7 +88,10 @@ fun <T> BlurSwap(
         label = label,
     ) { state ->
         val blurAmount = transition.animateFloat(
-            transitionSpec = { tween(durationMillis, easing = MotionEasing.Standard) },
+            transitionSpec = {
+                val delay = if (sequential && targetState == EnterExitState.Visible) durationMillis else 0
+                tween(durationMillis, delayMillis = delay, easing = MotionEasing.Standard)
+            },
             label = "blur-swap-blur",
         ) { if (it == EnterExitState.Visible) 0f else 1f }
         val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !reduced && blurPx > 0f) {
