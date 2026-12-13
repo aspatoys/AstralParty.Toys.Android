@@ -1,21 +1,11 @@
 package com.hiynet.aspatoys.ui.settings
 
 import android.os.SystemClock
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -33,7 +23,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import com.hiynet.aspatoys.R
@@ -43,6 +32,9 @@ import com.hiynet.aspatoys.data.settings.OverlayGroup
 import com.hiynet.aspatoys.data.settings.OverlayOptions
 import com.hiynet.aspatoys.data.settings.OverlayOptionsStore
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
+import com.hiynet.aspatoys.ui.motion.MotionExpandable
+import com.hiynet.aspatoys.ui.motion.MotionSprings
+import com.hiynet.aspatoys.ui.motion.rotateOnExpand
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -143,7 +135,6 @@ fun OverlaySettings(settings: AppSettings) {
                     busy = busy,
                     canMoveUp = index > 0,
                     canMoveDown = index < value.groups.lastIndex,
-                    reducedMotion = reducedMotion,
                     onToggle = { expandedKey = if (expandedKey == groupKey) null else groupKey },
                     onRename = { text ->
                         value = value.copy(groups = value.groups.toMutableList().apply { set(index, group.copy(name = text.take(30))) })
@@ -209,7 +200,8 @@ fun OverlaySettings(settings: AppSettings) {
 /**
  * 一个自定义分组的手风琴卡片（demo-09）。
  *
- * 收起时只显示序号、名称和模组数；点开后以面板弹簧展开高度、正文轻推淡入，箭头同步旋转。
+ * 收起时只显示序号、名称和模组数；点开后用共用的 [MotionExpandable] 以面板弹簧展开高度、正文轻推淡入，
+ * 箭头 [rotateOnExpand] 同步旋转。
  * 展开态卡片底色换成主题强调色，和其余收起的卡片区分开。
  */
 @Composable
@@ -220,7 +212,6 @@ private fun OverlayGroupCard(
     busy: Boolean,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
-    reducedMotion: Boolean,
     onToggle: () -> Unit,
     onRename: (String) -> Unit,
     onMoveUp: () -> Unit,
@@ -233,12 +224,6 @@ private fun OverlayGroupCard(
         targetValue = if (expanded) scheme.secondaryContainer.copy(alpha = 0.55f) else scheme.surfaceContainerLow,
         animationSpec = tween(ToysMotion.Enter),
         label = "group-container",
-    )
-    // 右箭头转 90° 朝下表示可展开，再转半圈朝上表示可收起。
-    val arrow by animateFloatAsState(
-        targetValue = if (expanded) 270f else 90f,
-        animationSpec = if (reducedMotion) tween(0) else ArrowSpring,
-        label = "group-arrow",
     )
     val shape = RoundedCornerShape(16.dp)
     Surface(
@@ -274,19 +259,12 @@ private fun OverlayGroupCard(
                 Icon(
                     painter = painterResource(R.drawable.ic_chevron_right),
                     contentDescription = null,
-                    modifier = Modifier.size(20.dp).rotate(arrow),
+                    // 右箭头先转 90° 朝下表示可展开，展开时再转半圈朝上。
+                    modifier = Modifier.size(20.dp).rotate(90f).rotateOnExpand(expanded),
                     tint = scheme.onSurfaceVariant,
                 )
             }
-            AnimatedVisibility(
-                visible = expanded,
-                enter = if (reducedMotion) EnterTransition.None
-                else expandVertically(AccordionSizeSpring, expandFrom = Alignment.Top) +
-                    fadeIn(tween(ToysMotion.Enter)) +
-                    slideInVertically(AccordionOffsetSpring) { -it / 10 },
-                exit = if (reducedMotion) ExitTransition.None
-                else shrinkVertically(AccordionSizeSpring, shrinkTowards = Alignment.Top) + fadeOut(tween(ToysMotion.Fast)),
-            ) {
+            MotionExpandable(expanded = expanded) {
                 Column(
                     modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -351,12 +329,5 @@ private class PlacementHolder {
 /** 重排动画的有效窗口（毫秒）。 */
 private const val ReorderArmMillis = 450L
 
-/** 重排弹簧（demo-11：stiffness 520 / damping 36）。 */
-private val ReorderSpring = spring(dampingRatio = 0.79f, stiffness = 520f, visibilityThreshold = IntOffset.VisibilityThreshold)
-
-/** 手风琴面板弹簧（demo-09：stiffness 340 / damping 32 / mass 0.95）。 */
-private val AccordionSizeSpring = spring(dampingRatio = 0.89f, stiffness = 358f, visibilityThreshold = IntSize.VisibilityThreshold)
-private val AccordionOffsetSpring = spring(dampingRatio = 0.89f, stiffness = 358f, visibilityThreshold = IntOffset.VisibilityThreshold)
-
-/** 箭头旋转。 */
-private val ArrowSpring = spring<Float>(dampingRatio = 0.79f, stiffness = 520f)
+/** 重排弹簧（demo-11：520 / 36）。 */
+private val ReorderSpring = MotionSprings.Spec520x36.spec(IntOffset.VisibilityThreshold)

@@ -10,15 +10,9 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -32,13 +26,17 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.positionInParent
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
+import com.hiynet.aspatoys.ui.motion.MotionSprings
+import com.hiynet.aspatoys.ui.motion.SlidingHighlightBox
+import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
+import com.hiynet.aspatoys.ui.motion.shake
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -69,7 +67,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -79,6 +76,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -194,8 +192,8 @@ fun SettingsScreen(
 /**
  * 分区列表页。
  *
- * 列表上叠一块游走高亮底板（demo-09）：按下哪一项，底板就带弹簧滑到哪一项；松手后回到 [lastSection]
- * （刚从哪个分区回来）。底板只画在上层、不吃触摸，按压缩放和项本身一致。
+ * 列表身后有一块游走高亮底板（demo-09，共用 [SlidingHighlightBox]）：按下哪一项，底板就带弹簧滑到哪一项；
+ * 松手后回到 [lastSection]（刚从哪个分区回来）。
  */
 @Composable
 private fun SettingsCategoryList(
@@ -205,9 +203,6 @@ private fun SettingsCategoryList(
     lastSection: SettingsSection?,
     onSelectSection: (SettingsSection) -> Unit,
 ) {
-    val reducedMotion = rememberReducedMotion()
-    /** 各项在列表里的纵向位置与高度（px），给底板定位用。 */
-    val itemBounds = remember { mutableStateMapOf<SettingsSection, Pair<Int, Int>>() }
     var pressedSection by remember { mutableStateOf<SettingsSection?>(null) }
     val highlighted = pressedSection ?: lastSection
 
@@ -220,7 +215,12 @@ private fun SettingsCategoryList(
     ) {
         ToysPageHeading("设置", "选择分类以调整相关配置与选项。")
 
-        Box(Modifier.fillMaxWidth()) {
+        SlidingHighlightBox(
+            selectedKey = highlighted,
+            modifier = Modifier.fillMaxWidth(),
+            highlight = { SectionHalo() },
+            spring = MotionSprings.Surface,
+        ) {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 SettingsSection.entries.forEach { section ->
                     val interactions = remember { MutableInteractionSource() }
@@ -234,7 +234,7 @@ private fun SettingsCategoryList(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .onPlaced { itemBounds[section] = it.positionInParent().y.roundToInt() to it.size.height }
+                            .highlightAnchor(section)
                             .clip(RoundedCornerShape(18.dp))
                             .toysPressFeedback(interactions)
                             .clickable(
@@ -293,11 +293,6 @@ private fun SettingsCategoryList(
                     }
                 }
             }
-            GlidingPlate(
-                bounds = highlighted?.let { itemBounds[it] },
-                pressed = pressedSection != null,
-                reducedMotion = reducedMotion,
-            )
         }
 
         Spacer(Modifier.height(16.dp))
@@ -305,53 +300,32 @@ private fun SettingsCategoryList(
 }
 
 /**
- * 分区列表的游走高亮底板：[bounds] 为目标项的 (top, height) px，为空时淡出。
- *
- * 第一次出现直接落位（回到列表时不从顶上飞下来），之后在项间用 demo-09 的面板弹簧滑移并拉伸高度。
+ * 游走底板的样子：分区卡片本身几乎不透明，底板画成卡片外沿一圈主题色光晕，
+ * 从卡片四周露出来，滑移时一眼能看到。
  */
 @Composable
-private fun GlidingPlate(bounds: Pair<Int, Int>?, pressed: Boolean, reducedMotion: Boolean) {
-    val top = remember { Animatable(0f) }
-    val height = remember { Animatable(0f) }
-    var placed by remember { mutableStateOf(false) }
-    val visibility by animateFloatAsState(
-        targetValue = if (bounds != null) 1f else 0f,
-        animationSpec = tween(ToysMotion.Enter),
-        label = "plate-alpha",
-    )
-    val scale by animateFloatAsState(
-        targetValue = if (pressed && !reducedMotion) 0.97f else 1f,
-        animationSpec = tween(ToysMotion.Fast, easing = ToysMotion.Easing),
-        label = "plate-press",
-    )
-    LaunchedEffect(bounds, reducedMotion) {
-        val (y, h) = bounds ?: return@LaunchedEffect
-        if (!placed || reducedMotion) {
-            top.snapTo(y.toFloat())
-            height.snapTo(h.toFloat())
-            placed = true
-        } else {
-            launch { top.animateTo(y.toFloat(), PlateSpring) }
-            launch { height.animateTo(h.toFloat(), PlateSpring) }
-        }
-    }
-    if (!placed) return
-    val density = LocalDensity.current
-    val shape = RoundedCornerShape(18.dp)
+private fun SectionHalo() {
     val tint = MaterialTheme.colorScheme.primary
     Box(
         Modifier
-            .fillMaxWidth()
-            .offset { IntOffset(0, top.value.roundToInt()) }
-            .height(with(density) { height.value.toDp() })
-            .graphicsLayer {
-                alpha = visibility
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(shape)
-            .background(tint.copy(alpha = 0.07f))
-            .border(1.5.dp, tint.copy(alpha = 0.5f), shape),
+            .fillMaxSize()
+            .drawBehind {
+                val spread = 3.dp.toPx()
+                val radius = CornerRadius(18.dp.toPx() + spread)
+                drawRoundRect(
+                    color = tint.copy(alpha = 0.14f),
+                    topLeft = Offset(-spread, -spread),
+                    size = Size(size.width + spread * 2, size.height + spread * 2),
+                    cornerRadius = radius,
+                )
+                drawRoundRect(
+                    color = tint.copy(alpha = 0.55f),
+                    topLeft = Offset(-spread, -spread),
+                    size = Size(size.width + spread * 2, size.height + spread * 2),
+                    cornerRadius = radius,
+                    style = Stroke(width = 1.5.dp.toPx()),
+                )
+            },
     )
 }
 
@@ -520,26 +494,43 @@ private fun SettingsDetailView(
             SettingsSection.MARKET -> {
                 var baseUrlDraft by remember(settings.marketBaseUrl) { mutableStateOf(settings.marketBaseUrl) }
                 var notice by remember { mutableStateOf<String?>(null) }
+                /** 地址非法时的提示；每次点保存失败都让输入框抖一下（demo-02）。 */
+                var urlError by remember { mutableStateOf<String?>(null) }
+                var urlErrorCount by remember { mutableIntStateOf(0) }
 
                 ToysSection("市场服务器") {
                     OutlinedTextField(
                         value = baseUrlDraft,
-                        onValueChange = { baseUrlDraft = it },
+                        onValueChange = {
+                            baseUrlDraft = it
+                            urlError = null
+                        },
                         label = { Text("市场地址") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                        isError = urlError != null,
+                        modifier = Modifier.fillMaxWidth().shake(urlErrorCount),
                     )
+                    ErrorCapsule(urlError)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Button(onClick = {
+                            // 和 AppSettings 同一套规则：非空却会被打回默认值的地址，先拦下来提示，免得悄悄存成默认。
+                            val typed = baseUrlDraft.trim().trimEnd('/')
+                            if (typed.isNotEmpty() && MarketClient.normalizeBaseUrl(typed) != typed) {
+                                urlError = "地址需以 http:// 或 https:// 开头，并带上主机名。"
+                                urlErrorCount++
+                                return@Button
+                            }
+                            urlError = null
                             settings.marketBaseUrl = baseUrlDraft
                             baseUrlDraft = settings.marketBaseUrl
                             notice = "市场地址已保存。"
                             onChanged()
                         }) { Text("保存") }
                         OutlinedButton(onClick = {
+                            urlError = null
                             baseUrlDraft = MarketClient.DefaultBaseUrl
                             settings.marketBaseUrl = MarketClient.DefaultBaseUrl
                             notice = "已恢复默认地址。"
@@ -560,21 +551,22 @@ private fun SettingsDetailView(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        listOf(1, 4, 6, 8, 12).forEach { count ->
-                            FilterChip(
-                                selected = threads == count,
-                                onClick = {
-                                    threads = count
-                                    settings.downloadThreads = count
-                                    notice = "下载并发线程已设为 $count。"
-                                },
-                                label = { Text(if (count == 1) "1 线程（单流）" else "$count 线程") },
-                            )
-                        }
+                    SlidingPillSegmentedRow(
+                        options = listOf(1, 4, 6, 8, 12),
+                        selected = threads,
+                        onSelect = { count ->
+                            threads = count
+                            settings.downloadThreads = count
+                            notice = "下载并发线程已设为 $count。"
+                        },
+                        equalWidth = false,
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    ) { count, _ ->
+                        Text(
+                            if (count == 1) "1 线程（单流）" else "$count 线程",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                        )
                     }
                 }
 
@@ -615,15 +607,24 @@ private fun SettingsDetailView(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Row(
+                    // 单选改成滑动胶囊分段器（demo-05）：选中胶囊在选项间弹簧滑移。
+                    SlidingPillSegmentedRow(
+                        options = LanguageOptions.map { it.first },
+                        selected = settings.languageOverride,
+                        onSelect = { value ->
+                            if (settings.languageOverride != value) {
+                                settings.languageOverride = value
+                                onChanged()
+                            }
+                        },
+                        equalWidth = false,
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        LanguageChip(settings, "", "跟随系统", onChanged)
-                        LanguageChip(settings, "zh-Hans", "简体中文", onChanged)
-                        LanguageChip(settings, "zh-Hant", "繁體中文", onChanged)
-                        LanguageChip(settings, "en", "English", onChanged)
-                        LanguageChip(settings, "ja", "日本語", onChanged)
+                    ) { value, _ ->
+                        Text(
+                            LanguageOptions.first { it.first == value }.second,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
@@ -1137,37 +1138,22 @@ private fun RepositoryItem(
     }
 }
 
-@Composable
-private fun LanguageChip(
-    settings: AppSettings,
-    value: String,
-    label: String,
-    onChanged: () -> Unit,
-) {
-    FilterChip(
-        selected = settings.languageOverride == value,
-        onClick = {
-            settings.languageOverride = value
-            onChanged()
-        },
-        label = { Text(label) },
-    )
-}
+/** 展示语言选项：设置值 → 显示名。 */
+private val LanguageOptions = listOf(
+    "" to "跟随系统",
+    "zh-Hans" to "简体中文",
+    "zh-Hant" to "繁體中文",
+    "en" to "English",
+    "ja" to "日本語",
+)
 
 private const val DefaultHint = MarketClient.DefaultBaseUrl
 
-/** 列表 ↔ 详情穿梭与面包屑的位移弹簧（demo-12：stiffness 520 / damping 36）。 */
-private val ShuttleSpring = spring(
-    dampingRatio = 0.79f,
-    stiffness = 520f,
-    visibilityThreshold = IntOffset.VisibilityThreshold,
-)
+/** 列表 ↔ 详情穿梭与面包屑的位移弹簧（demo-12：520 / 36）。 */
+private val ShuttleSpring = MotionSprings.Spec520x36.spec(IntOffset.VisibilityThreshold)
 
-/** 游走底板的面板弹簧（demo-09：stiffness 340 / damping 32 / mass 0.95）。 */
-private val PlateSpring = spring(dampingRatio = 0.89f, stiffness = 358f, visibilityThreshold = 0.5f)
-
-/** 全息卡倾斜回弹。 */
-private val TiltSpring = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow, visibilityThreshold = 0.01f)
+/** 全息卡倾斜跟手与回弹（demo-06 morph 弹簧）。 */
+private val TiltSpring = MotionSprings.Morph.spec(0.01f)
 
 /** 全息卡单侧最大倾斜角（度）。 */
 private const val MaxTiltDegrees = 4f

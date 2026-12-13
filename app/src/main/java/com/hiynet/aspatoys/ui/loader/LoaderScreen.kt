@@ -9,7 +9,6 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -41,6 +40,8 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
+import com.hiynet.aspatoys.ui.motion.MotionSprings
+import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -65,7 +66,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -701,7 +701,8 @@ private fun FolderPackagePickerDialog(
                         targetState = listing,
                         contentKey = { it?.path },
                         transitionSpec = {
-                            if (reducedMotion) {
+                            if (reducedMotion || initialState == null) {
+                                // 第一页（或系统关闭动画）只淡入，不从侧面滑进来。
                                 fadeIn(tween(ToysMotion.Fast)).togetherWith(fadeOut(tween(ToysMotion.Fast)))
                             } else {
                                 val deeper = (targetState?.path?.length ?: 0) >= (initialState?.path?.length ?: 0)
@@ -1026,18 +1027,18 @@ private fun PrivilegeModeCard(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text("提权方式", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                enabled = enabled,
-                selected = !rootMode,
-                onClick = { onModeChanged(AppSettings.PrivilegeShizuku) },
-                label = { Text("Shizuku 模式") },
-            )
-            FilterChip(
-                enabled = enabled,
-                selected = rootMode,
-                onClick = { onModeChanged(AppSettings.PrivilegeRoot) },
-                label = { Text("Root 模式") },
+        // 二选一改成滑动胶囊分段器（demo-05）：选中胶囊在两项间弹簧滑移。
+        SlidingPillSegmentedRow(
+            options = listOf(AppSettings.PrivilegeShizuku, AppSettings.PrivilegeRoot),
+            selected = if (rootMode) AppSettings.PrivilegeRoot else AppSettings.PrivilegeShizuku,
+            onSelect = { next -> if (next != mode) onModeChanged(next) },
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth(),
+        ) { option, _ ->
+            Text(
+                if (option == AppSettings.PrivilegeRoot) "Root 模式" else "Shizuku 模式",
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
             )
         }
         Text(
@@ -1144,12 +1145,12 @@ private fun StatusLine(label: String, value: String, tone: StatusTone = StatusTo
     }
 }
 
-/** 状态值滚动（demo-10：stiffness 500 / damping 36 / mass 0.72）。 */
-private val StatusSpring = spring(dampingRatio = 0.95f, stiffness = 694f, visibilityThreshold = IntOffset.VisibilityThreshold)
+/** 状态值滚动（demo-10 月份滚轮：500 / 36 / m.72）。 */
+private val StatusSpring = MotionSprings.Digit.spec(IntOffset.VisibilityThreshold)
 
-/** 目录列表交叉滑移（demo-12：stiffness 520 / damping 36）。 */
-private val FolderSpring = spring(dampingRatio = 0.79f, stiffness = 520f, visibilityThreshold = IntOffset.VisibilityThreshold)
+/** 目录列表交叉滑移（demo-12：520 / 36）。 */
+private val FolderSpring = MotionSprings.Spec520x36.spec(IntOffset.VisibilityThreshold)
 
-/** 锚定浮层弹簧（demo-12：stiffness 520 / damping 36）。 */
-private val PopoverSpring = spring<Float>(dampingRatio = 0.79f, stiffness = 520f)
-private val PopoverOffsetSpring = spring(dampingRatio = 0.79f, stiffness = 520f, visibilityThreshold = IntOffset.VisibilityThreshold)
+/** 锚定浮层弹簧（demo-12：520 / 36）。 */
+private val PopoverSpring = MotionSprings.Spec520x36.spec<Float>()
+private val PopoverOffsetSpring = MotionSprings.Spec520x36.spec(IntOffset.VisibilityThreshold)
