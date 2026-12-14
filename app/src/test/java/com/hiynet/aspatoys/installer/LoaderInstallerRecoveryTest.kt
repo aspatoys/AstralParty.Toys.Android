@@ -47,9 +47,20 @@ class LoaderInstallerRecoveryTest {
         root.deleteRecursively()
     }
 
+    private fun stubOwnership(): LoaderOwnership = LoaderOwnership(exec = { script ->
+        when {
+            script == "id -u" -> "2000"
+            script.startsWith("stat -c '%u %g'") -> "10313 1078"
+            script.contains("stat -c '%u %a'") -> "d 2000 2777"
+            script.startsWith("if [ -d ") -> "accessible"
+            else -> ""
+        }
+    })
+
     private fun installer(
         candidates: List<String> = listOf(remotePath),
         loaderFs: LoaderFs = FakeLoaderFs(),
+        owner: LoaderOwnership = stubOwnership(),
     ): LoaderInstaller =
         LoaderInstaller(
             context = FakeContext(root),
@@ -59,6 +70,7 @@ class LoaderInstallerRecoveryTest {
             serviceAvailable = { true },
             permissionGranted = { true },
             loaderFs = loaderFs,
+            owner = owner,
         )
 
     private fun sha(bytes: ByteArray) = LoaderBundleTransaction.sha256(bytes)

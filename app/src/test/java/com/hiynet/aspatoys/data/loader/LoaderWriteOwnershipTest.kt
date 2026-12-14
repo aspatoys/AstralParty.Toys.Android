@@ -87,6 +87,8 @@ class LoaderWriteOwnershipTest {
                     owners.remove(quoted.last())
                     ""
                 }
+                command.startsWith("for p in ") && command.contains("chmod ") -> ""
+                command.startsWith("find ") && command.contains("chmod ") -> ""
                 else -> error("Unexpected command $command")
             }
         }
@@ -139,6 +141,7 @@ class LoaderWriteOwnershipTest {
         // layer, which is exactly why the installer must not require uid == game here.
         assertEquals(2000, d.owners[target])
         assertFalse("non-root can never chown", d.commands.any { it.startsWith("chown ") })
+        assertTrue("non-root must chmod shell-owned loader dirs/files", d.commands.any { it.contains("chmod a+rwx") && it.contains("chmod a+rw") })
         assertEquals(1, d.moves)
         assertFalse(d.bytes.containsKey("$target.cesium-tmp"))
     }

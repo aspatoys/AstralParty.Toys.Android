@@ -51,6 +51,7 @@ class LoaderOwnershipTest {
         }
 
         fun chowns() = commands.filter { it.startsWith("chown ") }
+        fun chmods() = commands.filter { it.contains("chmod ") }
     }
 
     // ---- root channel: unchanged, strict ----
@@ -229,6 +230,74 @@ class LoaderOwnershipTest {
 
         assertTrue(exec.chowns().isEmpty())
         assertTrue(exec.commands.any { it.startsWith("if [ -d ") })
+        assertTrue("single file must chmod a+rw", exec.chmods().any { it.contains("chmod a+rw") })
+        assertTrue("recursive tree must chmod dirs and files", exec.chmods().any { it.startsWith("find ") && it.contains("chmod a+rwx") && it.contains("chmod a+rw") })
+    }
+
+    @Test
+    fun nonRootNeverChmodsOutsideLoaderRoot() {
+        val exec = RecordingExec(uid = 2000)
+        val owner = LoaderOwnership(exec = exec::run)
+
+        owner.requireOwned("/sdcard/Android/data/com.feimo.astralparty/files/com.unity.addressables/AssetBundles/k/h/__data")
+        owner.requireDirectories("/sdcard/Android/data/com.feimo.astralparty/files/CesiumLoader/bootstrap")
+
+        assertFalse(
+            "must never chmod files/ parent or Addressables bundle",
+            exec.chmods().any { it.contains("__data") || it.contains("'com.feimo.astralparty/files'") || it.contains("/files'") },
+        )
+        assertTrue(
+            "must chmod CesiumLoader and bootstrap",
+            exec.chmods().any { it.contains("/files/CesiumLoader'") && it.contains("/files/CesiumLoader/bootstrap'") },
+        )
+    }
+
+    @Test
+    fun nonRootChmodFailureDoesNotAbortInstall() {
+        val owner = LoaderOwnership(exec = { script ->
+            when {
+                script == "id -u" -> "2000"
+                script.contains("chmod ") -> throw IllegalStateException("Operation not permitted")
+                script.startsWith("if [ -d ") -> "accessible"
+                else -> ""
+            }
+        })
+
+        // FUSE devices that reject chmod must still complete installation.
+        owner.requireOwned("/sdcard/Android/data/com.feimo.astralparty/files/CesiumLoader/bootstrap/x.dll")
+    }
+
+    @Test
+    fun rootChannelNeverRunsWorldChmod() {
+        val exec = RecordingExec(uid = 0)
+        val owner = LoaderOwnership(exec = exec::run)
+
+        owner.requireOwned("/sdcard/Android/data/com.feimo.astralparty/files/CesiumLoader/bootstrap/x.dll")
+
+        assertTrue(exec.chowns().isNotEmpty())
+        assertTrue("root fixes owner via chown and must not chmod 777/666", exec.chmods().isEmpty())
+    }
+
+    @Test
+    fun hasGameAccessPermissionDistinguishesGameOwnedAndOtherBits() {
+        fun probe(statLine: String): Boolean? {
+            val owner = LoaderOwnership(exec = { script ->
+                when {
+                    script == "id -u" -> "2000"
+                    script.startsWith("stat -c '%u %g'") -> "10313 1078"
+                    script.contains("stat -c '%u %a'") -> statLine
+                    else -> ""
+                }
+            })
+            return owner.hasGameAccessPermission("/sdcard/Android/data/com.feimo.astralparty/files/CesiumLoader")
+        }
+
+        assertEquals(true, probe("d 10313 2770"))
+        assertEquals(true, probe("d 2000 2777"))
+        assertEquals(false, probe("d 2000 2770"))
+        assertEquals(true, probe("f 2000 666"))
+        assertEquals(false, probe("f 2000 660"))
+        assertEquals(null, probe(""))
     }
 
     @Test

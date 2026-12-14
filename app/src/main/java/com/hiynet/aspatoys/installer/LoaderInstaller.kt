@@ -39,6 +39,7 @@ class LoaderInstaller(
         ShizukuShell.exec("rm -rf " + ShizukuShell.quote(dir))
         check(ShizukuShell.exec("test -e " + ShizukuShell.quote(dir) + " && echo yes; true").trim() != "yes") { "缓存目录删除失败：$dir" }
     },
+    private val owner: LoaderOwnership = if (gamePackage != GAME_PACKAGE) LoaderOwnership(gamePackage) else LoaderOwnership.default,
 ) {
 
     companion object {
@@ -254,7 +255,6 @@ class LoaderInstaller(
     private val isChannel = gamePackage != GAME_PACKAGE
     private val loaderRoot = AndroidPaths.gameLoaderDir(gamePackage).invariantSeparatorsPath
     private val bootstrapPath = "$loaderRoot/bootstrap/CesiumLoader.Mobile.Bootstrap.dll"
-    private val owner = if (isChannel) LoaderOwnership(gamePackage) else LoaderOwnership.default
     private val workDir: File get() = workspace(context, gamePackage).apply { mkdirs() }
 
     private val originalPayload by lazy { originalSource() }
@@ -340,6 +340,20 @@ class LoaderInstaller(
         val state = transaction.classify(sha, path)
 
         val payloadReady = runCatching { hasPayload() }.getOrDefault(false)
+        val latestBootLog = if (!payloadReady) null else runCatching {
+            loaderFs.listFiles("$loaderRoot/logs")
+                .filter { it.startsWith("bootstrap-") && it.endsWith(".log") }
+                .maxOrNull()
+        }.getOrNull()
+        val ownershipWarning = if (!payloadReady) null else owner.verify(
+            listOf(path, loaderRoot, "$loaderRoot/logs", bootstrapPath, "$loaderRoot/sdk/CesiumLoader.SDK.dll"),
+        ) ?: if (!owner.isSupported() && latestBootLog == null &&
+            (owner.hasGameAccessPermission(loaderRoot) == false || owner.hasGameAccessPermission(bootstrapPath) == false)
+        ) {
+            "加载器目录权限仍为 2770/660 且属主非游戏，部分机型游戏进程无法读取；请点击「重新安装 / 重新注入」放开权限，若仍无效请改用 Root 模式或 Root 启动 Shizuku"
+        } else {
+            null
+        }
 
         return Status(
             shizukuAlive = true,
@@ -361,18 +375,12 @@ class LoaderInstaller(
                 LoaderBundleTransaction.State.INSTALLED -> "已安装"
                 LoaderBundleTransaction.State.UNKNOWN -> "未知版本"
             },
-            ownershipWarning = if (!payloadReady) null else owner.verify(
-                listOf(path, loaderRoot, "$loaderRoot/logs", bootstrapPath, "$loaderRoot/sdk/CesiumLoader.SDK.dll"),
-            ),
+            ownershipWarning = ownershipWarning,
             overlayState = runCatching { BuiltinOverlay(context, loaderFs).state(loaderRoot) }.getOrNull(),
             legacyBootstrapFound = runCatching {
                 loaderFs.exists("$loaderRoot/${com.hiynet.aspatoys.data.updates.ManagedLoaderUpdate.LEGACY_BOOTSTRAP_RELATIVE}")
             }.getOrDefault(false),
-            latestBootLog = if (!payloadReady) null else runCatching {
-                loaderFs.listFiles("$loaderRoot/logs")
-                    .filter { it.startsWith("bootstrap-") && it.endsWith(".log") }
-                    .maxOrNull()
-            }.getOrNull(),
+            latestBootLog = latestBootLog,
         )
     }
 
@@ -404,6 +412,7 @@ class LoaderInstaller(
         val path = resolveBundle()
         if (isChannel) checkNativeLoader()
         check(hasPayload()) { "未检测到已安装的加载器文件，请先点击「安装内置加载器」" }
+        adoptOwnership(log)
         transaction.enable(path, log)
         log("已完成游戏缓存注入；请完全退出并重新启动游戏")
         return status()
@@ -418,6 +427,7 @@ class LoaderInstaller(
             if (isChannel) checkNativeLoader()
             check(hasPayload()) { "请先安装内置加载器" }
             // Enabling must not deploy the bundled SDK over an online update.
+            adoptOwnership(log)
             transaction.enable(path, log)
         } else {
             transaction.restore(path, log)
@@ -624,8 +634,15 @@ class LoaderInstaller(
         owner.reset()
         owner.requireDirectories(loaderRoot)
         owner.requireOwned(loaderRoot, recursive = true)
-        log(if (owner.isSupported()) "加载器目录属主已校验（${owner.ids()?.spec}）"
-            else "Shizuku 目录访问已校验；文件写入逐项核对 SHA-256，游戏加载结果需重启后确认")
+        log(
+            when {
+                owner.isSupported() -> "加载器目录属主已校验（${owner.ids()?.spec}）"
+                owner.hasGameAccessPermission(loaderRoot) == true ->
+                    "已通过 Shizuku 放开加载器目录权限（a+rwx / a+rw）；文件写入逐项核对 SHA-256"
+                else ->
+                    "Shizuku 目录访问已校验（系统未允许放开权限位，游戏加载结果需重启后确认）"
+            },
+        )
     }
 
     /**

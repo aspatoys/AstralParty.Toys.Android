@@ -117,6 +117,67 @@ class LoaderOwnership(
 
     private fun dataDir(): String = "/sdcard/Android/data/$gamePackage"
 
+    private fun normalizePath(path: String): String =
+        path.replaceFirst(Regex("^/storage/emulated/0(?=/|$)"), "/sdcard").trimEnd('/')
+
+    private fun loaderRootDir(): String = "${dataDir()}/files/CesiumLoader"
+
+    private fun isInsideLoaderRoot(path: String): Boolean {
+        val normalized = normalizePath(path)
+        val root = loaderRootDir()
+        return normalized == root || normalized.startsWith("$root/")
+    }
+
+    /**
+     * 在非 Root Shizuku（uid 2000）模式下为 `CesiumLoader/` 下的 shell 属主目录/文件放开 `other` 权限位。
+     *
+     * 部分 Android 15/16 设备（如直通 f2fs 挂载 `Android/data`）按 POSIX DAC 校验：
+     * 普通游戏进程不在 `ext_data_rw (1078)` 组内，面对 `2000:1078 2770/660`（`other=0`）
+     * 会返回 `EACCES`，导致游戏端 `File.ReadAllBytes` 抛出 `DirectoryNotFoundException`。
+     * `shell` 对自己创建的目录与文件具备 `chmod` 权限，放开为 `a+rwx`（目录，保留 setgid 位即 `2777`）
+     * 与 `a+rw`（文件，即 `666`）后，游戏即可读取加载器/模组并写入日志与配置。
+     *
+     * 仅作用于 `CesiumLoader/` 内部路径，不触碰游戏私有根目录或 Addressables 缓存；
+     * 若存储层拒绝 `chmod` 则静默跳过，兼容依赖 FUSE 代理的设备。
+     */
+    private fun grantGameAccess(paths: List<String>, recursive: Boolean) {
+        val targets = paths.map(::normalizePath).filter(::isInsideLoaderRoot).distinct()
+        if (targets.isEmpty()) return
+        val quoted = targets.joinToString(" ") { ShizukuShell.quote(it) }
+        val command = if (recursive) {
+            "find $quoted -type d -exec chmod a+rwx {} + 2>/dev/null; " +
+                "find $quoted -type f -exec chmod a+rw {} + 2>/dev/null; true"
+        } else {
+            "for p in $quoted; do " +
+                "if [ -d \"\$p\" ]; then chmod a+rwx \"\$p\" 2>/dev/null; " +
+                "elif [ -f \"\$p\" ]; then chmod a+rw \"\$p\" 2>/dev/null; fi; " +
+                "done; true"
+        }
+        runCatching { exec(command) }
+    }
+
+    /**
+     * 检查路径对游戏进程是否具备可读/遍历权限位：
+     * - 属主等于游戏 UID → true；
+     * - 否则目录需具备 `other` 的 `r+x`（八进制 5），文件需具备 `other` 的 `r`（八进制 4）。
+     * 无法读取元信息时返回 null（不误报）。
+     */
+    fun hasGameAccessPermission(path: String): Boolean? {
+        val quoted = ShizukuShell.quote(normalizePath(path))
+        val raw = runCatching {
+            exec("if [ -d $quoted ]; then printf 'd '; else printf 'f '; fi; stat -c '%u %a' $quoted 2>/dev/null")
+        }.getOrNull()?.trim().orEmpty()
+        val parts = raw.split(Regex("\\s+"))
+        if (parts.size < 3) return null
+        val isDir = parts[0] == "d"
+        val uid = parts[1].toIntOrNull() ?: return null
+        val mode = parts[2].toIntOrNull(8) ?: return null
+        val gameUid = ids()?.uid
+        if (gameUid != null && uid == gameUid) return true
+        val requiredOtherBits = if (isDir) 5 else 4
+        return (mode and requiredOtherBits) == requiredOtherBits
+    }
+
     /** Repair before publication, then verify even when the transport cannot chown. */
     fun requireOwned(path: String, recursive: Boolean = false) {
         requirePaths(listOf(path), recursive)
@@ -124,6 +185,7 @@ class LoaderOwnership(
 
     private fun requirePaths(paths: List<String>, recursive: Boolean = false) {
         if (!isSupported()) {
+            grantGameAccess(paths, recursive)
             val problem = verifyAccess(paths)
             check(problem == null) { problem!! }
             // Storage ACL/FUSE access cannot be inferred from st_uid. Actual writes and
