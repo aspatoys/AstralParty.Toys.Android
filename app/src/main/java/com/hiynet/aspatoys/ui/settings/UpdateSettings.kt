@@ -96,13 +96,19 @@ fun UpdateSettings() {
     UpdateToggle("自动检查更新", "每次打开应用时后台检查", updates.autoCheck) { updates.preference("autoCheck", it) }
     UpdateToggle("自动下载更新", "发现新版本后下载并校验 APK", updates.autoDownload) { updates.preference("autoDownload", it) }
     UpdateToggle("自动打开安装", "下载完成且应用在前台时打开系统安装界面", updates.autoInstall) { updates.preference("autoInstall", it) }
-    TextButton(onClick = { uri.openUri("https://github.com/${GitHubUpdates.APP_REPO}/releases/latest") }) { Text("GitHub / 更新日志") }
+    TextButton(onClick = {
+        val url = if (updates.mirrorType == "cnb")
+            "https://cnb.cool/${GitHubUpdates.CNB_ORG}/${GitHubUpdates.APP_REPO.substringAfter('/')}/-/releases/latest"
+        else
+            "https://github.com/${GitHubUpdates.APP_REPO}/releases/latest"
+        uri.openUri(url)
+    }) { Text(if (updates.mirrorType == "cnb") "CNB / 更新日志" else "GitHub / 更新日志") }
     updates.appRelease?.notes?.takeIf(String::isNotBlank)?.let { Text(it.take(12_000), style = MaterialTheme.typography.bodySmall) }
     HorizontalDivider()
-    Text("GitHub 下载源", style = MaterialTheme.typography.titleMedium)
-    Text("与 Win 版相同的镜像选项，供软件和加载器更新共用。")
-    // 三个预设镜像改成滑动胶囊分段器（demo-05）；用自定义镜像时三项都不选中，胶囊淡出。
-    val mirrors = listOf("direct" to "GitHub 直连", "gh-proxy" to "gh-proxy.com", "ghfast" to "ghfast.top")
+    Text("更新下载源", style = MaterialTheme.typography.titleMedium)
+    Text("与 Win 版相同的下载源选项，供软件和加载器更新共用。国内推荐 CNB 镜像。")
+    // 四个预设源改成滑动胶囊分段器（demo-05）；用自定义镜像时四项都不选中，胶囊淡出。
+    val mirrors = listOf("cnb" to "CNB 镜像", "direct" to "GitHub 直连", "gh-proxy" to "gh-proxy.com", "ghfast" to "ghfast.top")
     SlidingPillSegmentedRow(
         options = mirrors.map { it.first },
         selected = updates.mirrorType,
@@ -182,7 +188,13 @@ fun LoaderUpdateCard(onUpdated: () -> Unit, enabled: Boolean = true, actions: @C
                 EmphasisButton(primary = newer, enabled = enabled && !updates.loaderBusy && updates.loaderRelease != null, onClick = { confirm = true }) {
                     Text(updates.loaderRelease?.let { "更新到 ${it.version}" } ?: "从 GitHub 更新")
                 }
-                TextButton(onClick = { uri.openUri("https://github.com/${GitHubUpdates.LOADER_REPO}/releases/latest") }) { Text("GitHub") }
+                TextButton(onClick = {
+                    val url = if (updates.mirrorType == "cnb")
+                        "https://cnb.cool/${GitHubUpdates.CNB_ORG}/${GitHubUpdates.LOADER_REPO.substringAfter('/')}/-/releases/latest"
+                    else
+                        "https://github.com/${GitHubUpdates.LOADER_REPO}/releases/latest"
+                    uri.openUri(url)
+                }) { Text(if (updates.mirrorType == "cnb") "CNB" else "GitHub") }
                 if (updates.loaderBusy) TextButton(onClick = { updates.cancelLoader() }) { Text("取消下载") }
             }
             Text("更新时自动同步安卓悬浮窗、变速和自由相机；官方包中的同名模组不会覆盖它们。", style = MaterialTheme.typography.bodySmall)

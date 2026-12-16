@@ -90,6 +90,14 @@ class GitHubUpdatesTest {
 
     @Test fun `mirror mapping matches the desktop loader options`() {
         assertEquals(loaderUrl, GitHubUpdates.mirrorUrl(loaderUrl, "direct", ""))
+        assertEquals("https://cnb.cool/aspatoys/CesiumLoader/-/releases/download/modloader-3.8.7/cesium-loader-3.8.7.zip",
+            GitHubUpdates.mirrorUrl(loaderUrl, "cnb", ""))
+        assertEquals("https://cnb.cool/aspatoys/AstralParty.Toys.Android/-/releases/download/v1.3.0/aspatoys-1.3.0.apk",
+            GitHubUpdates.mirrorUrl(apkUrl, "cnb", ""))
+        assertEquals("https://cnb.cool/aspatoys/CesiumLoader/-/releases/latest/download/version.json",
+            GitHubUpdates.mirrorUrl(GitHubUpdates.LOADER_MANIFEST, "cnb", ""))
+        assertEquals("https://gh-proxy.com/${GitHubUpdates.LOADER_API}",
+            GitHubUpdates.mirrorUrl(GitHubUpdates.LOADER_API, "cnb", ""))
         assertEquals("https://gh-proxy.com/$loaderUrl", GitHubUpdates.mirrorUrl(loaderUrl, "gh-proxy", ""))
         assertEquals("https://gh-proxy.com/$loaderUrl", GitHubUpdates.mirrorUrl(loaderUrl, "unknown", ""))
         assertEquals("https://ghfast.top/$loaderUrl", GitHubUpdates.mirrorUrl(loaderUrl, "ghfast", ""))
@@ -98,6 +106,22 @@ class GitHubUpdatesTest {
         for (bad in listOf("", "   ", "http://plain.example", "https://x.example/?a=1", "https://x.example/#f", "https://user:pw@x.example")) {
             try { GitHubUpdates.mirrorUrl(loaderUrl, "custom", bad); fail("accepted mirror: $bad") } catch (_: Exception) { }
         }
+    }
+
+    @Test fun `cnb manifest and asset urls are accepted while foreign cnb orgs are rejected`() {
+        val cnbLoaderUrl = "https://cnb.cool/aspatoys/CesiumLoader/-/releases/download/modloader-4.4.7/cesium-loader-4.4.7.zip"
+        val release = GitHubUpdates.parseManifest(manifest(version = "4.4.7", url = cnbLoaderUrl), GitHubUpdates.LOADER_REPO, true)
+        assertEquals(cnbLoaderUrl, release.url)
+        assertEquals("https://cnb.cool/aspatoys/CesiumLoader/-/releases/tag/modloader-4.4.7", release.page)
+
+        val server = Server { manifest(version = "4.4.7", url = cnbLoaderUrl) }
+        val checked = updates(server) { "cnb" to "" }.check(true)
+        assertEquals("4.4.7", checked.version)
+        assertEquals("https://cnb.cool/aspatoys/CesiumLoader/-/releases/latest/download/version.json", server.requested.single())
+
+        val foreignCnb = manifest(url = "https://cnb.cool/evil/CesiumLoader/-/releases/download/modloader-4.4.7/cesium-loader-4.4.7.zip")
+        try { GitHubUpdates.parseManifest(foreignCnb, GitHubUpdates.LOADER_REPO, true); fail("accepted foreign cnb org") }
+        catch (_: Exception) { }
     }
 
     @Test fun `static manifest is preferred and mirror prefix is applied`() {

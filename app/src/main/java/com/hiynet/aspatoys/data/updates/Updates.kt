@@ -58,7 +58,7 @@ class Updates private constructor(context: Context) {
     var autoCheck by mutableStateOf(prefs.getBoolean("autoCheck", true)); private set
     var autoDownload by mutableStateOf(prefs.getBoolean("autoDownload", true)); private set
     var autoInstall by mutableStateOf(prefs.getBoolean("autoInstall", true)); private set
-    var mirrorType by mutableStateOf(prefs.getString("mirror", "gh-proxy") ?: "gh-proxy"); private set
+    var mirrorType by mutableStateOf(prefs.getString("mirror", "cnb") ?: "cnb"); private set
     var customMirror by mutableStateOf(prefs.getString("customMirror", "") ?: ""); private set
     fun preference(key: String, value: Boolean) {
         when (key) { "autoCheck" -> autoCheck = value; "autoDownload" -> autoDownload = value; "autoInstall" -> autoInstall = value }

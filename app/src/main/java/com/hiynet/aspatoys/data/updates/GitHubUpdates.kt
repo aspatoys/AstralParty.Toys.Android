@@ -25,15 +25,30 @@ class GitHubUpdates(
     companion object {
         const val LOADER_REPO = "higashitaniyume/CesiumLoader"
         const val APP_REPO = "higashitaniyume/AstralParty.Toys.Android"
+        const val CNB_ORG = "aspatoys"
         const val LOADER_PACKAGE = "https://github.com/$LOADER_REPO/releases/latest/download/cesium-loader.zip"
         const val LOADER_MANIFEST = "https://github.com/$LOADER_REPO/releases/latest/download/version.json"
         const val LOADER_API = "https://api.github.com/repos/$LOADER_REPO/releases/latest"
+        private val CNB_REWRITE = Regex(
+            "^https://github\\.com/(?:higashitaniyume|aspatoys)/(CesiumLoader|AstralParty\\.Toys\\.Android)/releases/(latest/download|download|tag)/(.+)$",
+            RegexOption.IGNORE_CASE,
+        )
+        fun cnbUrlOrNull(url: String): String? {
+            if (url.startsWith("https://cnb.cool/$CNB_ORG/", ignoreCase = true)) return url
+            val match = CNB_REWRITE.matchEntire(url) ?: return null
+            val repoName = match.groupValues[1]
+            val kind = match.groupValues[2]
+            val rest = match.groupValues[3]
+            return "https://cnb.cool/$CNB_ORG/$repoName/-/releases/$kind/$rest"
+        }
         fun newer(latest: String, installed: String): Boolean {
             val a = SemVer.parse(latest) ?: return false
             val b = SemVer.parse(installed) ?: return true
             return a > b
         }
         fun mirrorUrl(url: String, type: String, custom: String): String {
+            if (url.startsWith("https://cnb.cool/", ignoreCase = true)) return url
+            if (type == "cnb") return cnbUrlOrNull(url) ?: ("https://gh-proxy.com/" + url)
             val prefix = when (type) {
                 "direct" -> ""
                 "ghfast" -> "https://ghfast.top/"
@@ -47,7 +62,11 @@ class GitHubUpdates(
             return prefix + url
         }
         fun verifyAssetUrl(url: String, repo: String) {
-            require(url.startsWith("https://github.com/$repo/releases/download/")) { "更新文件不属于官方仓库。" }
+            val repoName = repo.substringAfter('/')
+            val ok = url.startsWith("https://github.com/$repo/releases/download/") ||
+                url.startsWith("https://github.com/$CNB_ORG/$repoName/releases/download/") ||
+                url.startsWith("https://cnb.cool/$CNB_ORG/$repoName/-/releases/download/")
+            require(ok) { "更新文件不属于官方仓库。" }
         }
         fun hash(file: File): String = file.inputStream().use { input ->
             val digest = MessageDigest.getInstance("SHA-256")
@@ -56,7 +75,7 @@ class GitHubUpdates(
             digest.digest().joinToString("") { "%02x".format(it) }
         }
         fun parseManifest(raw: String, repo: String, loader: Boolean): UpdateRelease {
-            val root = parseJsonObjectOrNull(raw) ?: error("更新清单不是有效 JSON。")
+            val root = parseJsonObjectOrNull(raw.removePrefix("\uFEFF")) ?: error("更新清单不是有效 JSON。")
             val ver = root.string("version")
             require(SemVer.parse(ver) != null) { "更新版本号无效。" }
             val pkg = (root["packages"] as? JsonObject)?.get(if (loader) "loaderZip" else "androidApk") as? JsonObject
@@ -64,7 +83,13 @@ class GitHubUpdates(
             val url = pkg.string("url"); verifyAssetUrl(url, repo)
             val sha = pkg.string("sha256").lowercase()
             require(sha.matches(Regex("[0-9a-f]{64}"))) { "更新包缺少 SHA-256。" }
-            return UpdateRelease(ver, "https://github.com/$repo/releases/tag/" + root.string("releaseTag"),
+            val tag = root.string("releaseTag")
+            val repoName = repo.substringAfter('/')
+            val page = if (url.startsWith("https://cnb.cool/$CNB_ORG/"))
+                "https://cnb.cool/$CNB_ORG/$repoName/-/releases/tag/$tag"
+            else
+                "https://github.com/$repo/releases/tag/$tag"
+            return UpdateRelease(ver, page,
                 root.string("releaseNotes"), pkg.string("fileName"), url, sha, (pkg["size"] as? JsonPrimitive)?.longOrNull ?: 0)
         }
     }
