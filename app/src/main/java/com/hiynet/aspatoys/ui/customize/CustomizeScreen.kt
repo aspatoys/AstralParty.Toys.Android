@@ -71,7 +71,7 @@ enum class CustomizeTab(
     val iconRes: Int,
     val legacy: Boolean = false,
 ) {
-    CONTENT_PATCHER("Content Patcher", "统一管理卡面（含动态 .usm）、角色、音效与视频内容包", R.drawable.ic_customize_patcher),
+    CONTENT_PATCHER("Content Patcher", "新建和编辑卡面、音效内容包，统一管理角色与视频资源包", R.drawable.ic_customize_patcher),
     HOME_BACKGROUND("主页背景", "替换游戏主页的背景图片或视频，调节显示模式", R.drawable.ic_settings_wallpaper),
     FONTS("游戏字体", "选择内置字体，或导入手机上的自定义字体文件", R.drawable.ic_customize_font),
     SKIN_CHANCE("战损立绘", "按血量档位自动切换对局左下角角色立绘", R.drawable.ic_favorite),

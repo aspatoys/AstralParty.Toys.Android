@@ -1,6 +1,8 @@
 package com.hiynet.aspatoys.data.contentpatcher
 
 import com.hiynet.aspatoys.data.custom.ModLocation
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 
 /** Content Patcher 单个内容包的 `manifest.json` 元数据（与桌面版字段完全对齐）。 */
 data class ContentPackManifest(
@@ -41,10 +43,13 @@ data class ContentPatchEntry(
     val pixelsPerUnit: Float? = null,
     val scale: Float? = null,
     val whenConditions: Map<String, String> = emptyMap(),
+    /** 保留桌面版其它高级字段（如 Frames/Cols/Rows/PivotX/FromArea/ToArea/PatchMode/Entries），编辑卡面或音效时不丢数据。 */
+    val extraFields: Map<String, JsonElement> = emptyMap(),
 )
 
 data class ContentPatchDocument(
     val format: String = "1.0",
+    val dynamicTokens: JsonArray = JsonArray(emptyList()),
     val changes: List<ContentPatchEntry> = emptyList(),
 )
 

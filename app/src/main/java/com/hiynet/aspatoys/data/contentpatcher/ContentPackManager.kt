@@ -128,40 +128,20 @@ class ContentPackManager(
             val base = "$dir/$folder"
             val manifestText = fs.readText("$base/manifest.json")
             val contentText = fs.readText("$base/content.json")
-            if (manifestText == null && contentText == null) return@mapNotNull null
-            if (manifestText == null || contentText == null) {
+            if (manifestText.isNullOrBlank() && contentText.isNullOrBlank()) return@mapNotNull null
+            if (manifestText.isNullOrBlank() || contentText.isNullOrBlank()) {
                 return@mapNotNull ContentPackSummary(
                     folderName = folder,
                     id = folder,
                     name = folder,
                     enabled = folder.lowercase() !in disabledSet,
-                    error = if (manifestText == null) "缺少 manifest.json" else "缺少 content.json",
+                    error = if (manifestText.isNullOrBlank()) "缺少 manifest.json" else "缺少 content.json",
                 )
             }
             runCatching {
                 val manifest = parseManifest(manifestText, folder)
                 val doc = parseDocument(contentText)
-                val id = manifest.id.ifBlank { folder }
-                val counts = countRuleCategories(doc.changes)
-                val opts = cfg.packOptions.entries.firstOrNull { it.key.equals(id, true) }?.value ?: emptyMap()
-                ContentPackSummary(
-                    folderName = folder,
-                    id = id,
-                    name = manifest.name.ifBlank { id },
-                    author = manifest.author,
-                    version = manifest.version.ifBlank { "1.0.0" },
-                    description = manifest.description,
-                    license = manifest.license,
-                    enabled = id.lowercase() !in disabledSet,
-                    totalRules = doc.changes.size,
-                    cardRules = counts.cards,
-                    characterRules = counts.characters,
-                    audioRules = counts.audio,
-                    videoRules = counts.videos,
-                    otherRules = counts.other,
-                    configSchema = manifest.configSchema,
-                    packOptions = opts,
-                )
+                summarizePack(folder, manifest, doc, cfg)
             }.getOrElse { err ->
                 ContentPackSummary(
                     folderName = folder,
@@ -176,8 +156,10 @@ class ContentPackManager(
 
     fun loadPack(root: String, folderName: String): Pair<ContentPackManifest, ContentPatchDocument> {
         val dir = packDir(root, folderName)
-        val manifestText = fs.readText("$dir/manifest.json") ?: error("找不到内容包清单：$folderName/manifest.json")
-        val contentText = fs.readText("$dir/content.json") ?: error("找不到内容包规则：$folderName/content.json")
+        val manifestText = fs.readText("$dir/manifest.json")?.takeIf { it.isNotBlank() }
+            ?: error("找不到内容包清单：$folderName/manifest.json")
+        val contentText = fs.readText("$dir/content.json")?.takeIf { it.isNotBlank() }
+            ?: error("找不到内容包规则：$folderName/content.json")
         return parseManifest(manifestText, folderName) to parseDocument(contentText)
     }
 
@@ -213,6 +195,8 @@ class ContentPackManager(
         name: String,
         author: String = "",
         description: String = "",
+        version: String = "1.0.0",
+        license: String = "",
     ): ContentPackSummary {
         val safeId = makeSafePackId(id)
         val dir = packDir(root, safeId)
@@ -221,8 +205,9 @@ class ContentPackManager(
             id = safeId,
             name = name.trim().ifBlank { safeId },
             author = author.trim(),
-            version = "1.0.0",
+            version = version.trim().ifBlank { "1.0.0" },
             description = description.trim(),
+            license = license.trim(),
         )
         val doc = ContentPatchDocument()
         fs.makeDirectories("$dir/assets")
@@ -232,10 +217,388 @@ class ContentPackManager(
         return listPacks(root).first { it.folderName == safeId }
     }
 
+    fun updateManifest(
+        root: String,
+        folderName: String,
+        name: String,
+        author: String,
+        version: String,
+        description: String,
+        license: String,
+    ): ContentPackManifest {
+        val dir = packDir(root, folderName)
+        val (existing, _) = loadPack(root, folderName)
+        val updated = existing.copy(
+            name = name.trim().ifBlank { existing.id.ifBlank { folderName } },
+            author = author.trim(),
+            version = version.trim().ifBlank { "1.0.0" },
+            description = description.trim(),
+            license = license.trim(),
+        )
+        fs.writeText("$dir/manifest.json", serializeManifest(updated))
+        return updated
+    }
+
+    fun readPackAsset(root: String, folderName: String, relativePath: String): ByteArray? {
+        val rel = SafePaths.relative(relativePath)
+        return fs.readBytes("${packDir(root, folderName)}/$rel")?.takeIf { it.isNotEmpty() }
+    }
+
+    fun assetStats(root: String, folderName: String, relativePath: String): Pair<Long, Long> {
+        val rel = SafePaths.relative(relativePath)
+        return fs.fileStats("${packDir(root, folderName)}/$rel")
+    }
+
+    // ============================== 卡面皮肤编辑 ==============================
+
+    /** 替换或新增单张卡面静态图片规则（`Texture:<AssetKey>`）。 */
+    fun setCardImage(
+        root: String,
+        folderName: String,
+        assetKey: String,
+        localImageFile: File,
+        ext: String = "png",
+    ): ContentPatchDocument {
+        val cleanExt = ext.trim().trimStart('.').lowercase()
+        require(cleanExt in setOf("png", "jpg", "jpeg")) { "仅支持 PNG 或 JPG 格式图片。" }
+        require(localImageFile.isFile && localImageFile.length() > 0L) { "找不到待写入的图片文件。" }
+        val key = normalizeCardTextureKey(assetKey)
+        require(isValidAssetKey(key)) { "卡面标识格式无效：$assetKey" }
+
+        val dir = packDir(root, folderName)
+        val (_, doc) = loadPack(root, folderName)
+        val safeStem = sanitizeAssetStem(key)
+        val rel = "assets/cards/$safeStem.$cleanExt"
+        writePackAsset(dir, rel, localImageFile)
+
+        val target = "Texture:$key"
+        val cardId = extractHandCardId(key)
+        val sfwCardId = extractSfwHandCardId(key)
+        val staleTargets = hashSetOf(target.lowercase())
+        if (cardId > 0) {
+            staleTargets += "card:$cardId"
+            staleTargets += "cardvideo:$cardId"
+            staleTargets += "cardvideofull:$cardId"
+        }
+        if (sfwCardId > 0) {
+            staleTargets += "cardsfw:$sfwCardId"
+        }
+        val staleFiles = doc.changes
+            .filter { it.target.lowercase() in staleTargets }
+            .map { it.fromFile }
+        val next = doc.changes.filterNot {
+            val t = it.target.lowercase()
+            t in staleTargets && !t.equals(target, ignoreCase = true)
+        }
+
+        val entry = ContentPatchEntry(
+            logName = "Card $key",
+            action = "Load",
+            target = target,
+            fromFile = rel,
+            enabled = true,
+        )
+        val updatedDoc = doc.copy(changes = upsertRule(next, entry))
+        saveDocument(root, folderName, updatedDoc)
+        cleanupUnusedAssets(dir, staleFiles, updatedDoc)
+        return updatedDoc
+    }
+
+    /** 绑定或更新手牌 `.usm` 动态卡面规则（`CardVideo:<id>` / `CardVideoFull:<id>`）。 */
+    fun setCardVideo(
+        root: String,
+        folderName: String,
+        cardId: Int,
+        localUsmFile: File,
+        fullCard: Boolean = false,
+    ): ContentPatchDocument {
+        require(cardId > 0) { "需要有效的手牌数字 ID。" }
+        validateUsmFile(localUsmFile)?.let { error(it) }
+
+        val dir = packDir(root, folderName)
+        val (_, doc) = loadPack(root, folderName)
+        val rel = "assets/videos/VCard_$cardId.usm"
+        writePackAsset(dir, rel, localUsmFile)
+
+        val normalTarget = "CardVideo:$cardId"
+        val fullTarget = "CardVideoFull:$cardId"
+        val staleFiles = doc.changes
+            .filter { it.target.equals(normalTarget, true) || it.target.equals(fullTarget, true) }
+            .map { it.fromFile }
+        val next = doc.changes.filterNot {
+            it.target.equals(normalTarget, true) || it.target.equals(fullTarget, true)
+        }
+        val entry = ContentPatchEntry(
+            logName = "CardVideo $cardId",
+            action = "Load",
+            target = if (fullCard) fullTarget else normalTarget,
+            fromFile = rel,
+            enabled = true,
+            fullCard = fullCard,
+        )
+        val updatedDoc = doc.copy(changes = next + entry)
+        saveDocument(root, folderName, updatedDoc)
+        cleanupUnusedAssets(dir, staleFiles, updatedDoc)
+        return updatedDoc
+    }
+
+    /** 切换已绑定动态卡面的普通 / 全图显示模式。 */
+    fun setCardVideoMode(
+        root: String,
+        folderName: String,
+        cardId: Int,
+        fullCard: Boolean,
+    ): ContentPatchDocument {
+        require(cardId > 0) { "需要有效的手牌数字 ID。" }
+        val (_, doc) = loadPack(root, folderName)
+        val normalTarget = "CardVideo:$cardId"
+        val fullTarget = "CardVideoFull:$cardId"
+        val existing = doc.changes.lastOrNull {
+            it.target.equals(normalTarget, true) || it.target.equals(fullTarget, true)
+        } ?: error("该卡牌尚未绑定动态卡面视频。")
+
+        val next = doc.changes.filterNot {
+            it.target.equals(normalTarget, true) || it.target.equals(fullTarget, true)
+        } + existing.copy(
+            logName = existing.logName.ifBlank { "CardVideo $cardId" },
+            target = if (fullCard) fullTarget else normalTarget,
+            fullCard = fullCard,
+        )
+        val updatedDoc = doc.copy(changes = next)
+        saveDocument(root, folderName, updatedDoc)
+        return updatedDoc
+    }
+
+    /** 移除单张卡面的图片/动态规则，并清理不再被引用的资产文件。 */
+    fun removeCardRule(
+        root: String,
+        folderName: String,
+        assetKey: String,
+        cardId: Int = 0,
+    ): ContentPatchDocument {
+        val dir = packDir(root, folderName)
+        val (_, doc) = loadPack(root, folderName)
+        val trimmedKey = assetKey.trim()
+        val isSfw = trimmedKey.endsWith("_sfw", ignoreCase = true)
+        val effectiveCardId = if (cardId > 0) cardId else extractHandCardId(trimmedKey)
+        val sfwCardId = extractSfwHandCardId(trimmedKey)
+        val targets = hashSetOf<String>()
+        if (trimmedKey.isNotEmpty()) targets += "Texture:$trimmedKey".lowercase()
+        if (isSfw) {
+            val id = if (sfwCardId > 0) sfwCardId else cardId
+            if (id > 0) targets += "CardSfw:$id".lowercase()
+        } else if (effectiveCardId > 0) {
+            targets += "Card:$effectiveCardId".lowercase()
+            targets += "CardVideo:$effectiveCardId".lowercase()
+            targets += "CardVideoFull:$effectiveCardId".lowercase()
+        }
+        val staleFiles = doc.changes.filter { it.target.lowercase() in targets }.map { it.fromFile }
+        val updatedDoc = doc.copy(changes = doc.changes.filterNot { it.target.lowercase() in targets })
+        saveDocument(root, folderName, updatedDoc)
+        cleanupUnusedAssets(dir, staleFiles, updatedDoc)
+        return updatedDoc
+    }
+
+    // ============================== 音效皮肤编辑 ==============================
+
+    /**
+     * 设置单条音效的替换音频或静音规则：
+     * 与桌面版 `ContentPackEditors.SetAudioReplacement` 保持一致，同时写入 `Audio:<configId>` 与 `Audio:<eventName>`，
+     * 静音规则以 `FromFile = ""` 表示。
+     */
+    fun setAudioReplacement(
+        root: String,
+        folderName: String,
+        configId: Int,
+        eventName: String,
+        localWavFile: File? = null,
+        sourceName: String = "",
+        channel: String = "Sfx",
+        volume: Float = 1f,
+        loop: Boolean = true,
+        muteOnly: Boolean = false,
+    ): ContentPatchDocument {
+        val trimmedEvent = eventName.trim()
+        require(configId > 0 || trimmedEvent.isNotEmpty()) { "需要有效的音效编号或事件名。" }
+
+        val dir = packDir(root, folderName)
+        val (_, doc) = loadPack(root, folderName)
+        val fromFile = if (muteOnly) {
+            ""
+        } else {
+            require(localWavFile != null && localWavFile.isFile && localWavFile.length() > 0L) { "找不到待写入的 WAV 音频文件。" }
+            val rawStem = sourceName.substringBeforeLast('.').trim()
+            val cleanStem = sanitizeAssetStemOrNull(rawStem)
+            val safeBase = when {
+                configId > 0 && cleanStem != null -> sanitizeAssetStem("${configId}_$cleanStem")
+                configId > 0 -> sanitizeAssetStem("${configId}_${trimmedEvent.ifBlank { "audio" }}")
+                trimmedEvent.isNotEmpty() && cleanStem != null -> sanitizeAssetStem("${trimmedEvent}_$cleanStem")
+                trimmedEvent.isNotEmpty() -> sanitizeAssetStem(trimmedEvent)
+                else -> sanitizeAssetStem(rawStem.ifBlank { "audio" })
+            }
+            val rel = "assets/audio/$safeBase.wav"
+            writePackAsset(dir, rel, localWavFile)
+            rel
+        }
+
+        val ch = normalizeAudioChannel(channel)
+        val vol = volume.coerceIn(MinAudioVolume, MaxAudioVolume)
+        val loopOpt: Boolean? = if (ch.equals("Bgm", true)) loop else null
+
+        val matchTargets = buildSet {
+            if (configId > 0) add("Audio:$configId".lowercase())
+            if (trimmedEvent.isNotEmpty()) add("Audio:$trimmedEvent".lowercase())
+        }
+        val staleFiles = doc.changes.filter { it.target.lowercase() in matchTargets }.map { it.fromFile }
+
+        var next = doc.changes
+        if (configId > 0) {
+            next = upsertRule(
+                next,
+                ContentPatchEntry(
+                    logName = if (trimmedEvent.isNotEmpty()) "$trimmedEvent ($configId)" else "Audio $configId",
+                    action = "Load",
+                    target = "Audio:$configId",
+                    fromFile = fromFile,
+                    enabled = true,
+                    channel = ch,
+                    volume = vol,
+                    loop = loopOpt,
+                ),
+            )
+        }
+        if (trimmedEvent.isNotEmpty()) {
+            next = upsertRule(
+                next,
+                ContentPatchEntry(
+                    logName = trimmedEvent,
+                    action = "Load",
+                    target = "Audio:$trimmedEvent",
+                    fromFile = fromFile,
+                    enabled = true,
+                    channel = ch,
+                    volume = vol,
+                    loop = loopOpt,
+                ),
+            )
+        }
+        val updatedDoc = doc.copy(changes = next)
+        saveDocument(root, folderName, updatedDoc)
+        cleanupUnusedAssets(dir, staleFiles, updatedDoc)
+        return updatedDoc
+    }
+
+    /** 更新已存在音效规则的通道、音量倍率与循环选项。 */
+    fun updateAudioMeta(
+        root: String,
+        folderName: String,
+        configId: Int,
+        eventName: String,
+        channel: String,
+        volume: Float,
+        loop: Boolean,
+    ): ContentPatchDocument {
+        val trimmedEvent = eventName.trim()
+        val matchTargets = buildSet {
+            if (configId > 0) add("Audio:$configId".lowercase())
+            if (trimmedEvent.isNotEmpty()) add("Audio:$trimmedEvent".lowercase())
+        }
+        require(matchTargets.isNotEmpty()) { "需要有效的音效编号或事件名。" }
+
+        val (_, doc) = loadPack(root, folderName)
+        val ch = normalizeAudioChannel(channel)
+        val vol = volume.coerceIn(MinAudioVolume, MaxAudioVolume)
+        val loopOpt: Boolean? = if (ch.equals("Bgm", true)) loop else null
+
+        var matched = false
+        val next = doc.changes.map { entry ->
+            if (entry.target.lowercase() in matchTargets) {
+                matched = true
+                entry.copy(channel = ch, volume = vol, loop = loopOpt)
+            } else entry
+        }
+        check(matched) { "该音效尚未配置自定义规则。" }
+        val updatedDoc = doc.copy(changes = next)
+        saveDocument(root, folderName, updatedDoc)
+        return updatedDoc
+    }
+
+    /** 移除单条音效规则，并清理不再被引用的音频文件。 */
+    fun removeAudioRule(
+        root: String,
+        folderName: String,
+        configId: Int,
+        eventName: String,
+    ): ContentPatchDocument {
+        val dir = packDir(root, folderName)
+        val (_, doc) = loadPack(root, folderName)
+        val trimmedEvent = eventName.trim()
+        val matchTargets = buildSet {
+            if (configId > 0) add("Audio:$configId".lowercase())
+            if (trimmedEvent.isNotEmpty()) add("Audio:$trimmedEvent".lowercase())
+        }
+        val staleFiles = doc.changes.filter { it.target.lowercase() in matchTargets }.map { it.fromFile }
+        val updatedDoc = doc.copy(changes = doc.changes.filterNot { it.target.lowercase() in matchTargets })
+        saveDocument(root, folderName, updatedDoc)
+        cleanupUnusedAssets(dir, staleFiles, updatedDoc)
+        return updatedDoc
+    }
+
+    private fun writePackAsset(packDir: String, relativePath: String, localFile: File) {
+        val cleanRel = SafePaths.relative(relativePath)
+        val remotePath = "$packDir/$cleanRel"
+        fs.makeDirectories(remotePath.substringBeforeLast('/'))
+        fs.copyIn(localFile, remotePath)
+        check(fs.fileSize(remotePath) == localFile.length()) { "内容包资源写入不完整：$cleanRel" }
+    }
+
+    private fun cleanupUnusedAssets(packDir: String, candidates: Collection<String>, doc: ContentPatchDocument) {
+        if (candidates.isEmpty()) return
+        val inUse = hashSetOf<String>()
+        for (c in doc.changes) {
+            listOf(c.fromFile, c.atlasFile, c.atlasData)
+                .filter { it.isNotBlank() }
+                .forEach { rel -> runCatching { SafePaths.relative(rel).lowercase() }.getOrNull()?.let(inUse::add) }
+            val framesEl = c.extraFields.entries.firstOrNull { it.key.equals("Frames", true) }?.value as? JsonArray
+            framesEl?.forEach { el ->
+                val rel = (el as? JsonPrimitive)?.content.orEmpty()
+                if (rel.isNotBlank()) runCatching { SafePaths.relative(rel).lowercase() }.getOrNull()?.let(inUse::add)
+            }
+        }
+        for (raw in candidates.distinct()) {
+            if (raw.isBlank()) continue
+            val clean = runCatching { SafePaths.relative(raw) }.getOrNull() ?: continue
+            if (clean.lowercase() in inUse) continue
+            runCatching {
+                val remote = "$packDir/$clean"
+                if (fs.exists(remote)) fs.delete(remote)
+            }
+        }
+    }
+
+    private fun upsertRule(list: List<ContentPatchEntry>, entry: ContentPatchEntry): List<ContentPatchEntry> {
+        var replaced = false
+        val out = ArrayList<ContentPatchEntry>(list.size + 1)
+        for (cur in list) {
+            val sameTarget = cur.target.equals(entry.target, ignoreCase = true)
+            val sameAction = cur.action.equals(entry.action, ignoreCase = true)
+            if (sameTarget && sameAction) {
+                if (!replaced) {
+                    out += entry
+                    replaced = true
+                }
+            } else {
+                out += cur
+            }
+        }
+        if (!replaced) out += entry
+        return out
+    }
+
     fun deletePack(root: String, folderName: String) {
         val dir = packDir(root, folderName)
         val packId = runCatching {
-            fs.readText("$dir/manifest.json")?.let { parseManifest(it, folderName).id }
+            fs.readText("$dir/manifest.json")?.takeIf { it.isNotBlank() }?.let { parseManifest(it, folderName).id }
         }.getOrNull() ?: folderName
         fs.delete(dir)
         val cfg = settings(root)
@@ -255,10 +618,13 @@ class ContentPackManager(
     }
 
     fun deleteRule(root: String, folderName: String, index: Int): ContentPatchDocument {
+        val dir = packDir(root, folderName)
         val (_, doc) = loadPack(root, folderName)
         require(index in doc.changes.indices) { "规则索引越界。" }
+        val removed = doc.changes[index]
         val updated = doc.copy(changes = doc.changes.filterIndexed { i, _ -> i != index })
         saveDocument(root, folderName, updated)
+        cleanupUnusedAssets(dir, listOf(removed.fromFile, removed.atlasFile, removed.atlasData), updated)
         return updated
     }
 
@@ -897,6 +1263,8 @@ class ContentPackManager(
     companion object {
         const val ModId = LegacyModMigration.ContentPatcherModId
         const val PacksFolderName = "content-packs"
+        const val MinAudioVolume = 0.05f
+        const val MaxAudioVolume = 2.0f
         private const val MaxZipEntries = 8192
         private const val MaxUnpackedBytes = 1024L * 1024 * 1024 // 1 GiB
 
@@ -904,6 +1272,26 @@ class ContentPackManager(
         private val SafeIdPattern = Regex("^[A-Za-z0-9._-]{1,120}$")
         private val KnownConfigKeys = setOf(
             "enabled", "fixcharacterflicker", "enableusmcardvideos", "debuglogging", "disabledpacks", "packoptions", "_comments",
+        )
+        private val KnownEntryKeys = setOf(
+            "logname", "action", "target", "fromfile", "enabled", "fullcard",
+            "channel", "volume", "loop", "atlasfile", "atlasdata",
+            "fps", "pixelsperunit", "scale", "when",
+        )
+
+        val LicensePresets: List<Pair<String, String>> = listOf(
+            "CC-BY-NC-4.0" to "CC-BY-NC-4.0（署名-非商用）",
+            "CC-BY-4.0" to "CC-BY-4.0（署名）",
+            "CC0-1.0" to "CC0-1.0（公共领域）",
+            "MIT" to "MIT",
+            "All-Rights-Reserved" to "All-Rights-Reserved（保留所有权利）",
+            "" to "暂不指定",
+        )
+
+        val AudioChannels: List<Pair<String, String>> = listOf(
+            "Sfx" to "音效 (Sfx)",
+            "Voice" to "语音 (Voice)",
+            "Bgm" to "音乐 (Bgm)",
         )
 
         fun isSafeFolder(name: String): Boolean =
@@ -913,22 +1301,109 @@ class ContentPackManager(
             require(isSafeFolder(name)) { "非法的内容包目录名：$name" }
         }
 
+        fun isValidPackId(raw: String): Boolean {
+            val trimmed = raw.trim()
+            return SafeIdPattern.matches(trimmed) && isSafeFolder(trimmed)
+        }
+
+        fun isValidAssetKey(raw: String): Boolean {
+            val trimmed = raw.trim()
+            return trimmed.isNotEmpty() && trimmed.length <= 120 &&
+                !trimmed.contains('/') && !trimmed.contains('\\') && !trimmed.contains(':') &&
+                trimmed != "." && trimmed != ".."
+        }
+
         fun makeSafePackId(raw: String): String {
             val cleaned = raw.trim().map { ch ->
-                if (ch.isLetterOrDigit() || ch == '.' || ch == '_' || ch == '-') ch else '_'
+                if (ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' || ch == '.' || ch == '_' || ch == '-') ch else '_'
             }.joinToString("").trim('.').take(100)
-            return if (cleaned.isNotEmpty() && SafeIdPattern.matches(cleaned)) cleaned
+            return if (cleaned.isNotEmpty() && SafeIdPattern.matches(cleaned) && isSafeFolder(cleaned)) cleaned
             else "Pack.${UUID.randomUUID().toString().take(8)}"
         }
+
+        fun sanitizeAssetStemOrNull(raw: String): String? {
+            val cleaned = raw.trim().map { ch ->
+                if (ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' || ch == '.' || ch == '_' || ch == '-') ch else '_'
+            }.joinToString("").trim('.', '_').take(100)
+            return cleaned.takeIf { it.isNotBlank() && it.any { c -> c.isLetterOrDigit() } }
+        }
+
+        fun sanitizeAssetStem(raw: String): String =
+            sanitizeAssetStemOrNull(raw) ?: "asset_${UUID.randomUUID().toString().take(6)}"
 
         fun extractCardVideoId(stem: String): String? {
             val m = Regex("^(?:VCard_|VHandCard_|UT_HandCard_|Card_)?([0-9]+)$", RegexOption.IGNORE_CASE).matchEntire(stem.trim())
             return m?.groupValues?.get(1)
         }
 
+        /** 提取非 SFW 手牌的数字 ID（动态卡面 `.usm` 绑定用）。 */
+        fun extractHandCardId(assetKey: String): Int {
+            val m = Regex("^(?:UT_HandCard_|Card_)?([0-9]+)$", RegexOption.IGNORE_CASE).matchEntire(assetKey.trim())
+            return m?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        }
+
+        /** 提取 SFW 手牌的数字 ID（`UT_HandCard_<id>_sfw` / `CardSfw:<id>` 清理与匹配用）。 */
+        fun extractSfwHandCardId(assetKey: String): Int {
+            val m = Regex("^(?:UT_HandCard_|Card_)?([0-9]+)_sfw$", RegexOption.IGNORE_CASE).matchEntire(assetKey.trim())
+            return m?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        }
+
         fun normalizeCardTextureKey(stem: String): String {
             val trimmed = stem.trim()
-            return if (trimmed.all { it.isDigit() } && trimmed.isNotEmpty()) "UT_HandCard_$trimmed" else trimmed
+            val sfwDigits = Regex("^([0-9]+)_sfw$", RegexOption.IGNORE_CASE).matchEntire(trimmed)?.groupValues?.get(1)
+            return when {
+                trimmed.all { it.isDigit() } && trimmed.isNotEmpty() -> "UT_HandCard_$trimmed"
+                sfwDigits != null -> "UT_HandCard_${sfwDigits}_sfw"
+                else -> trimmed
+            }
+        }
+
+        fun summarizePack(
+            folderName: String,
+            manifest: ContentPackManifest,
+            doc: ContentPatchDocument,
+            cfg: ContentPatcherSettings,
+        ): ContentPackSummary {
+            val id = manifest.id.ifBlank { folderName }
+            val disabledSet = cfg.disabledPacks.map { it.lowercase() }.toSet()
+            val counts = countRuleCategories(doc.changes)
+            val opts = cfg.packOptions.entries.firstOrNull { it.key.equals(id, true) }?.value ?: emptyMap()
+            return ContentPackSummary(
+                folderName = folderName,
+                id = id,
+                name = manifest.name.ifBlank { id },
+                author = manifest.author,
+                version = manifest.version.ifBlank { "1.0.0" },
+                description = manifest.description,
+                license = manifest.license,
+                enabled = id.lowercase() !in disabledSet,
+                totalRules = doc.changes.size,
+                cardRules = counts.cards,
+                characterRules = counts.characters,
+                audioRules = counts.audio,
+                videoRules = counts.videos,
+                otherRules = counts.other,
+                configSchema = manifest.configSchema,
+                packOptions = opts,
+            )
+        }
+
+        fun normalizeAudioChannel(raw: String): String = when (raw.trim().lowercase()) {
+            "bgm" -> "Bgm"
+            "voice" -> "Voice"
+            else -> "Sfx"
+        }
+
+        /** 校验 CRI USM 文件头（与桌面版 `CriUsmMuxer.IsValidUsmFile` 一致）。返回 null 表示有效。 */
+        fun validateUsmFile(file: File): String? {
+            if (!file.isFile) return "找不到 .usm 文件。"
+            if (file.length() < 64L) return "文件过小，不是有效的 CRI USM 视频。"
+            val head = ByteArray(4)
+            val read = runCatching { file.inputStream().use { it.read(head) } }.getOrElse { return "无法读取 .usm 文件：${it.message}" }
+            if (read < 4 || String(head, Charsets.US_ASCII) != "CRID") {
+                return "文件头不是 CRID，不是可识别的 CRI USM 视频。"
+            }
+            return null
         }
 
         private data class RuleCounts(val cards: Int, val characters: Int, val audio: Int, val videos: Int, val other: Int)
@@ -939,11 +1414,13 @@ class ContentPackManager(
                 val t = c.target
                 when {
                     t.startsWith("CardVideo:", true) || t.startsWith("CardVideoFull:", true) ||
+                        t.startsWith("Card:", true) || t.startsWith("CardSfw:", true) ||
                         t.startsWith("Texture:UT_HandCard_", true) ||
                         t.startsWith("Texture:UT_Destiny_", true) ||
                         t.startsWith("Texture:UT_Event_", true) ||
                         t.startsWith("Texture:UT_MapEvent_", true) ||
-                        t.startsWith("Texture:UT_Item_AltArt_", true) -> cards++
+                        t.startsWith("Texture:UT_Item_AltArt_", true) ||
+                        t.startsWith("Texture:UT_IAltArt_", true) -> cards++
                     t.startsWith("CharacterAnim:", true) ||
                         t.startsWith("Texture:UT_Hero", true) ||
                         t.startsWith("Texture:Hero", true) -> chars++
@@ -1023,11 +1500,16 @@ class ContentPackManager(
 
         fun parseDocument(raw: String): ContentPatchDocument {
             val obj = CustomJson.parse(raw) ?: error("content.json 不是有效 JSON。")
+            val dynamicTokens = obj.entryIgnoreCase("DynamicTokens") as? JsonArray ?: JsonArray(emptyList())
             val changes = obj.list("Changes").mapNotNull { it as? JsonObject }.map { entry ->
                 val whenObj = entry.entryIgnoreCase("When") as? JsonObject
                 val whenMap = linkedMapOf<String, String>()
                 if (whenObj != null) {
                     for ((k, v) in whenObj) if (v is JsonPrimitive) whenMap[k] = v.content
+                }
+                val extras = linkedMapOf<String, JsonElement>()
+                for ((k, v) in entry) {
+                    if (k.lowercase() !in KnownEntryKeys) extras[k] = v
                 }
                 ContentPatchEntry(
                     logName = entry.text("LogName"),
@@ -1045,17 +1527,19 @@ class ContentPackManager(
                     pixelsPerUnit = if (entry.entryIgnoreCase("PixelsPerUnit") != null) entry.decimal("PixelsPerUnit", 100.0).toFloat() else null,
                     scale = if (entry.entryIgnoreCase("Scale") != null) entry.decimal("Scale", 1.0).toFloat() else null,
                     whenConditions = whenMap,
+                    extraFields = extras,
                 )
             }
             return ContentPatchDocument(
                 format = obj.text("Format").ifBlank { "1.0" },
+                dynamicTokens = dynamicTokens,
                 changes = changes,
             )
         }
 
         fun serializeDocument(doc: ContentPatchDocument): String = CustomJson.write(buildJsonObject {
             put("Format", doc.format.ifBlank { "1.0" })
-            put("DynamicTokens", JsonArray(emptyList()))
+            put("DynamicTokens", doc.dynamicTokens)
             put("Changes", buildJsonArray {
                 for (c in doc.changes) {
                     add(buildJsonObject {
@@ -1077,6 +1561,9 @@ class ContentPackManager(
                             put("When", buildJsonObject {
                                 for ((k, v) in c.whenConditions) put(k, v)
                             })
+                        }
+                        for ((k, v) in c.extraFields) {
+                            if (k.lowercase() !in KnownEntryKeys) put(k, v)
                         }
                     })
                 }

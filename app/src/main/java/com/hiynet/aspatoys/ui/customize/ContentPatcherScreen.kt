@@ -1,68 +1,64 @@
 package com.hiynet.aspatoys.ui.customize
 
-import androidx.compose.ui.draw.rotate
-import androidx.compose.foundation.layout.size
-import com.hiynet.aspatoys.R
-import androidx.compose.ui.res.painterResource
-import androidx.compose.material3.Icon
-import com.hiynet.aspatoys.ui.motion.rotateOnExpand
-import com.hiynet.aspatoys.ui.motion.RollingNumber
-import com.hiynet.aspatoys.ui.motion.MotionExpandable
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.foundation.layout.FlowRow
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.contentpatcher.ContentPackSummary
 import com.hiynet.aspatoys.data.contentpatcher.LegacyMigrationCandidate
 import com.hiynet.aspatoys.ui.components.MessageBanner
+import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.components.Pill
+import com.hiynet.aspatoys.ui.motion.MotionExpandable
+import com.hiynet.aspatoys.ui.motion.RollingNumber
+import com.hiynet.aspatoys.ui.motion.rotateOnExpand
 import com.hiynet.aspatoys.ui.theme.toysPanel
 
 /**
  * Content Patcher 统一资源包工作台：
  * 管理 `content-packs/` 下的内容包（贴图 / 动态卡面 .usm / 角色 / 音效 / 视频），
- * 支持直接导入标准内容包或旧皮肤 ZIP 自动转换，以及一键迁移设备内旧方案。
+ * 支持直接新建并可视化编辑卡面皮肤与音效皮肤、导入导出标准 ZIP，以及一键迁移设备内旧方案。
  */
 @Composable
 fun ContentPatcherScreen(
@@ -73,18 +69,46 @@ fun ContentPatcherScreen(
     modifier: Modifier = Modifier,
 ) {
     LaunchedEffect(loaderVersion) { controller.enter() }
+    DisposableEffect(Unit) { onDispose { controller.stopPreview() } }
 
+    var createOpen by rememberSaveable { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<ContentPackSummary?>(null) }
-    var exportTarget by remember { mutableStateOf<ContentPackSummary?>(null) }
+    var exportFolder by rememberSaveable { mutableStateOf<String?>(null) }
+    var exportName by rememberSaveable { mutableStateOf<String?>(null) }
     var showSettings by remember { mutableStateOf(false) }
 
     val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) controller.importZip(uri)
     }
     val exportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
-        val pack = exportTarget
-        exportTarget = null
-        if (uri != null && pack != null) controller.exportZip(pack, uri)
+        val folder = exportFolder
+        val name = exportName
+        exportFolder = null
+        exportName = null
+        if (uri != null && folder != null) controller.exportZipByFolder(folder, name ?: folder, uri)
+    }
+
+    val editingFolder = controller.editingFolder
+    val editingManifest = controller.editingManifest
+    val editingDoc = controller.editingDocument
+    val inEditor = editingFolder != null && editingManifest != null && editingDoc != null
+
+    BackHandler(enabled = inEditor) { controller.closeEditor() }
+
+    if (inEditor) {
+        ContentPackEditorScreen(
+            controller = controller,
+            folderName = editingFolder!!,
+            manifest = editingManifest!!,
+            doc = editingDoc!!,
+            onExport = {
+                exportFolder = editingFolder
+                exportName = editingManifest.name.ifBlank { editingFolder }
+                exportPicker.launch("$editingFolder.zip")
+            },
+            modifier = modifier,
+        )
+        return
     }
 
     LazyColumn(
@@ -95,14 +119,14 @@ fun ContentPatcherScreen(
         item {
             CustomizeSubHeader(
                 title = "Content Patcher",
-                subtitle = "统一管理卡面（含动态 .usm）、角色、音效与视频内容包；旧版皮肤包仍可在旧版分类继续操作。",
+                subtitle = "新建或管理卡面（含动态 .usm）、音效、角色与视频内容包；旧版皮肤包仍可在旧版分类继续操作。",
                 onBack = onBack,
                 busy = controller.busy,
                 onRefresh = { controller.refresh() },
             )
         }
 
-        if (controller.busy && controller.progress.isNotBlank()) {
+        if (controller.busy && !Operations.busy && controller.progress.isNotBlank()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -205,14 +229,15 @@ fun ContentPatcherScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Button(
+                    onClick = { createOpen = true },
+                    enabled = !controller.busy,
+                    modifier = Modifier.weight(1f),
+                ) { Text("新建内容包", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                OutlinedButton(
                     onClick = { importPicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
                     enabled = !controller.busy,
                     modifier = Modifier.weight(1f),
                 ) { Text("导入 ZIP / 旧皮肤包", maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                OutlinedButton(
-                    onClick = { controller.refresh() },
-                    enabled = !controller.busy,
-                ) { Text("刷新", maxLines = 1) }
             }
         }
 
@@ -297,7 +322,7 @@ fun ContentPatcherScreen(
                 ) {
                     Text("还没有安装任何 Content Patcher 内容包。", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "你可以点击上方「导入 ZIP / 旧皮肤包」直接导入（自动兼容旧卡面、旧音效与旧角色包），或前往「市场 → 资源市场」下载。",
+                        "你可以点击上方「新建内容包」从零制作卡面皮肤或音效皮肤，或点击「导入 ZIP / 旧皮肤包」导入已有皮肤包，也可前往「市场 → 资源市场」下载。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -309,9 +334,10 @@ fun ContentPatcherScreen(
                     pack = pack,
                     busy = controller.busy,
                     onToggle = { controller.togglePack(pack, it) },
-                    onInspect = { controller.openInspector(pack.folderName) },
+                    onEdit = { controller.openEditor(pack.folderName) },
                     onExport = {
-                        exportTarget = pack
+                        exportFolder = pack.folderName
+                        exportName = pack.name
                         exportPicker.launch("${pack.folderName}.zip")
                     },
                     onDelete = { deleteTarget = pack },
@@ -344,6 +370,28 @@ fun ContentPatcherScreen(
         }
     }
 
+    if (createOpen) {
+        val existingIds = remember(controller.packs) {
+            controller.packs.flatMap { listOf(it.folderName, it.id) }.map { it.lowercase() }.toSet()
+        }
+        CreateContentPackDialog(
+            existingIds = existingIds,
+            onDismiss = { createOpen = false },
+            onCreate = { id, name, author, version, license, desc, tab ->
+                createOpen = false
+                controller.createPack(
+                    id = id,
+                    name = name,
+                    author = author,
+                    version = version,
+                    license = license,
+                    description = desc,
+                    initialTab = tab,
+                )
+            },
+        )
+    }
+
     deleteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
@@ -355,21 +403,6 @@ fun ContentPatcherScreen(
             dismissButton = {
                 TextButton(onClick = { deleteTarget = null }) { Text("取消") }
             },
-        )
-    }
-
-    val folder = controller.inspectingFolder
-    val doc = controller.inspectingDocument
-    val manifest = controller.inspectingManifest
-    if (folder != null && doc != null && manifest != null) {
-        PackRulesDialog(
-            folderName = folder,
-            title = manifest.name.ifBlank { folder },
-            doc = doc,
-            busy = controller.busy,
-            onToggleRule = { idx, en -> controller.toggleRule(folder, idx, en) },
-            onDeleteRule = { idx -> controller.deleteRule(folder, idx) },
-            onDismiss = controller::closeInspector,
         )
     }
 }
@@ -400,7 +433,7 @@ private fun ContentPackCard(
     pack: ContentPackSummary,
     busy: Boolean,
     onToggle: (Boolean) -> Unit,
-    onInspect: () -> Unit,
+    onEdit: () -> Unit,
     onExport: () -> Unit,
     onDelete: () -> Unit,
     onSetOption: (String, String) -> Unit,
@@ -491,7 +524,7 @@ private fun ContentPackCard(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilledTonalButton(onClick = onInspect, enabled = !busy && pack.error == null) { Text("查看规则") }
+            FilledTonalButton(onClick = onEdit, enabled = !busy && pack.error == null) { Text("编辑内容包") }
             OutlinedButton(onClick = onExport, enabled = !busy && pack.error == null) { Text("导出 ZIP") }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = onDelete, enabled = !busy) { Text("删除") }
@@ -519,86 +552,5 @@ private fun LegacyCandidateRow(
             Text(candidate.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         FilledTonalButton(onClick = onConvert, enabled = !busy) { Text("一键转换") }
-    }
-}
-
-@Composable
-private fun PackRulesDialog(
-    folderName: String,
-    title: String,
-    doc: com.hiynet.aspatoys.data.contentpatcher.ContentPatchDocument,
-    busy: Boolean,
-    onToggleRule: (Int, Boolean) -> Unit,
-    onDeleteRule: (Int) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(0.92f).fillMaxHeight(0.85f).widthIn(max = 720.dp),
-            shape = RoundedCornerShape(20.dp),
-            tonalElevation = 6.dp,
-        ) {
-            Column(Modifier.fillMaxSize().padding(18.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "content-packs/$folderName · 共 ${doc.changes.size} 条规则",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    TextButton(onClick = onDismiss) { Text("关闭") }
-                }
-                HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                if (doc.changes.isEmpty()) {
-                    Text("当前内容包还没有规则。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        itemsIndexed(doc.changes) { index, rule ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().toysPanel(10).padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        rule.target.ifBlank { rule.logName.ifBlank { "规则 #${index + 1}" } },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        buildString {
-                                            append(rule.action)
-                                            if (rule.fromFile.isNotBlank()) append(" ← ").append(rule.fromFile)
-                                            else if (rule.atlasFile.isNotBlank()) append(" ← ").append(rule.atlasFile)
-                                            if (rule.fullCard) append(" · 全图")
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Switch(
-                                    checked = rule.enabled,
-                                    onCheckedChange = { onToggleRule(index, it) },
-                                    enabled = !busy,
-                                )
-                                TextButton(onClick = { onDeleteRule(index) }, enabled = !busy) { Text("删") }
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
