@@ -10,15 +10,15 @@
 
 MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 
-[![Release](https://img.shields.io/github/v/release/higashitaniyume/AstralParty.Toys.Android?include_prereleases&style=flat-square&label=release)](https://github.com/higashitaniyume/AstralParty.Toys.Android/releases)
-[![Release CI](https://img.shields.io/github/actions/workflow/status/higashitaniyume/AstralParty.Toys.Android/build-apk.yml?style=flat-square&label=Release%20CI)](https://github.com/higashitaniyume/AstralParty.Toys.Android/actions/workflows/build-apk.yml)
+[![Release](https://img.shields.io/github/v/release/aspatoys/AstralParty.Toys.Android?include_prereleases&style=flat-square&label=release)](https://github.com/aspatoys/AstralParty.Toys.Android/releases)
+[![Release CI](https://img.shields.io/github/actions/workflow/status/aspatoys/AstralParty.Toys.Android/build-apk.yml?style=flat-square&label=Release%20CI)](https://github.com/aspatoys/AstralParty.Toys.Android/actions/workflows/build-apk.yml)
 [![Platform](https://img.shields.io/badge/platform-Android%209+-3DDC84?style=flat-square)](#安装)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-555?style=flat-square)](LICENSE)
 
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-4285F4?style=flat-square)
 
-[下载最新版](https://github.com/higashitaniyume/AstralParty.Toys.Android/releases/latest) · [发布说明](docs/release-notes/) · [Windows 版本](https://github.com/higashitaniyume/AstralParty.Toys) · [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader)
+[下载最新版](https://github.com/aspatoys/AstralParty.Toys.Android/releases/latest) · [发布说明](docs/release-notes/) · [安全策略](SECURITY.md) · [Windows 版本](https://github.com/higashitaniyume/AstralParty.Toys) · [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader)
 
 </div>
 
@@ -28,7 +28,7 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 
 ## 安装
 
-从 [Releases](https://github.com/higashitaniyume/AstralParty.Toys.Android/releases/latest) 下载最新 APK。
+从 [Releases](https://github.com/aspatoys/AstralParty.Toys.Android/releases/latest) 下载最新 APK。
 
 **系统要求**：
 - 最低可安装系统：Android 9（API 28）或更新版本，64 位设备（`arm64-v8a`）
@@ -41,16 +41,17 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 
 | 模块 | 能力 |
 | --- | --- |
-| MOD 市场 | 浏览社区 MOD 目录：搜索、标签筛选、排序与分页；点开 MOD 查看详情、版本历史与 README；下载后校验 SHA-256 完整性；新版本发布时收通知 |
-| 已装 MOD | 查看游戏中已加载的 MOD 列表、启用/禁用、编辑配置、删除或回滚；版本依赖检查 |
+| MOD 市场 | 浏览社区 MOD 目录：搜索、标签筛选、排序与分页；点开 MOD 查看详情、版本历史与 README；下载后校验 SHA-256 完整性；已装模组有更新时在概览与列表顶部高亮提醒 |
+| 已装 MOD | 查看游戏中已加载的 MOD 列表、启用/禁用（支持撤销）、编辑配置、删除或检查更新；版本依赖检查 |
 | MOD 配置 | 编辑每个 MOD 的 `config.json` 内容；多语言字段描述（简体中文、繁體中文、English、日本語）；支持导入/导出配置文件 |
-| 卡牌方案 | 导入从 Windows 版本导出的卡牌方案文件；编辑与管理多套自定义卡面方案；一键应用到游戏 |
+| 内容包与卡面 | 支持在手机端新建与可视化编辑 Content Patcher 内容包（卡面 / 音效 / 通用包），支持静态换图、绑定现成 `.usm` 动态卡面与批量替换，导出与 Windows 版通用的标准 ZIP |
 | 资源 MOD | 在「自定义 → 资源 MOD」导入安卓或 Windows UnityFS 资源 MOD，首次启用时自动转换受支持的 Windows 资源。APK 内置包与热更新缓存共用同一套 Addressables 目录重定向 |
-| 音效 / 战损立绘 / 角色 | 音效方案逐条替换与静音；按血量切换的战损立绘；角色官方皮肤互换与自定义皮肤包。方案 ZIP 与 Windows 版互通 |
-| 加载器管理 | 一键安装或更新 CesiumLoader；查看加载器版本与运行状态；变速率调整与热键设置 |
+| 音效 / 战损立绘 / 角色 | 音效包逐条与批量替换（自动转码并支持在线试听与静音）；按血量切换的战损立绘；角色官方皮肤互换与自定义皮肤包。方案 ZIP 与 Windows 版互通 |
+| 我的账号 | 查看本地游戏账号资料与角色统计信息 |
+| 加载器管理 | 一键安装或更新 CesiumLoader（支持沿用已注入缓存与官方 CNB 国内镜像源）；查看加载器版本与运行状态；变速率调整与游戏内悬浮窗 |
 | 出厂重置 | 清除所有 MOD 配置与加载器设置，恢复游戏原始状态（谨慎使用） |
 
-内置 CesiumLoader 模组支持 23 个功能：自由相机、回合倒计时、战斗胜率助手、音频替换、自动感谢、快捷短语、帧率解锁、多语言支持等。详见 [加载器文档](https://github.com/higashitaniyume/CesiumLoader#内置模组)。
+内置 CesiumLoader 随附 28 个模组：自由相机、回合倒计时、战斗胜率助手、内容补丁引擎（ContentPatcherMod）、PVE 面板、游戏卡死监测、组队大厅桥接、移动端悬浮窗（CesiumOverlayMod）、自动感谢、快捷短语、帧率解锁等。详见 [加载器文档](https://github.com/higashitaniyume/CesiumLoader#内置模组)。
 
 变速范围为 **1–10 倍**，建议不超过 3 倍；倍率会影响动画与网络超时。
 
@@ -71,13 +72,14 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 | 设计卡牌方案 | ✅ | ✅ |
 | 导出方案文件 | ✅ | ✅ |
 | 导入方案文件 | ✅ | ✅ |
-| 动态卡面 | ✅ 视频 / GIF 制作 | ⚠️ 仅应用 Win 版制作的 |
+| 动态卡面 | ✅ 视频 / GIF 制作 `.usm` | ⚠️ 仅绑定现成 `.usm` |
 | 主页背景替换 | ✅ | ✅ |
 | 游戏字体替换 | ✅ | ✅ 手机字体 / 主题字体 / 导入字库¹ |
 | 角色皮肤编辑 | ✅ | ✅ 官方皮肤互换 / 自定义图片、动画、文案² |
 | 战损立绘 | ✅ | ✅ 需市场「战损立绘」模组 |
-| 音效替换 | ✅ | ✅ 手机上转换音频格式，原版音频不可试听 |
+| 音效替换 | ✅ | ✅ 手机端转码、内容包编辑与试听 |
 | **游戏管理** | | |
+| 我的账号 | ✅ | ✅ |
 | 回放库管理 | ✅ | ❌ |
 | 对局复盘分析 | ✅ | ❌ |
 | 游戏多开/档案管理 | ✅ | ❌ |
@@ -137,9 +139,9 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 
 | 内容 | 存储位置 |
 | --- | --- |
-| 应用数据与缓存 | `/data/data/com.hiynet.astrapartytoysandroid/` |
+| 应用数据与缓存 | `/data/data/com.hiynet.aspatoys/` |
 | 下载的 MOD 与方案文件 | 应用私有存储或外部存储（取决于权限） |
-| 加载器与 MOD 日志 | 游戏数据目录下的 `AstralParty_ModLoader/logs/` |
+| 加载器与 MOD 日志 | `/sdcard/Android/data/<游戏包名>/files/CesiumLoader/logs/` |
 
 应用数据包括 MOD 配置、方案文件、下载缓存与操作日志。卸载时可选择保留应用数据；清除应用数据会删除所有配置与缓存。
 
@@ -189,7 +191,7 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 
 ## 交流与许可
 
-企鹅：**1078464597** ／ Discord：<https://discord.gg/SZaYSwGX94> ／ Telegram：<https://t.me/+w2DlSFq8qdg1NjRl>。反馈问题时可在应用「关于」界面复制环境信息。
+企鹅：**1078464597** ／ Discord：<https://discord.gg/SZaYSwGX94> ／ Telegram：<https://t.me/+w2DlSFq8qdg1NjRl>。反馈问题时可在应用「关于」界面复制环境信息；如需私密报告安全漏洞，请参阅 [安全策略（SECURITY.md）](SECURITY.md)。
 
 原创代码以 [GNU AGPL-3.0](LICENSE) 发布。Copyright © 2026 Yume Higashitani。
 
