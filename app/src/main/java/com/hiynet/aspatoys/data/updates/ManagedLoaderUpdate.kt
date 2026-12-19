@@ -3,7 +3,10 @@ package com.hiynet.aspatoys.data.updates
 import com.hiynet.aspatoys.core.parseJsonObjectOrNull
 import com.hiynet.aspatoys.core.string
 import com.hiynet.aspatoys.data.loader.LoaderFs
+import com.hiynet.aspatoys.data.loader.PayloadBatch
+import com.hiynet.aspatoys.data.loader.ShizukuLoaderFs
 import kotlinx.serialization.json.*
+import java.security.MessageDigest
 import java.io.File
 import java.util.UUID
 import java.util.zip.ZipFile
@@ -32,15 +35,14 @@ class ManagedLoaderUpdate(private val fs: LoaderFs) {
             return value
         }
     }
-    data class Package(val version: String, val files: Map<String, File>, val mods: List<String>)
+    data class Package(
+        val version: String,
+        val files: Map<String, File>,
+        val mods: List<String>,
+        val hashes: Map<File, String> = emptyMap(),
+    )
 
-    /**
-     * 校验并解压发布包。
-     *
-     * 带上 [progress] 才会有进度：这一步要解压并逐个算 SHA-256，是整条链路里最慢的一段，
-     * 不上报时界面会一直停在"正在校验并解压发布包…"上，看起来像卡死。
-     * 行尾用 `i / n` 的写法，进度面板会把它渲染成确定进度条。
-     */
+    /** 在本地解压时同时校验摘要，后续用同一份清单复核远端暂存和发布结果。 */
     fun prepare(
         zipFile: File,
         expectedVersion: String? = null,
@@ -68,10 +70,13 @@ class ManagedLoaderUpdate(private val fs: LoaderFs) {
             val hashes = manifest["files"] as? JsonObject ?: error("发行清单缺少文件校验。")
             val files = linkedMapOf<String, File>()
             val mods = linkedSetOf<String>()
+            val verified = mutableMapOf<File, String>()
+            val buffer = ByteArray(64 * 1024)
+            val digest = MessageDigest.getInstance("SHA-256")
             var examined = 0
             for (entry in entries) {
                 examined++
-                progress("正在校验并解压发布包 $examined / ${entries.size}")
+                if (examined == 1 || examined % 8 == 0) progress("正在校验并解压发布包 $examined / ${entries.size}")
                 if (!entry.name.startsWith("AstralParty_ModLoader/")) continue
                 val relative = entry.name.removePrefix("AstralParty_ModLoader/")
                 if (relative.endsWith(".pdb", true)) continue
@@ -86,29 +91,52 @@ class ManagedLoaderUpdate(private val fs: LoaderFs) {
                 val target = File(staging, relative)
                 target.parentFile!!.mkdirs()
                 zip.getInputStream(entry).use { input -> target.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024); var written = 0L
-                    while (true) { val n = input.read(buffer); if (n < 0) break; written += n; require(written <= entry.size); output.write(buffer, 0, n) }
+                    var written = 0L
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        written += n
+                        require(written <= entry.size)
+                        digest.update(buffer, 0, n)
+                        output.write(buffer, 0, n)
+                    }
                     require(written == entry.size) { "ZIP 文件不完整。" }
                 } }
-                require(GitHubUpdates.hash(target) == expected) { "加载器文件校验失败：$relative" }
+                require(digest.digest().joinToString("") { "%02x".format(it) } == expected) { "加载器文件校验失败：$relative" }
+                verified[target] = expected
                 files[relative] = target
                 if (isMod) mods += pieces[1]
             }
             require(files.containsKey("sdk/CesiumLoader.SDK.dll") && mods.isNotEmpty()) { "加载器包缺少托管 SDK 或模组。" }
             for (id in mods) require(files.containsKey("mods/$id/$id.dll")) { "模组 $id 缺少主体 DLL。" }
-            return Package(version, files, mods.toList())
+            progress("发布包校验完成，正在准备安卓引导…")
+            return Package(version, files, mods.toList(), verified)
         }
     }
 
     /** Mods left untouched because the same DLL exists in both mods/ and disabled_mods/. */
     data class InstallResult(val skippedLocalMods: List<String>)
 
-    private fun hasDll(root: String, dir: String, id: String): Boolean =
-        fs.exists("$root/$dir/$id.dll") || fs.exists("$root/$dir/$id/$id.dll")
+    internal data class Plan(val files: LinkedHashMap<String, File>, val skipped: List<String>, val legacy: List<String>)
 
-    /** A mod living in both layouts cannot be updated without choosing a side, so it is left to the user. */
-    private fun conflictingMods(root: String, ids: Collection<String>): List<String> =
-        ids.filter { hasDll(root, "mods", it) && hasDll(root, "disabled_mods", it) }
+    /** One placement decision per mod, shared by every file in that mod. */
+    internal fun plan(root: String, pkg: Package, probe: LoaderFs): Plan {
+        fun present(side: String, id: String) =
+            probe.exists("$root/$side/$id.dll") || probe.exists("$root/$side/$id/$id.dll")
+        val disabled = pkg.mods.filterTo(mutableSetOf()) { present("disabled_mods", it) }
+        val skipped = disabled.filter { present("mods", it) }
+        val planned = linkedMapOf<String, File>()
+        for ((relative, file) in pkg.files) {
+            val id = relative.takeIf { it.startsWith("mods/") }?.split('/')?.get(1)
+            if (id in skipped) continue
+            val target = if (id in disabled) "disabled_mods/" + relative.removePrefix("mods/") else relative
+            planned[target] = file
+        }
+        val legacy = pkg.mods.filterNot { it in skipped }.flatMap { id ->
+            listOf("mods/$id.dll", "mods/$id.json", "disabled_mods/$id.dll", "disabled_mods/$id.json")
+        }
+        return Plan(planned, skipped, legacy)
+    }
 
     /**
      * 装这套载荷。[bootstrap] 是 App 自带的安卓引导：给了就与 SDK 在同一个事务里发布，
@@ -120,8 +148,14 @@ class ManagedLoaderUpdate(private val fs: LoaderFs) {
         source: String = "https://github.com/${GitHubUpdates.LOADER_REPO}",
         bootstrap: File? = null,
         progress: (String) -> Unit = {},
-    ): InstallResult = com.hiynet.aspatoys.data.loader.ModStatePreserver(fs).preserve(root, progress) {
-        installPackage(root, pkg, source, bootstrap, progress)
+    ): InstallResult {
+        progress("正在检查加载器和模组状态…")
+        check(fs.isAvailable()) { "请先连接 Shizuku / Root。" }
+        val target = if (fs is ShizukuLoaderFs) PayloadBatch.normalizeRoot(root) else root
+        val batch = if (fs is ShizukuLoaderFs && PayloadBatch.supports(target)) PayloadBatch.existing(fs, target, progress) else null
+        return com.hiynet.aspatoys.data.loader.ModStatePreserver(fs).preserve(target, progress) {
+            installPackage(target, pkg, source, bootstrap, progress, batch)
+        }
     }
 
     private fun installPackage(
@@ -130,6 +164,7 @@ class ManagedLoaderUpdate(private val fs: LoaderFs) {
         source: String,
         bootstrap: File?,
         progress: (String) -> Unit,
+        batch: PayloadBatch?,
     ): InstallResult {
         require(pkg.files.keys.all { relative ->
             require(safePath(relative) == relative) { "部署路径必须使用标准分隔符。" }
@@ -138,29 +173,15 @@ class ManagedLoaderUpdate(private val fs: LoaderFs) {
                 (parts.size >= 3 && parts[0] == "mods" && idPattern.matches(parts[1]) && protectedMods.none { it.equals(parts[1], true) } &&
                     parts.last().lowercase() !in setOf("config.json", "mod.cfg"))
         }) { "加载器包包含不允许部署的文件。" }
-        check(fs.isAvailable()) { "请先连接 Shizuku / Root。" }
-        check(fs.exists("$root/sdk/CesiumLoader.SDK.dll") || fs.exists("$root/CesiumLoader.SDK.dll")) { "请先安装 Android 加载器。" }
-        val transaction = "$root/.toys-loader-update-${UUID.randomUUID()}"
-        data class Step(val target: String, val backup: String, var backedUp: Boolean = false, var published: Boolean = false)
-        val steps = mutableListOf<Step>()
-        var rollbackOk = true
+        require(pkg.mods.all { id ->
+            idPattern.matches(id) && id != "." && id != ".." && protectedMods.none { it.equals(id, true) }
+        }) { "加载器包包含无效的模组 ID。" }
+        if (batch == null) check(fs.exists("$root/sdk/CesiumLoader.SDK.dll") || fs.exists("$root/CesiumLoader.SDK.dll")) {
+            "请先安装 Android 加载器。"
+        }
+        val (planned, skipped, legacy) = plan(root, pkg, batch ?: fs)
         val local = File.createTempFile("loader-index-", ".json")
-        // Keep both copies and every local file of a duplicated mod exactly as the user left them.
-        val skipped = conflictingMods(root, pkg.mods)
         try {
-            val planned = linkedMapOf<String, File>()
-            for ((relative, file) in pkg.files) {
-                var target = relative
-                if (relative.startsWith("mods/")) {
-                    val id = relative.split('/')[1]
-                    if (id in skipped) continue
-                    if (hasDll(root, "disabled_mods", id)) target = "disabled_mods/" + relative.removePrefix("mods/")
-                }
-                planned[target] = file
-            }
-            // Move legacy flat files out of the loader scan together with the transaction.
-            val legacy = pkg.mods.filterNot { it in skipped }
-                .flatMap { id -> listOf("mods/$id.dll", "mods/$id.json", "disabled_mods/$id.dll", "disabled_mods/$id.json") }
             val oldIndex = if (fs.exists("$root/installed.json")) fs.readText("$root/installed.json")?.let(::parseJsonObjectOrNull) ?: error("安装记录无法解析，已保留原文件。") else JsonObject(emptyMap())
             val index = oldIndex.toMutableMap()
             index["sdkVersion"] = JsonPrimitive(pkg.version)
@@ -175,6 +196,40 @@ class ManagedLoaderUpdate(private val fs: LoaderFs) {
                 planned[BOOTSTRAP_RELATIVE] = bootstrap
             }
             planned["installed.json"] = local // Publish version only after all SDK/mod files have committed.
+            progress("正在暂存并校验加载器（${planned.size} 个文件）…")
+            if (batch != null) {
+                val targets = planned.mapKeys { (relative, _) -> "$root/$relative" }
+                val hashes = targets.mapValues { (_, file) -> pkg.hashes[file] ?: GitHubUpdates.hash(file) }
+                batch.update(targets, hashes, legacy.map { "$root/$it" })
+            } else {
+                publishIndividually(root, planned, legacy, progress)
+            }
+        } finally {
+            local.delete()
+        }
+        progress("正在检查模组迁移和配置…")
+        if (pkg.mods.any { it.equals(com.hiynet.aspatoys.data.loader.LegacyModMigration.ContentPatcherModId, ignoreCase = true) }) {
+            runCatching {
+                com.hiynet.aspatoys.data.loader.LegacyModMigration.transitionToContentPatcher(
+                    fs = fs,
+                    root = root,
+                    enableContentPatcher = false,
+                    log = progress,
+                )
+            }
+        }
+        return InstallResult(skipped)
+    }
+
+    /** Non-shell filesystems retain the original operation-by-operation undo log. */
+    private fun publishIndividually(
+        root: String, planned: Map<String, File>, legacy: List<String>, progress: (String) -> Unit,
+    ) {
+        val transaction = "$root/.toys-loader-update-${UUID.randomUUID()}"
+        data class Step(val target: String, val backup: String, var backedUp: Boolean = false, var published: Boolean = false)
+        val steps = mutableListOf<Step>()
+        var rollbackOk = true
+        try {
             planned.forEach { (relative, file) ->
                 val stage = "$transaction/stage/$relative"
                 fs.makeDirectories(stage.substringBeforeLast('/')); fs.copyIn(file, stage)
@@ -204,19 +259,7 @@ class ManagedLoaderUpdate(private val fs: LoaderFs) {
             if (!rollbackOk) throw IllegalStateException("更新失败且部分回滚失败，请保留备份：$transaction", error)
             throw error
         } finally {
-            local.delete()
             if (rollbackOk) runCatching { fs.delete(transaction) }
         }
-        if (pkg.mods.any { it.equals(com.hiynet.aspatoys.data.loader.LegacyModMigration.ContentPatcherModId, ignoreCase = true) }) {
-            runCatching {
-                com.hiynet.aspatoys.data.loader.LegacyModMigration.transitionToContentPatcher(
-                    fs = fs,
-                    root = root,
-                    enableContentPatcher = false,
-                    log = progress,
-                )
-            }
-        }
-        return InstallResult(skipped)
     }
 }

@@ -11,6 +11,7 @@ import androidx.core.content.FileProvider
 import com.hiynet.aspatoys.BuildConfig
 import com.hiynet.aspatoys.core.HttpCancellation
 import com.hiynet.aspatoys.data.loader.BuiltinOverlay
+import com.hiynet.aspatoys.data.loader.PayloadBatch
 import com.hiynet.aspatoys.data.loader.ShizukuLoaderFs
 import com.hiynet.aspatoys.data.settings.AppSettings
 import com.hiynet.aspatoys.ui.theme.OverlayPalette
@@ -233,9 +234,13 @@ class Updates private constructor(context: Context) {
     private fun syncBuiltinOverlay(root: String, step: (String) -> Unit): BuiltinOverlay.Outcome {
         step("正在同步安卓悬浮窗与接口…")
         val dark = app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        return BuiltinOverlay(app, fs).install(root, AppSettings(app).themeMode, dark, step) {
+        val target = PayloadBatch.normalizeRoot(root)
+        val batch = if (PayloadBatch.supports(target)) PayloadBatch.existing(fs, target) else null
+        val outcome = BuiltinOverlay(app, batch ?: fs).install(target, AppSettings(app).themeMode, dark, step) {
             OverlayPalette.tokens(app)
         }
+        batch?.publish()
+        return outcome
     }
 
     /** 返回 false 表示没有开始（没检查过版本，或者已有加载器操作在进行），此时不会回调 [listener]。 */
@@ -250,20 +255,26 @@ class Updates private constructor(context: Context) {
             try {
                 val (result, overlayOutcome, hasLegacyBootstrap) = withContext(Dispatchers.IO) {
                     check(fs.isAvailable()) { "请先在「概览」页连接 Shizuku / Root。" }
-                    listener?.step("正在下载加载器 ${release.version}…")
+                    val started = System.nanoTime()
+                    step("正在下载加载器 ${release.version}…")
                     github.download(release, zipFile, cancel) { count, total ->
                         loaderStatus = "下载加载器 ${if (total > 0) "${count * 100 / total}%" else "${count / 1024} KB"}"
                         listener?.download(count, total)
                     }
+                    val downloaded = System.nanoTime()
                     step("正在校验并解压发布包…")
                     val installer = ManagedLoaderUpdate(fs)
-                    // 解压 + 逐个 SHA-256 是整条链路最慢的一段，按文件把进度报给面板。
                     val pkg = installer.prepare(zipFile, release.version, stage) { step(it) }
                     cancel.throwIfCancelled()
                     val bootstrap = stageBootstrap(stage)
+                    val prepared = System.nanoTime()
                     withContext(NonCancellable) {
                         val installResult = installer.install(root, pkg, bootstrap = bootstrap) { step(it) }
+                        val installed = System.nanoTime()
                         val overlay = syncBuiltinOverlay(root, ::step)
+                        android.util.Log.d("LoaderUpdate", "ms download=${(downloaded - started) / 1_000_000} " +
+                            "prepare=${(prepared - downloaded) / 1_000_000} " +
+                            "install=${(installed - prepared) / 1_000_000} overlay=${(System.nanoTime() - installed) / 1_000_000}")
                         val legacyBoot = fs.exists("$root/${ManagedLoaderUpdate.LEGACY_BOOTSTRAP_RELATIVE}")
                         Triple(installResult, overlay, legacyBoot)
                     }

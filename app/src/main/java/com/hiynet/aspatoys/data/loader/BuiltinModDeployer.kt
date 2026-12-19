@@ -55,7 +55,7 @@ class BuiltinModDeployer(
     /** 递归拷贝 assets 目录到远端目录，返回写入的文件数；同路径覆盖成包内版本，其余文件保留。 */
     private fun copyDir(assetDir: String, remoteDir: String): Int {
         var files = 0
-        fs.makeDirectories(remoteDir)
+        if (fs !is PayloadBatch) fs.makeDirectories(remoteDir)
         for (name in listAssets(assetDir).sorted()) {
             val asset = "$assetDir/$name"
             val remote = "$remoteDir/$name"
@@ -72,6 +72,7 @@ class BuiltinModDeployer(
 
     private fun writeBytes(bytes: ByteArray, path: String) {
         require(bytes.isNotEmpty()) { "内置文件为空：$path" }
+        if (fs is PayloadBatch) return fs.enqueue(path, bytes)
         val local = File.createTempFile("builtin-mod-", ".tmp")
         try {
             local.writeBytes(bytes)

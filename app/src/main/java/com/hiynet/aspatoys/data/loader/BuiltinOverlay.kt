@@ -58,7 +58,7 @@ class BuiltinOverlay(
         // 位置由共享的 ModStateStore 决定：停用的继续保持停用，双副本/空目录/旧平铺布局一并整理。
         val store = ModStateStore(fs)
         fun copyDirectory(asset: String, remote: String) {
-            fs.makeDirectories(remote)
+            if (fs !is PayloadBatch) fs.makeDirectories(remote)
             for (name in listAssets(asset)) {
                 val source = "$asset/$name"
                 val target = "$remote/$name"
@@ -123,7 +123,7 @@ class BuiltinOverlay(
             append(tokens())
         }
         if (fs.readText(path) == text) return
-        fs.makeDirectories("$root/data")
+        if (fs !is PayloadBatch) fs.makeDirectories("$root/data")
         fs.writeText(path, text)
     }
 
@@ -134,6 +134,7 @@ class BuiltinOverlay(
     }
 
     private fun writeBytes(bytes: ByteArray, path: String) {
+        if (fs is PayloadBatch) return fs.enqueue(path, bytes)
         // LoaderFs.copyIn writes bytes through stdin followed by an atomic rename.
         val local = java.io.File.createTempFile("builtin-overlay-", ".tmp")
         try {

@@ -7,6 +7,8 @@ import com.hiynet.aspatoys.data.loader.BuiltinOverlay
 import com.hiynet.aspatoys.data.settings.AppSettings
 import com.hiynet.aspatoys.data.loader.ShizukuLoaderFs
 import com.hiynet.aspatoys.data.loader.LoaderFs
+import com.hiynet.aspatoys.data.loader.PayloadBatch
+import com.hiynet.aspatoys.data.loader.PayloadScript
 import com.hiynet.aspatoys.ui.theme.OverlayPalette
 import com.hiynet.cesiumloader.core.AndroidPaths
 import com.hiynet.cesiumloader.core.unity.TextAssetPatch
@@ -391,6 +393,8 @@ class LoaderInstaller(
         require(permissionGranted()) { "先给 Shizuku / Root 授权" }
         owner.reset()
         if (isChannel) checkNativeLoader()
+        // Reject links before the state snapshot can read or restore any configuration.
+        if (loaderFs is ShizukuLoaderFs) ShizukuShell.exec(PayloadScript(loaderRoot, null).guard())
         // 重新安装内置版本：继承每个模组原来的启用 / 停用状态与玩家配置。
         com.hiynet.aspatoys.data.loader.ModStatePreserver(loaderFs).preserve(loaderRoot, log) {
             transaction.install(resolveBundle(), log)
@@ -553,9 +557,9 @@ class LoaderInstaller(
         return status()
     }
 
-    private fun installOverlayAt(root: String, log: (String) -> Unit) {
+    private fun installOverlayAt(root: String, log: (String) -> Unit, fs: LoaderFs = loaderFs) {
         val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        BuiltinOverlay(context, loaderFs).install(root, AppSettings(context).themeMode, dark, log) {
+        BuiltinOverlay(context, fs).install(root, AppSettings(context).themeMode, dark, log) {
             OverlayPalette.tokens(context)
         }
     }
@@ -586,36 +590,40 @@ class LoaderInstaller(
     }
 
     private fun deployPayload(log: (String) -> Unit) {
-        ShizukuShell.exec(
-            "mkdir -p " + listOf("mods", "logs", "data", "disabled_mods", "skins", "content-packs", "sdk", "bootstrap")
-                .joinToString(" ") { ShizukuShell.quote("$loaderRoot/$it") },
-        )
-        // Repair old trees before deploying; later writes also verify each new inode.
-        adoptOwnership(log)
-
+        val started = System.nanoTime()
+        val batch = PayloadBatch(loaderFs, loaderRoot, owner)
+        val prepared = System.nanoTime()
+        val messages = mutableListOf<String>()
         for ((asset, relative) in listOf(
             SDK_ASSET to "sdk/CesiumLoader.SDK.dll",
             BOOTSTRAP_ASSET to "bootstrap/CesiumLoader.Mobile.Bootstrap.dll",
         )) {
-            pushAsset(asset, relative)
-            log("$relative  ${File(workDir, relative).length()} B")
+            val bytes = context.assets.open(asset).use { it.readBytes() }
+            batch.enqueue("$loaderRoot/$relative", bytes)
+            messages.add("$relative  ${bytes.size} B")
         }
+        deployBuiltInMods(batch, messages::add)
+        installOverlayAt(loaderRoot, messages::add, batch)
+        val planned = System.nanoTime()
+        batch.publish()
+        messages.forEach(log)
+        val published = System.nanoTime()
         val legacyBootstrap = "$loaderRoot/${com.hiynet.aspatoys.data.updates.ManagedLoaderUpdate.LEGACY_BOOTSTRAP_RELATIVE}"
         if (loaderFs.exists(legacyBootstrap)) {
             runCatching { loaderFs.delete(legacyBootstrap) }
                 .onSuccess { log("已清理旧版引导残留 ${com.hiynet.aspatoys.data.updates.ManagedLoaderUpdate.LEGACY_BOOTSTRAP_RELATIVE}") }
         }
 
-        deployBuiltInMods(log)
-        installOverlayAt(loaderRoot, log)
         com.hiynet.aspatoys.data.loader.LegacyModMigration.transitionToContentPatcher(
             fs = loaderFs,
             root = loaderRoot,
             enableContentPatcher = false,
             log = log,
         )
-        writeInstalledIndex(log)
-        adoptOwnership(log)
+        writeInstalledIndex(batch, log)
+        android.util.Log.d("LoaderInstall", "payload ms prepare=${(prepared - started) / 1_000_000} " +
+            "plan=${(planned - prepared) / 1_000_000} publish=${(published - planned) / 1_000_000} " +
+            "migration+index=${(System.nanoTime() - published) / 1_000_000}")
     }
 
     /**
@@ -664,7 +672,7 @@ class LoaderInstaller(
     }
 
     /** 记下这次的装载状态：加载器版本、SDK 版本、内置模组清单，供模组页与 SDK 门槛检查读取。 */
-    private fun writeInstalledIndex(log: (String) -> Unit) {
+    private fun writeInstalledIndex(batch: PayloadBatch, log: (String) -> Unit) {
         val modIds = context.assets.list(MODS_ASSET_DIR).orEmpty()
             .sorted()
         val version = loaderVersion()
@@ -681,28 +689,20 @@ class LoaderInstaller(
             appendLine("]")
             appendLine("}")
         }
-        loaderFs.writeText("$loaderRoot/installed.json", payload)
+        batch.writeText("$loaderRoot/installed.json", payload)
+        batch.publish()
         log("installed.json 已写入（${modIds.size} 个内置模组）")
     }
     /**
      * 内置模组投放：位置由 [BuiltinModDeployer]（内部走 [com.hiynet.aspatoys.data.loader.ModStateStore]）决定，
      * 停用过的继续保持停用，绝不再往 `mods/` 新造一份副本。
      */
-    private fun deployBuiltInMods(log: (String) -> Unit) {
+    private fun deployBuiltInMods(fs: LoaderFs, log: (String) -> Unit) {
         BuiltinModDeployer(
-            fs = loaderFs,
+            fs = fs,
             listAssets = { dir -> context.assets.list(dir).orEmpty().toList() },
             readAsset = { asset -> context.assets.open(asset).use { it.readBytes() } },
         ).deploy(loaderRoot, log = log)
-    }
-
-    private fun pushAsset(asset: String, relative: String) {
-        val local = File(workDir, relative)
-        local.parentFile?.mkdirs()
-        context.assets.open(asset).use { input -> local.outputStream().use { input.copyTo(it) } }
-        val remote = "$loaderRoot/$relative"
-        loaderFs.makeDirectories(remote.substringBeforeLast('/'))
-        loaderFs.copyIn(local, remote)
     }
 
     private fun hasPayload(): Boolean {

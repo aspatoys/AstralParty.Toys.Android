@@ -35,6 +35,10 @@ object ShizukuShell {
     @Volatile
     private var privilegeMode = "shizuku"
 
+    // Invalidate a deployment immediately, even before the UI receives the Binder callback.
+    private val generation = java.util.concurrent.atomic.AtomicLong()
+    internal val channelGeneration: Long get() = generation.get()
+
     /** 启动时调用一次：注册授权与 Binder 生命周期回调，并在后台探测 root。 */
     fun init(@Suppress("UNUSED_PARAMETER") context: Context) {
         if (initialized) return
@@ -56,6 +60,7 @@ object ShizukuShell {
     /** 由 MainActivity 在启动时把持久化的选择灌进来。 */
     fun setMode(mode: String) {
         privilegeMode = if (mode == "root") "root" else "shizuku"
+        generation.incrementAndGet()
         // 换通道等于换 uid：之前缓存的 uid/属主结论全部作废，下次写盘重新探测。
         LoaderOwnership.default.reset()
         if (privilegeMode == "root") {
@@ -117,6 +122,7 @@ object ShizukuShell {
 
     /** 由 Shizuku 权限/Binder 回调转发进来；保证在主线程刷新 Compose 状态。 */
     fun onPermissionResult() {
+        generation.incrementAndGet()
         if (Looper.myLooper() == Looper.getMainLooper()) {
             permissionVersion++
         } else {
@@ -160,6 +166,12 @@ object ShizukuShell {
     fun writeStream(script: String, source: java.io.InputStream) {
         ProcessStreamWriter.write(start(script), source)
     }
+
+    internal fun writeBatch(script: String, source: java.io.InputStream): String =
+        ProcessStreamWriter.writeBatch(start(script), source)
+
+    internal fun writeBatch(script: String, source: java.io.InputStream, onLine: (String) -> Unit): String =
+        ProcessStreamWriter.writeBatch(start(script), source, onLine)
 
     private fun start(script: String): Process {
         if (privilegeMode == "root" && RootShell.isAvailable()) {

@@ -7,22 +7,39 @@ import java.util.concurrent.atomic.AtomicReference
 
 object ProcessStreamWriter {
     fun write(process: Process, source: InputStream) {
+        transfer(process, source, timeoutSeconds = 15, captureOutput = false)
+    }
+
+    internal fun writeBatch(process: Process, source: InputStream, onLine: (String) -> Unit = {}): String =
+        transfer(process, source, timeoutSeconds = 120, captureOutput = true, onLine = onLine)
+
+    private fun transfer(process: Process, source: InputStream, timeoutSeconds: Long, captureOutput: Boolean,
+                         onLine: (String) -> Unit = {}): String {
         val errors = StringBuffer()
-        fun drain(input: InputStream, capture: Boolean) = Thread {
+        val output = StringBuffer()
+        fun drain(input: InputStream, target: StringBuffer) = Thread {
             runCatching { input.bufferedReader().use { reader ->
+                if (captureOutput && target === output) {
+                    // Only the trusted batch protocol writes stdout. UI failures must not close the pipe.
+                    reader.forEachLine { line ->
+                        if (output.length < 8192) output.appendLine(line)
+                        runCatching { onLine(line) }
+                    }
+                    return@use
+                }
                 val buffer = CharArray(2048)
                 while (true) {
                     val count = reader.read(buffer)
                     if (count < 0) break
-                    if (capture) synchronized(errors) {
-                        val remaining = 8192 - errors.length
-                        if (remaining > 0) errors.append(buffer, 0, minOf(count, remaining))
+                    if (captureOutput || target === errors) synchronized(target) {
+                        val remaining = 8192 - target.length
+                        if (remaining > 0) target.append(buffer, 0, minOf(count, remaining))
                     }
                 }
             } }
         }.apply { isDaemon = true; start() }
-        val stderr = drain(process.errorStream, true)
-        val stdout = drain(process.inputStream, false)
+        val stderr = drain(process.errorStream, errors)
+        val stdout = drain(process.inputStream, output)
         var failure: Throwable? = null
         try { process.outputStream.use { source.copyTo(it, 32 * 1024) } }
         catch (error: Exception) { failure = error }
@@ -37,7 +54,7 @@ object ProcessStreamWriter {
             catch (error: Exception) { waitFailure.set(error) }
             finally { completed.countDown() }
         }.apply { isDaemon = true; start() }
-        val finished = completed.await(15, TimeUnit.SECONDS)
+        val finished = completed.await(timeoutSeconds, TimeUnit.SECONDS)
         if (!finished) {
             runCatching { process.destroy() }
             runCatching { process.errorStream.close(); process.inputStream.close() }
@@ -45,10 +62,13 @@ object ProcessStreamWriter {
         stderr.join(2000); stdout.join(2000)
         val code = if (!finished) "超时" else exit.get()?.toString() ?: "等待失败"
         if (failure != null || !finished || code != "0") {
+            val progress = if (captureOutput) output.lines().lastOrNull { it.isNotBlank() } else null
             throw IllegalStateException("写入通道失败（退出码 $code）：" +
                 errors.toString().trim().ifEmpty { "远端未返回错误输出" } +
+                (progress?.let { "；最后回执：$it" } ?: "") +
                 (failure?.let { "；传输：${it.message}" } ?: "") +
                 (waitFailure.get()?.let { "；等待进程：${it.message}" } ?: ""), failure ?: waitFailure.get())
         }
+        return output.toString()
     }
 }

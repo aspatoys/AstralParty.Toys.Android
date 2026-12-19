@@ -43,14 +43,16 @@ class ModStatePreserver(private val fs: LoaderFs) {
             val inDisabled = disabledNow.keys.any { it.equals(entry.folder, true) }
             if (!inMods && !inDisabled) continue
             val currentEnabled = inMods && !inDisabled
-            if ((inMods && inDisabled) || currentEnabled != entry.enabled) {
+            val changedSide = (inMods && inDisabled) || currentEnabled != entry.enabled
+            if (changedSide) {
                 store.setEnabled(root, entry.modId, entry.folder, entry.enabled, log)
                 log("${entry.modId}：保持${if (entry.enabled) "启用" else "停用"}")
                 fixed++
             }
             val dir = "$root/${if (entry.enabled) ModLayout.MODS_FOLDER else ModLayout.DISABLED_MODS_FOLDER}/${entry.folder}"
+            val scanned = if (changedSide) null else (if (entry.enabled) enabledNow else disabledNow)[entry.folder]
             for ((name, text) in entry.configs) {
-                val current = fs.readText("$dir/$name")
+                val current = scanned?.configs?.get(name) ?: fs.readText("$dir/$name")
                 if (current != text) {
                     fs.writeText("$dir/$name", text)
                     log("${entry.modId}：已保留原有 $name")
