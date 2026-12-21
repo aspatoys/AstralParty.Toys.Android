@@ -6,15 +6,11 @@
 //            role=#AARRGGBB                 (legacy prefixless form: applies to both)
 // Only the first two lines are required, so older loaders keep working; every token falls
 // back to a hand-tuned Material 3 baseline built from the app's own colour scheme.
-//
-// Both schemes' tokens are normally present. The overlay keeps polling while the player flips the
-// system dark toggle from quick settings, and the app cannot rewrite this file at that moment, so
-// resolving the scheme here and picking the matching block is what makes the toggle take effect
-// immediately. Prefixless keys win so an older APK can still override everything.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using CesiumAndroid;
 using UnityEngine;
 
@@ -26,6 +22,18 @@ namespace CesiumOverlayMod
         private static readonly Dictionary<string, Color> darkTokens = new Dictionary<string, Color>(StringComparer.OrdinalIgnoreCase);
         private static readonly Dictionary<string, Color> anyTokens = new Dictionary<string, Color>(StringComparer.OrdinalIgnoreCase);
 
+        private static string lastPath;
+        private static string lastRaw;
+        private static string lastMode = "system";
+        private static bool lastFileDark = true;
+        private static bool polledOnce;
+
+        private static bool jniResolved;
+        private static Type androidJavaClassType;
+        private static MethodInfo getStaticObjectMethod;
+        private static MethodInfo callObjectMethod;
+        private static MethodInfo getIntMethod;
+
         internal static bool Dark = true;
 
         internal static bool Poll()
@@ -33,16 +41,36 @@ namespace CesiumOverlayMod
             string path = AndroidApi.GetLoaderPath("data", "toys-appearance.txt");
             try
             {
+                bool exists = File.Exists(path);
+                string raw = exists ? File.ReadAllText(path) : null;
+                bool fileChanged = !polledOnce
+                    || !string.Equals(path, lastPath, StringComparison.Ordinal)
+                    || !string.Equals(raw, lastRaw, StringComparison.Ordinal);
+
+                if (!fileChanged)
+                {
+                    if (lastMode != "system") return false;
+                    bool liveDark = SystemDark(lastFileDark);
+                    if (liveDark == Dark) return false;
+                    Dark = liveDark;
+                    return true;
+                }
+
+                lastPath = path;
+                lastRaw = raw;
+                polledOnce = true;
+
                 var parsedLight = new Dictionary<string, Color>(StringComparer.OrdinalIgnoreCase);
                 var parsedDark = new Dictionary<string, Color>(StringComparer.OrdinalIgnoreCase);
                 var parsedAny = new Dictionary<string, Color>(StringComparer.OrdinalIgnoreCase);
                 string mode = "system";
-                bool dark = true;
-                if (File.Exists(path))
+                bool fileDark = Dark;
+                if (raw != null)
                 {
-                    string[] values = File.ReadAllText(path).Replace("\r", string.Empty).Split('\n');
+                    fileDark = true;
+                    string[] values = raw.Replace("\r", string.Empty).Split('\n');
                     if (values.Length > 0 && values[0].Trim().Length > 0) mode = values[0].Trim().ToLowerInvariant();
-                    if (values.Length > 1 && values[1].Trim().Length > 0) dark = values[1].Trim() != "light";
+                    if (values.Length > 1 && values[1].Trim().Length > 0) fileDark = values[1].Trim() != "light";
                     for (int i = 2; i < values.Length; i++)
                     {
                         string line = values[i].Trim();
@@ -57,14 +85,15 @@ namespace CesiumOverlayMod
                         else
                             parsedAny[name] = colour;
                     }
-                    if (mode == "dark") dark = true;
-                    else if (mode == "light") dark = false;
-                    else dark = SystemDark();
                 }
-                else
-                {
-                    dark = SystemDark();
-                }
+
+                lastMode = mode;
+                lastFileDark = fileDark;
+
+                bool dark;
+                if (mode == "dark") dark = true;
+                else if (mode == "light") dark = false;
+                else dark = SystemDark(fileDark);
 
                 bool changed = dark != Dark;
                 Dark = dark;
@@ -98,8 +127,8 @@ namespace CesiumOverlayMod
 
         private static bool Same(Color left, Color right)
         {
-            return Mathf.Abs(left.r - right.r) <= .001f && Mathf.Abs(left.g - right.g) <= .001f
-                && Mathf.Abs(left.b - right.b) <= .001f && Mathf.Abs(left.a - right.a) <= .001f;
+            return Math.Abs(left.r - right.r) <= .001f && Math.Abs(left.g - right.g) <= .001f
+                && Math.Abs(left.b - right.b) <= .001f && Math.Abs(left.a - right.a) <= .001f;
         }
 
         private static bool TryParse(string value, out Color colour)
@@ -159,43 +188,80 @@ namespace CesiumOverlayMod
 
         private static Color Hex(int rgb, float alpha = 1f) => new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f, (rgb & 255) / 255f, alpha);
 
-        private static bool SystemDark()
+        private static void EnsureJniMethods()
         {
+            if (jniResolved) return;
+            jniResolved = true;
             try
             {
-                Type type = Type.GetType("UnityEngine.AndroidJavaClass, UnityEngine.AndroidJNIModule");
-                if (type == null) return Dark;
-                object player = Activator.CreateInstance(type, new object[] { "com.unity3d.player.UnityPlayer" });
-                object activity = JavaGeneric(player, "GetStatic", "currentActivity");
-                if (activity == null) return Dark;
-                object resources = JavaGeneric(activity, "Call", "getResources");
-                object configuration = JavaGeneric(resources, "Call", "getConfiguration");
-                var uiMode = (int)JavaGeneric(configuration, "Get", "uiMode", typeof(int));
+                androidJavaClassType = Type.GetType("UnityEngine.AndroidJavaClass, UnityEngine.AndroidJNIModule");
+                Type androidJavaObjectType = Type.GetType("UnityEngine.AndroidJavaObject, UnityEngine.AndroidJNIModule");
+                if (androidJavaClassType == null || androidJavaObjectType == null) return;
+
+                foreach (var candidate in androidJavaObjectType.GetMethods(BindingFlags.Public | BindingFlags.Instance))
+                {
+                    if (!candidate.IsGenericMethodDefinition) continue;
+                    var parameters = candidate.GetParameters();
+                    if (candidate.Name == "GetStatic" && parameters.Length == 1 && parameters[0].ParameterType == typeof(string))
+                    {
+                        getStaticObjectMethod = candidate.MakeGenericMethod(androidJavaObjectType);
+                    }
+                    else if (candidate.Name == "Call" && parameters.Length == 2
+                        && parameters[0].ParameterType == typeof(string) && parameters[1].ParameterType == typeof(object[]))
+                    {
+                        callObjectMethod = candidate.MakeGenericMethod(androidJavaObjectType);
+                    }
+                    else if (candidate.Name == "Get" && parameters.Length == 1 && parameters[0].ParameterType == typeof(string))
+                    {
+                        getIntMethod = candidate.MakeGenericMethod(typeof(int));
+                    }
+                }
+            }
+            catch
+            {
+                androidJavaClassType = null;
+                getStaticObjectMethod = null;
+                callObjectMethod = null;
+                getIntMethod = null;
+            }
+        }
+
+        private static bool SystemDark(bool fallback)
+        {
+            EnsureJniMethods();
+            if (androidJavaClassType == null || getStaticObjectMethod == null || callObjectMethod == null || getIntMethod == null)
+                return fallback;
+
+            object player = null, activity = null, resources = null, configuration = null;
+            try
+            {
+                player = Activator.CreateInstance(androidJavaClassType, new object[] { "com.unity3d.player.UnityPlayer" });
+                activity = getStaticObjectMethod.Invoke(player, new object[] { "currentActivity" });
+                if (activity == null) return fallback;
+                resources = callObjectMethod.Invoke(activity, new object[] { "getResources", Array.Empty<object>() });
+                if (resources == null) return fallback;
+                configuration = callObjectMethod.Invoke(resources, new object[] { "getConfiguration", Array.Empty<object>() });
+                if (configuration == null) return fallback;
+                int uiMode = (int)getIntMethod.Invoke(configuration, new object[] { "uiMode" });
                 return (uiMode & 0x30) == 0x20;
             }
             catch
             {
-                return Dark;
+                return fallback;
+            }
+            finally
+            {
+                DisposeQuietly(configuration);
+                DisposeQuietly(resources);
+                DisposeQuietly(activity);
+                DisposeQuietly(player);
             }
         }
 
-        private static object JavaGeneric(object instance, string method, params object[] args)
+        private static void DisposeQuietly(object value)
         {
-            if (instance == null) return null;
-            // AndroidJavaObject 只在 UnityEngine.AndroidJNIModule 里，编译期没有引用，按名字取。
-            Type javaObject = Type.GetType("UnityEngine.AndroidJavaObject, UnityEngine.AndroidJNIModule");
-            if (javaObject == null) return null;
-            Type type = instance.GetType();
-            foreach (var candidate in type.GetMethods())
-            {
-                if (candidate.Name != method || !candidate.IsGenericMethodDefinition) continue;
-                var parameters = candidate.GetParameters();
-                if (parameters.Length != args.Length + 1) continue;
-                if (parameters[0].ParameterType != typeof(string)) continue;
-                try { return candidate.MakeGenericMethod(javaObject).Invoke(instance, args); }
-                catch { }
-            }
-            return null;
+            try { (value as IDisposable)?.Dispose(); }
+            catch { }
         }
     }
 }

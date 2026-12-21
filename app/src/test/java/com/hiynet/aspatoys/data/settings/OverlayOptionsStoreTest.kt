@@ -29,7 +29,7 @@ class OverlayOptionsStoreTest {
 
     @Test fun `saving groups retains newer game position speed and untouched shared fields`() {
         val draft = seed()
-        val current = draft.copy(opacity = .85f, center = .7f, previousSpeed = 4f,
+        val current = draft.copy(opacity = .85f, center = .7f, edge = "right", previousSpeed = 4f,
             width = 1.2f, height = 1.2f, fontScale = 1.3f, idleSeconds = 10f, idleOpacity = .55f)
         remote(current)
         val groups = listOf(OverlayGroup("本地", listOf("CardSkinMod")))

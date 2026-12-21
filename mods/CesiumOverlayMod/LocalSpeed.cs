@@ -13,13 +13,13 @@ namespace CesiumOverlayMod
         private static readonly AbsoluteSpeedScale scale = new AbsoluteSpeedScale(UnityScaleAccess.Read, UnityScaleAccess.Write);
         private static readonly FixedStepBudget fixedStep = new FixedStepBudget(UnityFixedStepAccess.ReadStep, UnityFixedStepAccess.ReadMaximum, UnityFixedStepAccess.WriteStep);
         private static readonly FairyUiTimeScaleBridge ui = new FairyUiTimeScaleBridge();
-        private static readonly IndependentAnimationBridge independent = new IndependentAnimationBridge(UnityAnimationDiscovery.FindType, UnityAnimationDiscovery.Find);
+        private static readonly IndependentAnimationBridge independent = new IndependentAnimationBridge(UnityAnimationDiscovery.FindType, UnityAnimationDiscovery.Find, UnityAnimationDiscovery.FindActive);
         private static double target = 1;
         private static float nextEngineCheck;
         private static bool active, uiFailed, independentFailed, fixedFailed, faulted;
         private static Action<double> delegatedSetter;
         private static ModBase delegatedOwner;
-        private static bool wasFocused = true, waitingForNative;
+        private static bool waitingForNative;
 
         internal static double SelectedSpeed => target;
 
@@ -157,21 +157,6 @@ namespace CesiumOverlayMod
             delegatedOwner = owner;
             delegatedSetter = setter;
             waitingForNative = false;
-            wasFocused = Application.isFocused;
-            if (!wasFocused) setter(1);
-        }
-
-        private static double ReadDelegatedTarget()
-        {
-            if (delegatedOwner == null) return SpeedHack.Speed > 0 ? SpeedHack.Speed : target;
-            foreach (string name in new[] { "speed", "_unityTargetSpeed", "_target" })
-            {
-                var field = delegatedOwner.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic);
-                if (field == null || field.FieldType != typeof(double)) continue;
-                double value = (double)field.GetValue(delegatedOwner);
-                if (!double.IsNaN(value) && !double.IsInfinity(value) && value >= 1 && value <= 100) return value;
-            }
-            return target;
         }
 
         private static void ReleaseLocal()
@@ -186,13 +171,6 @@ namespace CesiumOverlayMod
             if (waitingForNative) { TryUseExistingController(target); return; }
             if (delegatedSetter != null)
             {
-                bool focused = Application.isFocused;
-                if (focused != wasFocused)
-                {
-                    if (!focused) target = ReadDelegatedTarget();
-                    delegatedSetter(focused ? target : 1);
-                    wasFocused = focused;
-                }
                 if (delegatedOwner != null && Time.realtimeSinceStartup >= nextEngineCheck)
                 {
                     nextEngineCheck = Time.realtimeSinceStartup + 1;
@@ -207,7 +185,8 @@ namespace CesiumOverlayMod
                 nextEngineCheck = Time.realtimeSinceStartup + 1;
                 if (TryUseExistingController(target)) return;
             }
-            if (!Application.isFocused) { Restore(); return; }
+            // Keep acceleration active across multi-window / floating-window focus changes.
+            // True background suspension pauses Unity's player loop; explicit game pauses keep timeScale == 0.
             try
             {
                 scale.Synchronize(target);

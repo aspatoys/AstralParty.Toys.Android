@@ -32,7 +32,7 @@ namespace CesiumOverlayMod
                     {
                         current.Config.Set(key, value);
                         current.Config.SaveIfDirty();
-                        if (changed != null && changed.DeclaringType != typeof(ModBase)) instance.OnConfigChanged();
+                        NotifyConfigChanged(current, changed);
                     });
                 if (current.ModId == "SpeedHackMod")
                 {
@@ -257,6 +257,26 @@ namespace CesiumOverlayMod
             }
         }
 
+        private static MethodInfo configInvokeChanged;
+        private static Type configInvokeChangedType;
+
+        private static void NotifyConfigChanged(ModContext current, MethodInfo changed)
+        {
+            if (current.Config != null)
+            {
+                Type cfgType = current.Config.GetType();
+                if (!ReferenceEquals(cfgType, configInvokeChangedType))
+                {
+                    configInvokeChangedType = cfgType;
+                    configInvokeChanged = cfgType.GetMethod("InvokeChanged", BindingFlags.Instance | BindingFlags.NonPublic);
+                }
+                try { configInvokeChanged?.Invoke(current.Config, null); } catch { }
+            }
+            var instance = current.Mod as ModBase;
+            if (instance != null && changed != null && changed.DeclaringType != typeof(ModBase))
+                instance.OnConfigChanged();
+        }
+
         /// <summary>Toggles the mod's master switch, notifying it when it asks to be notified.</summary>
         private static void Toggle(ModContext mod, string key, MethodInfo changed)
         {
@@ -266,8 +286,8 @@ namespace CesiumOverlayMod
                 bool value = !mod.Config.GetBool(key, true);
                 mod.Config.Set(key, value);
                 mod.Config.SaveIfDirty();
+                NotifyConfigChanged(mod, changed);
                 var instance = mod.Mod as ModBase;
-                if (changed != null && changed.DeclaringType != typeof(ModBase)) instance.OnConfigChanged();
                 AndroidApi.ShowNotice(ModCatalog.Name(mod.ModId, instance?.Name) + "：" + (value ? "已开启" : "已关闭"));
             }
             catch (Exception error)

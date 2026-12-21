@@ -206,7 +206,7 @@ val syncLoaderAssets = tasks.register("syncLoaderAssets") {
         }
         // 清单里的版本号是 build.py 写死的常量，只看它会把任意旧二进制放行，
         // 所以再读一遍 DLL，确认它确实出自当前源码。
-        val overlayVersion = "1.0.0"
+        val overlayVersion = "1.2.0"
         val overlayManifest = File(assetsCesium, "mods/CesiumOverlayMod/CesiumOverlayMod.json")
         val declaredVersion = Regex("\"version\"\\s*:\\s*\"([^\"]+)\"")
             .find(overlayManifest.takeIf { it.isFile }?.readText().orEmpty())?.groupValues?.get(1)
@@ -216,8 +216,8 @@ val syncLoaderAssets = tasks.register("syncLoaderAssets") {
         val overlayBytes = File(assetsCesium, "mods/CesiumOverlayMod/CesiumOverlayMod.dll").readBytes()
         val overlayUtf16 = String(overlayBytes, Charsets.UTF_16LE)
         val overlayUtf8 = String(overlayBytes, Charsets.UTF_8)
-        require(overlayUtf16.contains("toys-overlay.txt") && overlayUtf8.contains("PollOptions")) {
-            "内置悬浮窗 DLL 不是 $overlayVersion 源码的产物（缺少 toys-overlay.txt / PollOptions）：$buildModsHint"
+        require(overlayUtf16.contains("toys-overlay.txt") && overlayUtf8.contains("PollOptions") && overlayUtf8.contains("ModConfigLive")) {
+            "内置悬浮窗 DLL 不是 $overlayVersion 源码的产物（缺少 toys-overlay.txt / PollOptions / ModConfigLive）：$buildModsHint"
         }
         val recovery = File(assetsCesium, "recovery/original.bundle")
         require(recovery.isFile) { "缺少离线恢复原包：先运行 python installer/prepare-recovery.py --bundle <原版__data>" }

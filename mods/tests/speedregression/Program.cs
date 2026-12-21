@@ -246,10 +246,14 @@ namespace SpeedRegression
             checks.Near("3x is absolute over a stale 2.5 baseline", 3, Time.timeScale);
             Application.isFocused = false;
             Pump(2);
-            checks.Near("focus loss suspends to 1x, not the stale baseline", 1, Time.timeScale);
+            checks.Near("multi-window focus loss keeps selected 3x active", 3, Time.timeScale);
+            Time.timeScale = 0f;
+            Pump(2);
+            checks.Near("pause while unfocused is still preserved", 0, Time.timeScale);
+            Time.timeScale = 1f;
             Application.isFocused = true;
             Pump(2);
-            checks.Near("focus regain resumes 3x", 3, Time.timeScale);
+            checks.Near("focus regain maintains 3x", 3, Time.timeScale);
             Click(1);
             checks.Near("1x after focus cycle", 1, Time.timeScale);
         }
@@ -490,10 +494,10 @@ namespace SpeedRegression
             checks.Near("delegated 3x", 3, Time.timeScale);
             Application.isFocused = false;
             Pump(3, () => legacy.OnUpdate());
-            checks.Near("focus loss after delegation restores absolute 1x", 1, Time.timeScale);
+            checks.Near("multi-window focus loss after delegation keeps 3x active", 3, Time.timeScale);
             Application.isFocused = true;
             Pump(3, () => legacy.OnUpdate());
-            checks.Near("focus regain after delegation resumes 3x", 3, Time.timeScale);
+            checks.Near("focus regain after delegation keeps 3x", 3, Time.timeScale);
         }
 
         private static void NativeAsync(Checks checks)

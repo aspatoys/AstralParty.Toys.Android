@@ -365,17 +365,19 @@ namespace KeyMappingTests
             Assert.True(kb.GetKeyUp(KeyCode.T), "merge: Up after both expired");
             Assert.False(kb.GetKey(KeyCode.T), "merge: not Held after both expired");
 
-            // 5. Blocked clear: when Application.isFocused=false, state clears
+            // 5. Multi-window focus loss preserves held virtual keys (small-window support)
             fake.ClearPhysical();
             Time.frameCount = 70;
-            kb.Send("test:blocked", "H", true);
+            kb.Send("test:focus", "H", true);
             Time.frameCount = 71;
-            Assert.True(kb.GetKey(KeyCode.H), "pre-block: Held");
+            Assert.True(kb.GetKey(KeyCode.H), "pre-unfocus: Held");
             Application.isFocused = false;
             Time.frameCount = 72;
-            // Tick() calls state.Clear() when Blocked
             kb.Tick();
-            Assert.False(kb.GetKey(KeyCode.H), "Blocked: state cleared, not Held");
+            Assert.True(kb.GetKey(KeyCode.H), "unfocused small-window: held virtual key preserved");
+            kb.Send("test:focus", "H", true); // release even while unfocused
+            Time.frameCount = 73;
+            Assert.False(kb.GetKey(KeyCode.H), "unfocused release works");
             Application.isFocused = true; // restore
 
             // 6. focus GTextInput blocks
@@ -423,12 +425,12 @@ namespace KeyMappingTests
             Time.frameCount = 103;
             Assert.False(kb.GetKey(KeyCode.H), "ubi case: released");
 
-            // 9. Send while Blocked throws
-            Application.isFocused = false;
+            // 9. Send while GTextInput focused throws
+            FairyGUI.GRoot.inst = new FairyGUI.GRoot { focus = new FairyGUI.GTextInput() };
             bool threwBlocked = false;
             try { kb.Send("test:blk", "H", false); } catch (InvalidOperationException) { threwBlocked = true; }
-            Assert.True(threwBlocked, "Send while Blocked throws");
-            Application.isFocused = true;
+            Assert.True(threwBlocked, "Send while GTextInput focused throws");
+            FairyGUI.GRoot.inst = null;
 
             // 10. Uninstall restores only own backend (not someone else's)
             // First, simulate another mod replacing the backend

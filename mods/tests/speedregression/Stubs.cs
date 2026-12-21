@@ -355,7 +355,7 @@ namespace SpeedHackMod
 
     public sealed class IndependentAnimationBridge
     {
-        public IndependentAnimationBridge(Func<string, Type> findType, Func<Type, object[]> find) { }
+        public IndependentAnimationBridge(Func<string, Type> findType, Func<Type, object[]> find, Func<Type, object[]> findActive = null) { }
         public Action<string> Report;
         public Action<object> RegisterUiRoot;
         public void Tick(float now, double speed) { }
@@ -366,6 +366,14 @@ namespace SpeedHackMod
     {
         public static Type FindType(string name) => null;
         public static object[] Find(Type type) => Array.Empty<object>();
+        public static object[] FindActive(Type type) => Array.Empty<object>();
+    }
+
+    internal sealed class VirtualKeyboard
+    {
+        internal static VirtualKeyboard Instance => null;
+        internal bool Holding(string source) => false;
+        internal void Send(string source, string chord, bool hold) { }
     }
 }
 
@@ -381,7 +389,7 @@ namespace CesiumOverlayMod
 
     public sealed class IndependentAnimationBridge
     {
-        public IndependentAnimationBridge(Func<string, Type> findType, Func<Type, object[]> find) { }
+        public IndependentAnimationBridge(Func<string, Type> findType, Func<Type, object[]> find, Func<Type, object[]> findActive = null) { }
         public Action<string> Report;
         public Action<object> RegisterUiRoot;
         public void Tick(float now, double speed) { }
@@ -392,5 +400,13 @@ namespace CesiumOverlayMod
     {
         public static Type FindType(string name) => null;
         public static object[] Find(Type type) => Array.Empty<object>();
+        public static object[] FindActive(Type type) => Array.Empty<object>();
+    }
+
+    internal sealed class VirtualKeyboard
+    {
+        internal static VirtualKeyboard Instance => null;
+        internal bool Holding(string source) => false;
+        internal void Send(string source, string chord, bool hold) { }
     }
 }

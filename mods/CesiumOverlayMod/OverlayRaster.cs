@@ -53,6 +53,8 @@ namespace CesiumOverlayMod
             return pixels;
         }
 
+        private static byte[] solidScratch;
+
         /// <summary>Fills a caller-owned buffer; see the overload above for the layout.</summary>
         internal static void RoundedRect(byte[] pixels, int width, int height, Corner topLeft,
             Corner topRight, Corner bottomLeft, Corner bottomRight, Color32 fill)
@@ -64,7 +66,9 @@ namespace CesiumOverlayMod
             float hx = w * .5f;
             float hy = h * .5f;
 
-            var solid = new byte[w * 4];
+            int rowBytes = w * 4;
+            if (solidScratch == null || solidScratch.Length < rowBytes) solidScratch = new byte[rowBytes];
+            byte[] solid = solidScratch;
             for (int x = 0; x < w; x++)
             {
                 int at = x * 4;

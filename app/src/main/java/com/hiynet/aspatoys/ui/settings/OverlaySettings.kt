@@ -129,7 +129,7 @@ fun OverlaySettings(settings: AppSettings) {
         Text("闲置浓度 ${(value.idleOpacity * 100).toInt()}%")
         Slider(value.idleOpacity, { value = value.copy(idleOpacity = it) }, enabled = !busy, valueRange = 0.15f..1f)
         Text("自定义分组", style = MaterialTheme.typography.titleMedium)
-        Text("保留已有分组数据；新版侧栏固定为六页，分组不会改变导航顺序。")
+        Text("自定义分组会同步到游戏内「模组配置」页，用于按分类展示模组；未分配的模组归入「其他」。")
         value.groups.forEachIndexed { index, group ->
             val groupKey = groupKeys.getOrNull(index) ?: (-1L - index)
             key(groupKey) {

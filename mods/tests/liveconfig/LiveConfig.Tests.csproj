@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <CesiumSdkDll Condition="'$(CesiumSdkDll)' == ''">$(MSBuildThisFileDirectory)../../../app/src/main/assets/cesium/sdk/CesiumLoader.SDK.dll</CesiumSdkDll>
+    <GameRefs Condition="'$(GameRefs)' == ''">$(MSBuildThisFileDirectory)../../../../modding/msvc/refs/game</GameRefs>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="LiveConfigTests.cs" />
+    <Compile Include="../../CesiumLoader.Mobile.API/AndroidApi.cs" />
+    <Compile Include="../../CesiumOverlayMod/ModConfigLive.cs" />
+    <Compile Include="../../CesiumOverlayMod/OverlayLogs.cs" />
+    <Compile Include="../../CesiumOverlayMod/OverlayOptions.cs" />
+    <Compile Include="../../CesiumOverlayMod/OverlayPresentation.cs" />
+    <Compile Include="../../CesiumOverlayMod/OverlayTheme.cs" />
+    <Compile Include="../../CesiumOverlayMod/VirtualKeyState.cs" />
+    <Compile Include="../../CesiumOverlayMod/VirtualKeyboard.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="CesiumLoader.SDK"><HintPath>$(CesiumSdkDll)</HintPath><Private>true</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>$(GameRefs)/UnityEngine.CoreModule.dll</HintPath><Private>true</Private></Reference>
+    <Reference Include="AstralParty.Runtime"><HintPath>$(GameRefs)/AstralParty.Runtime.dll</HintPath><Private>true</Private></Reference>
+  </ItemGroup>
+</Project>

@@ -18,6 +18,8 @@ namespace CesiumOverlayMod
         internal float FontScale = 1f;
         /// <summary>Vertical centre as a fraction of screen height, -1 when never moved.</summary>
         internal float Center = -1f;
+        /// <summary>Docked horizontal edge: "left", "right", or empty when never moved.</summary>
+        internal string Edge = string.Empty;
         /// <summary>Idle seconds before the floating blob fades out; 0 keeps it fully opaque.</summary>
         internal float IdleSeconds = 5f;
         /// <summary>Opacity the idle blob fades to, 0.15 to 1.</summary>
@@ -35,6 +37,12 @@ namespace CesiumOverlayMod
         internal static float Clamp(float value, float low, float high, float fallback)
         { return float.IsNaN(value) || float.IsInfinity(value) ? fallback : Math.Max(low, Math.Min(high, value)); }
         private static string Number(float value) { return value.ToString("0.######", CultureInfo.InvariantCulture); }
+        internal static string NormalizeEdge(string value)
+        {
+            if (string.Equals(value, "left", StringComparison.OrdinalIgnoreCase)) return "left";
+            if (string.Equals(value, "right", StringComparison.OrdinalIgnoreCase)) return "right";
+            return string.Empty;
+        }
         internal string Encode()
         {
             var text = new StringBuilder("version=1\n");
@@ -46,6 +54,8 @@ namespace CesiumOverlayMod
             text.Append("idleOpacity=").Append(Number(IdleOpacity)).Append('\n');
             text.Append("previousSpeed=").Append(Number(PreviousSpeed)).Append('\n');
             if (Center >= 0f) text.Append("center=").Append(Number(Center)).Append('\n');
+            string edge = NormalizeEdge(Edge);
+            if (edge.Length > 0) text.Append("edge=").Append(edge).Append('\n');
             foreach (var group in Groups)
                 text.Append("group=").Append(Convert.ToBase64String(Encoding.UTF8.GetBytes(group.Name)))
                     .Append('|').Append(string.Join(",", group.Mods)).Append('\n');
@@ -74,6 +84,7 @@ namespace CesiumOverlayMod
                 // A negative centre means "never moved"; clamping it to 0 would pin the bar to the top.
                 if (key == "center") value.Center = float.TryParse(data, NumberStyles.Float, CultureInfo.InvariantCulture, out number) && !float.IsNaN(number) && number >= 0f
                     ? Math.Min(1f, number) : -1f;
+                if (key == "edge") value.Edge = NormalizeEdge(data);
                 if (key != "group" || value.Groups.Count >= 8) continue;
                 var parts = data.Split('|');
                 if (parts.Length != 2) throw new FormatException("悬浮窗分组无效");

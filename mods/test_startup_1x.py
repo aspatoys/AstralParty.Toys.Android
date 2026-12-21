@@ -32,7 +32,6 @@ sources = [
     root / 'CesiumOverlayMod/FixedStepBudget.cs',
     root / 'CesiumOverlayMod/BuiltinActions.cs',
     root / 'CesiumOverlayMod/OverlayPresentation.cs',
-    root / 'CesiumOverlayMod/HudVisibility.cs',
     root / 'CesiumOverlayMod/LocalSpeed.cs',
     root / 'CesiumOverlayMod/SpeedPanel.cs',
     root / 'CesiumOverlayMod/DockState.cs',

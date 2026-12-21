@@ -45,7 +45,18 @@ namespace CesiumAndroid
     public static class AndroidApi
     {
         // Adapted for the Shizuku/root installer: the official game's own writable directory.
-        public static string Root { get { return Environment.GetEnvironmentVariable("CESIUM_LOADER_DIR") ?? Path.Combine(Application.persistentDataPath, "CesiumLoader"); } }
+        public static string Root
+        {
+            get
+            {
+                string env = Environment.GetEnvironmentVariable("CESIUM_LOADER_DIR");
+                if (!string.IsNullOrEmpty(env)) return env;
+                return Path.Combine(RawPersistentDataPath(), "CesiumLoader");
+            }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static string RawPersistentDataPath() { return Application.persistentDataPath; }
 
         private static readonly List<ActionItem> _actions = new List<ActionItem>();
         private static readonly List<ShortcutItem> _shortcuts = new List<ShortcutItem>();
@@ -317,12 +328,29 @@ namespace CesiumAndroid
             Environment.SetEnvironmentVariable("CESIUM_AUDIO_DIR", Path.Combine(Root, "audio"));
         }
 
+        private const int MaxLogChars = 512 * 1024;
+        private const int TrimLogChars = 256 * 1024;
+        private static int _logWrites;
+
         public static void Log(string message)
         {
             try
             {
                 Directory.CreateDirectory(Root);
-                File.AppendAllText(LogPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + message + "\n");
+                string path = LogPath;
+                if ((_logWrites++ & 63) == 0 && File.Exists(path))
+                {
+                    string existing = File.ReadAllText(path);
+                    if (existing.Length > MaxLogChars)
+                    {
+                        int cut = existing.IndexOf('\n', existing.Length - TrimLogChars);
+                        string trimmed = cut >= 0 && cut + 1 < existing.Length
+                            ? existing.Substring(cut + 1)
+                            : existing.Substring(existing.Length - TrimLogChars);
+                        File.WriteAllText(path, trimmed);
+                    }
+                }
+                File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + message + "\n");
             }
             catch { }
         }

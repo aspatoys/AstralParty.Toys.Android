@@ -31,17 +31,17 @@ namespace CesiumOverlayMod
         }
         internal bool Installed { get { return ReferenceEquals(InputService.Backend, this); } }
         /// <summary>
-        /// True while the game can accept synthetic keys: the window has focus and no text
-        /// field is capturing input.
+        /// True while the game can accept synthetic keys: no text field is capturing input.
         /// <para>
-        /// [UiService.ShouldBlockGameInput] is deliberately NOT part of this. It turns true
-        /// whenever the overlay itself is on screen, which is precisely when the key-mapping
-        /// buttons are pressed — including it made every mapping a silent no-op.
+        /// [Application.isFocused] is deliberately NOT required so multi-window / small-window
+        /// focus changes do not drop latched shortcuts (e.g. HideHud, CharacterTransparency).
+        /// [UiService.ShouldBlockGameInput] is also excluded because it is true whenever the
+        /// overlay itself is visible.
         /// </para>
         /// </summary>
         private static bool AcceptsKeys
         {
-            get { return Application.isFocused && !(GRoot.inst != null && GRoot.inst.focus is GTextInput); }
+            get { return !(GRoot.inst != null && GRoot.inst.focus is GTextInput); }
         }
         internal void Tick()
         {
@@ -53,7 +53,7 @@ namespace CesiumOverlayMod
         internal void Send(string source, string chord, bool hold)
         {
             if (!Installed) throw new InvalidOperationException("输入后端已被其他模组替换，请重启游戏。");
-            if (!AcceptsKeys) throw new InvalidOperationException("请结束文字输入或回到游戏画面后再使用映射。");
+            if (!AcceptsKeys) throw new InvalidOperationException("请先结束文字输入后再使用映射。");
             int[] keys;
             if (!TryParse(chord, out keys)) throw new InvalidOperationException("键名无效，例如 H、F3 或 LeftAlt+H；None 表示不绑定。");
             if (hold && state.HasSource(source)) state.Release(source, Time.frameCount);

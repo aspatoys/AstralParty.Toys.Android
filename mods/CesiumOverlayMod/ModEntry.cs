@@ -13,7 +13,7 @@ using FairyGUI;
 using FairyGUI.Utils;
 using UnityEngine;
 
-[assembly: ModManifest("Cesium Android FloatingWindow", "1.1.0", "TenkinMori/囚鱼玖", "为CesiumLoader安卓端定制的悬浮窗口", Permissions = ModPermission.ReadGameState | ModPermission.UI | ModPermission.FileWrite | ModPermission.SpeedHack)]
+[assembly: ModManifest("Cesium Android FloatingWindow", "1.2.0", "TenkinMori/囚鱼玖", "为CesiumLoader安卓端定制的悬浮窗口", Permissions = ModPermission.ReadGameState | ModPermission.UI | ModPermission.FileWrite | ModPermission.SpeedHack)]
 namespace CesiumOverlayMod
 {
     public static class ModEntry
@@ -25,10 +25,11 @@ namespace CesiumOverlayMod
     {
         private enum ShellMode { Idle, Drag, Expanded, Busy }
 
-        private GComponent root, blob, panel, body, backdrop, navRoot, panelHead;
+        private GComponent root, blob, panel, body, backdrop, navRoot, panelHead, speedBadge;
         private OverlaySkin blobSkin, panelSkin;
         private GLoader logo, panelIcon;
-        private GTextField panelTitle, notice;
+        private GTextField panelTitle, notice, speedBadgeText;
+        private GGraph speedBadgeBg;
         private GComponent[] navItems;
         private GGraph[] navPills;
         private GLoader[] navIcons;
@@ -57,6 +58,12 @@ namespace CesiumOverlayMod
         private float blobAlpha = 1f;
         /// <summary>Last time the user touched or expanded the shell, driving the idle fade.</summary>
         private float lastTouched;
+        /// <summary>Dirty flag so resting idle frames skip full ApplyLayout work.</summary>
+        private bool layoutDirty = true;
+        private double lastBadgeSpeed = -1;
+        private List<string> cachedModIds;
+        private int cachedModIdsSig = -1;
+        private float cachedModIdsAt = -10f;
 
         /// <summary>How long a notice stays on screen after the last change, in seconds.</summary>
         private const float NoticeSeconds = 4f;
@@ -72,7 +79,7 @@ namespace CesiumOverlayMod
         private bool Compact => Mathf.Min(width, height) <= 1200f;
 
         public override string Name => "Cesium Android FloatingWindow";
-        public override string Version => "1.1.0";
+        public override string Version => "1.2.0";
 
         public override void OnLoad() { SpeedPanel.BeginSession(); }
 
@@ -83,10 +90,26 @@ namespace CesiumOverlayMod
             AndroidApi.RegisterMod("CesiumOverlayMod", "工具箱信息");
         }
 
+        private List<string> CachedModIds()
+        {
+            int sig = unchecked(ModRegistry.Count * 397 ^ AndroidApi.Actions.Count);
+            float now = Time.realtimeSinceStartup;
+            if (cachedModIds == null || sig != cachedModIdsSig || now - cachedModIdsAt >= 5f)
+            {
+                cachedModIds = AndroidApi.GetModIds();
+                cachedModIdsSig = sig;
+                cachedModIdsAt = now;
+            }
+            return cachedModIds;
+        }
+
+        private void MarkLayoutDirty() { layoutDirty = true; }
+
         public override void OnUpdate()
         {
             VirtualKeyboard.Instance?.Tick();
             float now = Time.realtimeSinceStartup;
+            ModConfigLive.TickPendingSaves(now);
 
             TickNotice(now);
 
@@ -96,46 +119,62 @@ namespace CesiumOverlayMod
                 bool changed = PollOptions();
                 if (OverlayTheme.Poll()) { changed = true; }
                 BuiltinActions.Refresh();
+                cachedModIds = AndroidApi.GetModIds();
+                cachedModIdsSig = unchecked(ModRegistry.Count * 397 ^ AndroidApi.Actions.Count);
+                cachedModIdsAt = now;
                 if (root == null || root.isDisposed || root.parent != GRoot.inst
                     || width != GRoot.inst.width || height != GRoot.inst.height)
                 {
-                    // Swapping the whole tree while a finger is down destroys the button under it,
-                    // so the tap never completes. Retry shortly after the finger lifts instead.
-                    if (FingerDown) nextBuild = now + .1f;
+                    if (FingerDown || IsEditingText) nextBuild = now + .1f;
                     else Build();
                 }
                 else if (changed)
                 {
-                    // Settings and theme changes never alter the geometry, so repainting the panel
-                    // is enough. Rebuilding the whole tree made every label visibly jump.
                     PaintChrome();
-                    contentKey = null;
-                    Render();
+                    MarkLayoutDirty();
+                    if (!IsEditingText)
+                    {
+                        contentKey = null;
+                        Render();
+                    }
                 }
             }
 
-            motion.Update(now);
+            bool animating = !motion.Idle;
+            if (animating)
+            {
+                motion.Update(now);
+                layoutDirty = true;
+            }
             TickLongPress();
-            ApplyLayout();
 
-            // Deferred work keeps the tree alive until the finger that asked for it lifts.
-            // Rebuilding from inside a click handler destroyed the very button being dispatched
-            // and froze the panel for a frame or two, so page controls only raise a flag now.
+            if (Math.Abs(LocalSpeed.SelectedSpeed - lastBadgeSpeed) > .001)
+                layoutDirty = true;
+
+            if (layoutDirty || mode != ShellMode.Idle || NeedsIdleFadeTick(now))
+                ApplyLayout();
+
             if (renderPending && !FingerDown)
             {
                 renderPending = false;
                 Render();
             }
 
-            // Poll while the shell is open at all, not just on a detail page: page rows carry live
-            // state (a shortcut that latched, a mod switched on elsewhere), and without this the
-            // row kept its old colours until the user navigated away and back. Render() diffs a
-            // content key first, so an unchanged page costs one string comparison.
-            if (mode == ShellMode.Expanded && now >= nextRefresh)
+            if (mode == ShellMode.Expanded && !IsEditingText && now >= nextRefresh)
             {
                 nextRefresh = now + .25f;
                 Render();
             }
+        }
+
+        private bool NeedsIdleFadeTick(float now)
+        {
+            if (mode != ShellMode.Idle) return false;
+            float idleWait = Options.IdleSeconds;
+            float idleAlpha = Mathf.Clamp(Options.IdleOpacity, .15f, 1f);
+            bool asleep = idleWait > 0f && now - lastTouched >= idleWait;
+            float wanted = asleep ? idleAlpha : 1f;
+            return Mathf.Abs(blobAlpha - wanted) > .001f;
         }
 
         public override void OnLateUpdate() { LocalSpeed.Tick(); }
@@ -147,6 +186,16 @@ namespace CesiumOverlayMod
             {
                 try { return Stage.inst != null && Stage.inst.touchCount > 0; }
                 catch (Exception) { return false; }
+            }
+        }
+
+        private bool IsEditingText
+        {
+            get
+            {
+                if (!string.IsNullOrEmpty(editingFieldKey)) return true;
+                try { return GRoot.inst != null && GRoot.inst.focus is GTextInput; }
+                catch { return false; }
             }
         }
 
@@ -170,13 +219,14 @@ namespace CesiumOverlayMod
 
         public override void OnUnload()
         {
+            ModConfigLive.TickPendingSaves(0f, force: true);
             VirtualKeyboard.Uninstall();
             LocalSpeed.Restore();
-            HudVisibility.Restore();
             motion.Clear();
-            if (root != null && !root.isDisposed) root.Dispose();
             blobSkin?.Dispose(); blobSkin = null;
             panelSkin?.Dispose(); panelSkin = null;
+            if (root != null && !root.isDisposed) root.Dispose();
+            root = null;
             foreach (var texture in textures.Values) texture.Dispose();
             textures.Clear();
         }
@@ -194,31 +244,32 @@ namespace CesiumOverlayMod
             PAD = Px(16); LOGO_B = Px(56); GAP1 = Px(18); NAV = Px(56); NAV_GAP = Px(8);
             Wbar = Mathf.Max(S, Px(96));
             PGAP = Px(10);
-            // Set before Hbar is clamped below: the clamp used last frame's margin, which let the
-            // bar overflow the screen edge for one build.
             MARGIN = Px(12);
-            // One row per page plus the logo/padding; six entries need visibly more room than four.
             Hbar = PAD + LOGO_B + GAP1 + OverlayPresentation.Pages.Length * NAV
                 + (OverlayPresentation.Pages.Length - 1) * NAV_GAP + PAD;
-            // Tablet has spare height, so the bar keeps some slack instead of hugging the content.
             if (!Compact) Hbar += Px(72);
             Hbar = Mathf.Min(Hbar, height - 2 * MARGIN);
             Rbar = Px(28);
             Wpanel = Mathf.Min(Px(400), width - Wbar - Px(36));
 
-            // Remembered position wins over the default, so the second open lands where the user
-            // left it; the window is rebuilt on every resolution/theme change and must not drift.
+            if (!hadState)
+            {
+                string savedEdge = OverlayOptions.NormalizeEdge(Options.Edge);
+                if (savedEdge.Length > 0) edge = savedEdge;
+            }
+
             float keepCY = hadState ? vCY
                 : Options.Center >= 0f ? Mathf.Clamp(Options.Center, 0f, 1f) * height
                 : height * .18f;
             bool hadExpanded = hadState && (mode == ShellMode.Expanded || mode == ShellMode.Busy);
 
             motion.Clear();
+            // Dispose GPU textures owned by previous skins before tearing down the FairyGUI tree.
+            // Icon textures in [textures] are static and intentionally reused across rebuilds.
+            blobSkin?.Dispose(); blobSkin = null;
+            panelSkin?.Dispose(); panelSkin = null;
             if (!fresh) { root.Dispose(); }
-            // Disposing the root takes the page body with it; clear the handle so Render() never
-            // touches a disposed component (FairyGUI throws from inside set_visible on one).
             body = null;
-            textures.Clear();
 
             root = new GComponent { name = "CesiumAndroid_RepositoryOverlay", sortingOrder = 32740, opaque = false };
             root.SetSize(width, height);
@@ -239,14 +290,23 @@ namespace CesiumOverlayMod
             blob = new GComponent { name = "CesiumAndroid_Avatar", opaque = true };
             root.AddChild(blob);
 
-            // Anti-aliased rounded rectangle: one seamless CPU-baked texture, re-baked only when
-            // the box outgrows it by 15% and once more at native resolution when it comes to rest.
             blobSkin = new OverlaySkin(blob, "overlay.blob.skin");
 
             logo = new GLoader { name = "overlay.logo", touchable = false, fill = FillType.ScaleFree };
             var logoTex = Texture("logo", "overlay.png");
             if (logoTex != null) logo.texture = logoTex; else logo.url = null;
             blob.AddChild(logo);
+
+            speedBadge = new GComponent { name = "overlay.speedBadge", touchable = false, visible = false };
+            speedBadgeBg = new GGraph { touchable = false };
+            speedBadge.AddChild(speedBadgeBg);
+            speedBadgeText = new GTextField
+            {
+                touchable = false, autoSize = AutoSizeType.Shrink,
+                verticalAlign = VertAlignType.Middle, align = AlignType.Center,
+            };
+            speedBadge.AddChild(speedBadgeText);
+            blob.AddChild(speedBadge);
 
             navRoot = new GComponent { name = "overlay.nav", opaque = false };
             blob.AddChild(navRoot);
@@ -255,8 +315,6 @@ namespace CesiumOverlayMod
             navIcons = new GLoader[OverlayPresentation.Pages.Length];
             int pages = OverlayPresentation.Pages.Length;
             float navBlock = pages * NAV + (pages - 1) * NAV_GAP;
-            // Centre the stack in whatever height the bar ended up with; on phones the logo above it
-            // wins the space, on tablets the extra slack is split evenly.
             float navTop = Mathf.Max(PAD + LOGO_B + GAP1, (Hbar - navBlock) / 2f);
             for (int i = 0; i < pages; i++)
             {
@@ -295,12 +353,9 @@ namespace CesiumOverlayMod
             contentKey = null;
             openMod = null;
             openModPage = -1;
+            ClearInlineEditor();
 
-            if (hadState && hadExpanded && edge == "right")
-            {
-                vW = Wbar; vH = Hbar;
-            }
-            else if (hadState && hadExpanded)
+            if (hadState && hadExpanded)
             {
                 vW = Wbar; vH = Hbar;
             }
@@ -319,7 +374,10 @@ namespace CesiumOverlayMod
             backdropAlpha = vW == S ? 0f : 1f;
             mode = vW == S ? ShellMode.Idle : ShellMode.Expanded;
             ApplyCorners(vW == S ? R : Rbar, true);
+            lastBadgeSpeed = -1;
+            layoutDirty = true;
             PaintChrome();
+            ApplyLayout();
             Render();
         }
 
@@ -331,11 +389,12 @@ namespace CesiumOverlayMod
             float bl = docked && left ? 0f : target;
             float tr = docked && !left ? 0f : target;
             float br = docked && !left ? 0f : target;
-            if (instant) { rTL = tl; rTR = tr; rBL = bl; rBR = br; return; }
+            if (instant) { rTL = tl; rTR = tr; rBL = bl; rBR = br; layoutDirty = true; return; }
             motion.To(rTL, tl, .18f, OverlayEase.SineInOut, k => rTL = k);
             motion.To(rTR, tr, .18f, OverlayEase.SineInOut, k => rTR = k);
             motion.To(rBL, bl, .18f, OverlayEase.SineInOut, k => rBL = k);
             motion.To(rBR, br, .18f, OverlayEase.SineInOut, k => rBR = k);
+            layoutDirty = true;
         }
 
         private void ApplyLayout()
@@ -353,19 +412,14 @@ namespace CesiumOverlayMod
             backdrop.touchable = backdropAlpha > .01f;
 
             blob.SetXY(vX, y);
-            // The blob starts life as a zero-sized component; without an explicit size FairyGUI
-            // never hit-tests it, so taps fell through to the backdrop and nothing expanded.
             blob.SetSize(Mathf.Max(1f, vW), Mathf.Max(1f, vH));
             blob.SetScale(scale, scale);
-            // The idle blob dims itself after a few quiet seconds so it stops covering the board.
-            // Tapping it, dragging it or expanding the bar wakes it back up immediately.
             float idleWait = Options.IdleSeconds;
             float idleAlpha = Mathf.Clamp(Options.IdleOpacity, .15f, 1f);
             bool asleep = mode == ShellMode.Idle && idleWait > 0f
                 && Time.realtimeSinceStartup - lastTouched >= idleWait;
             float wanted = asleep ? idleAlpha : 1f;
             blobAlpha = Mathf.MoveTowards(blobAlpha, wanted, Time.unscaledDeltaTime * 2.6f);
-            // Keep a sliver of alpha: a fully transparent GObject stops receiving touches.
             blob.alpha = Mathf.Max(.02f, blobAlpha);
             PaintSurface(blobSkin, Mathf.Max(1f, vW), Mathf.Max(1f, vH),
                 rTL, rTR, rBL, rBR, OverlayTheme.SurfaceContainerHigh);
@@ -373,44 +427,82 @@ namespace CesiumOverlayMod
             logo.SetSize(logoSize, logoSize);
             logo.SetXY(logoCX - logoSize / 2f, logoCY - logoSize / 2f);
 
+            UpdateSpeedBadge();
+
             navRoot.alpha = navAlpha;
             navRoot.visible = navAlpha > .01f;
-            for (int i = 0; i < navItems.Length; i++)
+            if (navRoot.visible)
             {
-                if (navItems[i] == null) continue;
-                navItems[i].touchable = navAlpha > .5f;
-                bool selected = i == page;
-                navPills[i].visible = selected;
-                navIcons[i].color = selected ? OverlayTheme.OnPrimaryContainer : OverlayTheme.OnSurfaceVariant;
+                Color selectedColor = OverlayTheme.OnPrimaryContainer;
+                Color normalColor = OverlayTheme.OnSurfaceVariant;
+                for (int i = 0; i < navItems.Length; i++)
+                {
+                    if (navItems[i] == null) continue;
+                    navItems[i].touchable = navAlpha > .5f;
+                    bool selected = i == page;
+                    navPills[i].visible = selected;
+                    navIcons[i].color = selected ? selectedColor : normalColor;
+                }
             }
 
+            bool panelVisible = panelAlpha > .01f;
             panel.alpha = panelAlpha * Options.Opacity;
-            panel.visible = panelAlpha > .01f;
+            panel.visible = panelVisible;
             panel.touchable = panelAlpha > .5f;
-            panel.SetSize(panelW, panelH);
-            panel.SetXY(panelX + (1f - panelAlpha) * Px(24) * (edge == "left" ? 1 : -1), y);
-            float panelRadius = Px(24);
-            PaintSurface(panelSkin, Mathf.Max(1f, panelW), Mathf.Max(1f, panelH),
-                panelRadius, panelRadius, panelRadius, panelRadius, OverlayTheme.SurfaceContainer);
+            if (panelVisible)
+            {
+                panel.SetSize(panelW, panelH);
+                panel.SetXY(panelX + (1f - panelAlpha) * Px(24) * (edge == "left" ? 1 : -1), y);
+                float panelRadius = Px(24);
+                PaintSurface(panelSkin, Mathf.Max(1f, panelW), Mathf.Max(1f, panelH),
+                    panelRadius, panelRadius, panelRadius, panelRadius, OverlayTheme.SurfaceContainer);
 
-            panelHead.SetSize(panelW, Px(56));
-            panelHead.SetXY(0, 0);
+                panelHead.SetSize(panelW, Px(56));
+                panelHead.SetXY(0, 0);
 
-            notice.SetXY(Px(20), panelH - Px(34));
-            notice.SetSize(Mathf.Max(1, panelW - Px(40)), Px(26));
-            // The text itself is owned by TickNotice so stale messages can expire.
+                notice.SetXY(Px(20), panelH - Px(34));
+                notice.SetSize(Mathf.Max(1, panelW - Px(40)), Px(26));
 
-            if (body != null) body.SetXY(Px(16), Px(64));
+                if (body != null && !body.isDisposed) body.SetXY(Px(16), Px(64));
+            }
+
+            if (mode == ShellMode.Idle && motion.Idle && Mathf.Abs(blobAlpha - wanted) <= .001f)
+                layoutDirty = false;
         }
 
-        /// <summary>
-        /// Paints one rounded surface through its skin: a flat fill, no stroke.
-        ///
-        /// A baked outline became thick and blurry once it was resampled, and the user asked for
-        /// no border at all, so elevation is carried purely by the tonal surface colour. The skin
-        /// bakes one seamless texture at roughly the drawn size, so this call is cheap enough to
-        /// run on every frame of an animation; the settled flag merely asks for the exact bake.
-        /// </summary>
+        private void UpdateSpeedBadge()
+        {
+            if (speedBadge == null || speedBadge.isDisposed) return;
+            double speed = LocalSpeed.SelectedSpeed;
+            bool show = mode == ShellMode.Idle && speed > 1.0001;
+            speedBadge.visible = show;
+            if (!show)
+            {
+                lastBadgeSpeed = speed;
+                return;
+            }
+            float bw = Mathf.Max(Px(28), S * .56f);
+            float bh = Mathf.Max(Px(16), S * .30f);
+            float bx = edge == "left" ? Mathf.Max(0f, vW - bw - Px(2)) : Px(2);
+            float by = Mathf.Max(0f, vH - bh - Px(2));
+            speedBadge.SetSize(bw, bh);
+            speedBadge.SetXY(bx, by);
+
+            if (Math.Abs(speed - lastBadgeSpeed) > .001 || layoutDirty)
+            {
+                float radius = bh * .5f;
+                speedBadgeBg.DrawRoundRect(bw, bh, OverlayTheme.SpeedPrimary, new[] { radius, radius, radius, radius });
+                speedBadgeText.SetSize(bw, bh);
+                speedBadgeText.SetXY(0f, 0f);
+                var fmt = speedBadgeText.textFormat;
+                fmt.size = Mathf.Max(8, Mathf.RoundToInt(bh * .68f));
+                fmt.color = OverlayTheme.SpeedPrimaryText;
+                speedBadgeText.textFormat = fmt;
+                speedBadgeText.text = speed.ToString("0.#", CultureInfo.InvariantCulture) + "x";
+                lastBadgeSpeed = speed;
+            }
+        }
+
         private void PaintSurface(OverlaySkin skin, float w, float h, float tl, float tr, float bl, float br, Color fill)
         {
             if (skin == null) return;
@@ -421,6 +513,13 @@ namespace CesiumOverlayMod
         private void PaintChrome()
         {
             if (panelHead == null) return;
+            if (navPills != null)
+            {
+                Color pillColor = OverlayTheme.PrimaryContainer;
+                for (int i = 0; i < navPills.Length; i++)
+                    if (navPills[i] != null && !navPills[i].isDisposed)
+                        navPills[i].DrawRoundRect(NAV, NAV, pillColor, new[] { NAV / 2f, NAV / 2f, NAV / 2f, NAV / 2f });
+            }
             if (panelIcon == null || panelIcon.isDisposed)
             {
                 panelIcon = new GLoader { touchable = false, fill = FillType.ScaleFree };
@@ -456,6 +555,8 @@ namespace CesiumOverlayMod
             panelTitle.text = OverlayPresentation.Pages[Mathf.Clamp(page, 0, OverlayPresentation.Pages.Length - 1)].Title;
             panelTitle.SetXY(Px(52), Px(10));
             panelTitle.SetSize(Px(200), Px(36));
+            lastBadgeSpeed = -1;
+            MarkLayoutDirty();
         }
 
         // ---- interaction ---------------------------------------------------------------
@@ -474,6 +575,7 @@ namespace CesiumOverlayMod
                 dragStart = GRoot.inst.GlobalToLocal(context.inputEvent.position);
                 dragOrigin = new Vector2(vX, vCY - vH / 2f);
                 dragging = false;
+                MarkLayoutDirty();
                 context.CaptureTouch();
             });
 
@@ -496,6 +598,7 @@ namespace CesiumOverlayMod
                 }
                 vX = Mathf.Clamp(dragOrigin.x + dx, 0f, Mathf.Max(0f, width - vW));
                 vCY = Mathf.Clamp(dragOrigin.y + dy + vH / 2f, MARGIN + vH / 2f, Mathf.Max(MARGIN + vH / 2f, height - MARGIN - vH / 2f));
+                MarkLayoutDirty();
                 context.StopPropagation();
             });
 
@@ -512,19 +615,20 @@ namespace CesiumOverlayMod
         private void EndDrag()
         {
             mode = ShellMode.Busy;
+            MarkLayoutDirty();
             motion.To(scale, 1f, .16f, OverlayEase.CubicOut, k => scale = k);
             motion.To(lift, 0f, .16f, OverlayEase.CubicOut, k => lift = k);
             edge = vX + vW / 2f < width / 2f ? "left" : "right";
             float targetX = edge == "left" ? 0f : width - vW;
             docked = false;
             ApplyCorners(R, false);
-            // The idle blob may sit anywhere; only the expanded bar is pinned to one row on phones.
             motion.To(vX, targetX, .24f, OverlayEase.QuartOut, k => vX = k, 0f, () =>
             {
                 mode = ShellMode.Idle;
                 docked = true;
+                lastBadgeSpeed = -1;
                 ApplyCorners(R, false);
-                SaveCenter(vCY);
+                SaveDockPosition(vCY, edge);
             });
         }
 
@@ -533,14 +637,9 @@ namespace CesiumOverlayMod
             if (mode != ShellMode.Idle) return;
             mode = ShellMode.Busy;
             lastTouched = Time.realtimeSinceStartup;
-            // The bar is taller than the blob on every screen, so it has to move to make room.
-            // Remember the row the user pressed and centre the bar instead: centring on tablets too
-            // keeps the remember/restore pair symmetrical, and the blob returns to [restoreCY] on
-            // collapse, which is the row it was opened from.
+            MarkLayoutDirty();
             restoreCY = vCY;
             float cyTarget = height / 2f;
-            // Long, decelerating moves read as one continuous stretch instead of three separate
-            // properties arriving at different times; the height trails the width on purpose.
             motion.To(vW, Wbar, .34f, OverlayEase.QuartOut, k => { vW = k; vX = edge == "left" ? 0f : width - k; });
             motion.To(vH, Hbar, .40f, OverlayEase.QuartOut, k => vH = k);
             motion.To(vCY, cyTarget, .40f, OverlayEase.QuartOut, k => vCY = k);
@@ -559,11 +658,11 @@ namespace CesiumOverlayMod
         private void Collapse()
         {
             if (mode != ShellMode.Expanded && mode != ShellMode.Busy) return;
+            ModConfigLive.TickPendingSaves(0f, force: true);
+            ClearInlineEditor();
             mode = ShellMode.Busy;
             openMod = null; openModPage = -1;
-            // Expand() centres the bar, so collapsing has to undo that move or the blob ends up
-            // somewhere the user never put it. Restore the remembered row (a rebuild can start from
-            // the expanded state, in which case [restoreCY] is unset and the current row is used).
+            MarkLayoutDirty();
             float cyTarget = Mathf.Clamp(restoreCY > 0f ? restoreCY : vCY,
                 MARGIN + S / 2f, Mathf.Max(MARGIN + S / 2f, height - MARGIN - S / 2f));
             motion.To(panelAlpha, 0f, .12f, OverlayEase.CubicIn, k => panelAlpha = k);
@@ -577,10 +676,7 @@ namespace CesiumOverlayMod
             motion.To(logoCX, S / 2f, .26f, OverlayEase.CubicIn, k => logoCX = k);
             motion.To(logoCY, S / 2f, .26f, OverlayEase.CubicIn, k => logoCY = k, 0f, () =>
             {
-                // Collapsing counts as a fresh interaction, otherwise the blob would dim mid-animation.
                 lastTouched = Time.realtimeSinceStartup;
-                // Collapsing only puts the shell away; the page the user was on has to survive,
-                // otherwise every reopen drops them back on 功能 page.
                 if (mode == ShellMode.Busy) { mode = ShellMode.Idle; PaintChrome(); }
             });
         }
@@ -588,12 +684,12 @@ namespace CesiumOverlayMod
         private void SelectPage(int index)
         {
             if (page == index && openModPage < 0) return;
+            ModConfigLive.TickPendingSaves(0f, force: true);
+            ClearInlineEditor();
             page = index;
             openMod = null; openModPage = -1;
             AndroidApi.ShowNotice(string.Empty);
             PaintChrome();
-            // The old page used to dip to 55% opacity and back, which read as the whole panel
-            // shivering on every tab change. The body is rebuilt anyway, so just swap it.
             contentKey = null;
             Render();
         }
@@ -609,7 +705,6 @@ namespace CesiumOverlayMod
                 string path = AndroidApi.GetLoaderPath("mods", "CesiumOverlayMod", relative.Replace('/', Path.DirectorySeparatorChar));
                 if (!File.Exists(path)) return null;
                 if (!PngDecoder.TryDecode(File.ReadAllBytes(path), out int w, out int h, out byte[] rgba)) return null;
-                // Unity uploads raw texture data bottom-up; the source PNG is top-down.
                 var flipped = new byte[rgba.Length];
                 int stride = w * 4;
                 for (int y = 0; y < h; y++)
@@ -672,9 +767,6 @@ namespace CesiumOverlayMod
         internal OverlayScrollView(float w, float h)
         {
             SetSize(w, h);
-            // Opaque makes the whole viewport hit-testable, so a drag that starts on empty space
-            // between rows still reaches the scroll pane. Without it only the rows themselves
-            // could start a scroll, which is why the list felt stuck unless you grabbed a button.
             opaque = true;
             byte[] data = { (byte)ScrollType.Vertical, (byte)ScrollBarDisplayType.Hidden,
                 0, 0, 0, 0x90, 0, 0xff, 0xfe, 0xff, 0xfe, 0xff, 0xfe, 0xff, 0xfe };

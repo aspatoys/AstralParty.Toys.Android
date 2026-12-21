@@ -218,4 +218,19 @@ class OverlayOptionsTest {
         assertEquals(1f, high.idleOpacity, 1e-4f)
         assertEquals(10f, high.previousSpeed, 1e-4f)
     }
+
+    // ─── Docked edge round-trip ──────────────────────────────────────────────
+
+    @Test fun `docked edge round trips and omits when unset`() {
+        val unset = OverlayOptions().encode()
+        assertFalse("unset edge must not be written", unset.contains("edge="))
+        assertEquals("", OverlayOptions.decode(unset).edge)
+
+        val right = OverlayOptions(edge = "RIGHT").encode()
+        assertTrue(right.contains("edge=right"))
+        assertEquals("right", OverlayOptions.decode(right).edge)
+
+        val invalid = OverlayOptions(edge = "top").normalized()
+        assertEquals("", invalid.edge)
+    }
 }

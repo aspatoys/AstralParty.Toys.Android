@@ -107,7 +107,7 @@ icons.mkdir(parents=True, exist_ok=True)
 for icon in (ROOT / 'CesiumOverlayMod/icons').glob('*.png'):
     shutil.copy2(icon, icons / icon.name)
 (target / 'CesiumOverlayMod.json').write_text(json.dumps({
-    'id': 'CesiumOverlayMod', 'name': 'Cesium Android FloatingWindow', 'version': '1.0.0',
+    'id': 'CesiumOverlayMod', 'name': 'Cesium Android FloatingWindow', 'version': '1.2.0',
     'author': 'TenkinMori/囚鱼玖',
     'description': '为CesiumLoader安卓端定制的悬浮窗口',
     'sdkVersion': '2.8.6', 'permissions': 141, 'platforms': ['android'],

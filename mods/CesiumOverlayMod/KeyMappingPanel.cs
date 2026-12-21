@@ -25,8 +25,12 @@ namespace CesiumOverlayMod
             var result = new List<KeyBinding>();
             var mod = ModRegistry.Get(id);
             if (mod == null || !CanMap(id)) return result;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             Action<string, string, string> add = (field, label, fallback) =>
+            {
+                seen.Add(field);
                 result.Add(new KeyBinding(field, label, mod.Config.GetString(field, fallback)));
+            };
             switch (id)
             {
                 case "HideHudMod": add("toggleKey", "隐藏 / 恢复 HUD", "BackQuote"); break;
@@ -44,7 +48,29 @@ namespace CesiumOverlayMod
                 // Input.GetKeyDown(289) inside the assembly, i.e. KeyCode.F8.
                 case "TownTrainer": add("panelKey", "小镇修改器面板", "F8"); break;
             }
+            // Auto-discover any *Key string fields from ModConfig so workshop mods work out of the box.
+            if (mod.Config != null)
+            {
+                foreach (var pair in mod.Config.All)
+                {
+                    if (seen.Contains(pair.Key) || !ModConfigLive.IsKeyField(pair.Key)) continue;
+                    string chord = pair.Value as string;
+                    if (string.IsNullOrWhiteSpace(chord)) continue;
+                    string comment = ModConfigLive.GetComment(mod.Config, pair.Key);
+                    string label = !string.IsNullOrEmpty(comment) ? ShortenLabel(comment, 18) : pair.Key;
+                    seen.Add(pair.Key);
+                    result.Add(new KeyBinding(pair.Key, label, chord));
+                }
+            }
             return result;
+        }
+
+        private static string ShortenLabel(string text, int maxChars)
+        {
+            if (string.IsNullOrEmpty(text)) return string.Empty;
+            int cut = text.IndexOfAny(new[] { '。', '，', '；', '\n', '(', '（' });
+            string head = cut > 0 ? text.Substring(0, cut).Trim() : text.Trim();
+            return head.Length > maxChars ? head.Substring(0, maxChars) + "…" : head;
         }
 
         /// <summary>
@@ -56,12 +82,13 @@ namespace CesiumOverlayMod
         private List<KeyValuePair<string, string>> MappedMods()
         {
             var result = new List<KeyValuePair<string, string>>();
-            foreach (var id in AndroidApi.GetModIds())
+            foreach (var id in CachedModIds())
             {
                 if (!CanMap(id)) continue;
                 var chords = new List<string>();
                 foreach (var binding in KeyBindings(id))
-                    if (!string.IsNullOrWhiteSpace(binding.Keys)) chords.Add(binding.Keys.Trim());
+                    if (!string.IsNullOrWhiteSpace(binding.Keys) && !binding.Keys.Equals("None", StringComparison.OrdinalIgnoreCase))
+                        chords.Add(binding.Keys.Trim());
                 if (chords.Count == 0) continue;
                 result.Add(new KeyValuePair<string, string>(id, string.Join(" / ", chords.ToArray())));
             }
@@ -80,13 +107,15 @@ namespace CesiumOverlayMod
         private float RenderKeyMappings(string id, float y)
         {
             if (!CanMap(id)) return y;
-            Text(body, "Win 模组按键映射", Font(17), 0, y, body.width, Px(30)); y += Px(38);
-            foreach (var item in KeyBindings(id))
+            var bindings = KeyBindings(id);
+            if (bindings.Count == 0) return y;
+            Text(body, "按键映射", Font(15), 0, y, body.width, Px(28), OverlayTheme.OnSurfaceVariant); y += Px(34);
+            foreach (var item in bindings)
             {
                 var binding = item;
                 string source = id + ":" + binding.Id;
                 bool valid = VirtualKeyboard.TryParse(binding.Keys, out int[] _);
-                Text(body, binding.Label + "  [" + binding.Keys + "]", Font(14), 0, y, body.width, Px(24)); y += Px(28);
+                Text(body, binding.Label + "  [" + binding.Keys + "]", Font(13), 0, y, body.width, Px(24)); y += Px(26);
                 float half = (body.width - Px(8)) / 2f;
                 var tap = Button(body, valid ? "点按" : "未绑定 / 键名无效", "keymap.tap." + source, 0, y, half, Px(38),
                     () => Run(() => SendKey(id, source + ":tap", binding.Keys, false)));
@@ -97,7 +126,7 @@ namespace CesiumOverlayMod
                 y += Px(46);
             }
 
-                        return y + Px(8);
+            return y + Px(8);
         }
 
         private static void SendKey(string id, string source, string chord, bool hold)
@@ -127,12 +156,7 @@ namespace CesiumOverlayMod
             if (key == null || mod.Config.GetBool(key, true)) return;
             try
             {
-                mod.Config.Set(key, true);
-                mod.Config.SaveIfDirty();
-                var instance = mod.Mod as ModBase;
-                var changed = instance?.GetType().GetMethod("OnConfigChanged");
-                if (changed != null && changed.DeclaringType != typeof(ModBase))
-                    changed.Invoke(instance, null);
+                ModConfigLive.ApplyScalar(mod, key, true, false, Time.realtimeSinceStartup);
             }
             catch (Exception error)
             {

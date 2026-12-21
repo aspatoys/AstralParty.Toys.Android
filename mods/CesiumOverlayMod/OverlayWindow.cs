@@ -1,9 +1,11 @@
-// Options polling plus the four page bodies. The panel is rebuilt into `body` whenever the
-// visible content would change; the shell (blob/panel/nav) is untouched while it scrolls.
+// Options polling plus the six page bodies (including the live ModConfig editor and
+// multi-source Console log viewer). The panel is rebuilt into `body` whenever the visible
+// content would change; the shell (blob/panel/nav) is untouched while it scrolls.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using CesiumAndroid;
 using CesiumLoader.SDK.Mods;
 using FairyGUI;
@@ -26,9 +28,31 @@ namespace CesiumOverlayMod
         private Vector2 longPressStart;
         private bool longPressFired;
 
+        // Inline live config editor state (for exact numeric / text / key inputs).
+        private string editingModId;
+        private string editingFieldKey;
+        private string editingDraft;
+        private bool editingNeedsFocus;
+
+        // Selected log source on the Console page.
+        private string consoleSource = "errors";
+
         internal OverlayOptions Options => options;
 
         private string OptionsPath => AndroidApi.GetLoaderPath("data", "toys-overlay.txt");
+
+        private void ClearInlineEditor()
+        {
+            editingModId = null;
+            editingFieldKey = null;
+            editingDraft = null;
+            editingNeedsFocus = false;
+            try
+            {
+                if (GRoot.inst != null && GRoot.inst.focus is GTextInput) GRoot.inst.focus = null;
+            }
+            catch { }
+        }
 
         private bool PollOptions()
         {
@@ -95,12 +119,17 @@ namespace CesiumOverlayMod
             SetSpeed(target);
         }
 
-        /// <summary>Remembers where the bar sits so reopening does not jump back to the default.</summary>
-        private void SaveCenter(float centre)
+        /// <summary>Remembers where the blob sits (vertical fraction + docked edge) across restarts.</summary>
+        private void SaveDockPosition(float centre, string dockedEdge)
         {
             if (height <= 0f) return;
             float fraction = Mathf.Clamp01(centre / height);
-            Save(current => current.Center = OverlayOptions.Clamp(fraction, 0f, 1f, -1f));
+            string normalizedEdge = OverlayOptions.NormalizeEdge(dockedEdge);
+            Save(current =>
+            {
+                current.Center = OverlayOptions.Clamp(fraction, 0f, 1f, -1f);
+                if (normalizedEdge.Length > 0) current.Edge = normalizedEdge;
+            });
         }
 
         /// <summary>
@@ -119,8 +148,8 @@ namespace CesiumOverlayMod
                 Directory.CreateDirectory(Path.GetDirectoryName(path) ?? ".");
                 string temp = path + ".game-tmp";
                 File.WriteAllText(temp, encoded);
-                if (File.Exists(path)) File.Replace(temp, path, null);
-                else File.Move(temp, path);
+                if (File.Exists(path)) File.Delete(path);
+                File.Move(temp, path);
                 optionsRaw = encoded;
                 options = latest;
             }
@@ -131,11 +160,6 @@ namespace CesiumOverlayMod
         }
 
         // ---- page bodies ---------------------------------------------------------------
-        /// <summary>
-        /// True only while the page body hangs under a live panel. Build() disposes the whole tree,
-        /// which leaves [body] pointing at a disposed component whose display object is already gone;
-        /// touching visible on that throws from inside FairyGUI.
-        /// </summary>
         private bool BodyAlive => body != null && !body.isDisposed && body.parent != null;
 
         private void Render()
@@ -143,11 +167,6 @@ namespace CesiumOverlayMod
             if (panel == null || panel.isDisposed || mode != ShellMode.Expanded) return;
             string key = BuildContentKey();
             if (key == contentKey) { if (BodyAlive) body.visible = true; return; }
-            // Rebuilding the body destroys every child, including whatever button the finger is
-            // on, which reads as the text jumping and swallows the tap. Wait for the finger, unless
-            // the caller is a long press that must open its page while the hold is still down.
-            // Keep this ahead of the hide below: hiding first blanked the whole page under the
-            // finger for a frame and made a tapped row look like it jumped upwards.
             if (FingerDown && !forceRender) { renderPending = true; if (BodyAlive) body.visible = true; return; }
             if (BodyAlive) body.visible = false;
             contentKey = key;
@@ -159,16 +178,11 @@ namespace CesiumOverlayMod
                 body.Dispose();
             }
             body = null;
-            // Reserve a bottom margin: the scroll view used to end 4 px above the panel edge, so
-            // the last row was clipped by the panel's rounded corner. Keep 24 design units of air.
             body = new OverlayScrollView(Mathf.Max(1f, panel.width - Px(32)),
-                Mathf.Max(1f, panel.height - Px(60) - Px(24)));
+                Mathf.Max(1f, panel.height - Px(64) - Px(24)));
             body.name = "overlay.body";
-            body.SetXY(Px(16), Px(60));
+            body.SetXY(Px(16), Px(64));
             panel.AddChild(body);
-            // Restore the offset before the page fills the view. A scroll pane clamps a position to
-            // the content size it currently knows, so applying it to an empty body threw the value
-            // away and the list snapped back to the top.
             if (scroll > 0f && body.scrollPane != null) body.scrollPane.SetPosY(scroll, false);
 
             switch (OverlayPresentation.Pages[page].Key)
@@ -190,39 +204,84 @@ namespace CesiumOverlayMod
 
         private string BuildContentKey()
         {
-            var ids = AndroidApi.GetModIds();
-            string key = page + "|" + openMod + "|" + LocalSpeed.SelectedSpeed.ToString("F1", CultureInfo.InvariantCulture)
-                + "|" + (OverlayTheme.Dark ? 1 : 0)
-                + "|" + options.Groups.Count + "|" + string.Join(",", options.Groups.ConvertAll(g => g.Name).ToArray())
-                + "|" + options.Opacity.ToString("F2", CultureInfo.InvariantCulture)
-                + "|" + options.Width.ToString("F2", CultureInfo.InvariantCulture)
-                + "|" + options.Height.ToString("F2", CultureInfo.InvariantCulture)
-                + "|" + options.FontScale.ToString("F2", CultureInfo.InvariantCulture)
-                + "|" + options.PreviousSpeed.ToString("F2", CultureInfo.InvariantCulture)
-                + "|" + options.IdleSeconds.ToString("F1", CultureInfo.InvariantCulture)
-                + "|" + options.IdleOpacity.ToString("F2", CultureInfo.InvariantCulture);
-            // Both the config page and the apps page print key chords, so a rebind or a held key
-            // has to invalidate the cached body on either page.
+            var sb = new StringBuilder(256);
+            sb.Append(page).Append('|').Append(openMod ?? string.Empty)
+                .Append('|').Append(OverlayTheme.Dark ? '1' : '0')
+                .Append('|').Append(options.Opacity.ToString("F2", CultureInfo.InvariantCulture))
+                .Append('|').Append(options.Width.ToString("F2", CultureInfo.InvariantCulture))
+                .Append('|').Append(options.Height.ToString("F2", CultureInfo.InvariantCulture))
+                .Append('|').Append(options.FontScale.ToString("F2", CultureInfo.InvariantCulture));
+
             if (openMod != null && (page == OverlayPresentation.ConfigPage || page == OverlayPresentation.AppsPage))
-                key += MappingSignature(openMod);
-            if (page == OverlayPresentation.AppsPage)
             {
-                foreach (var entry in MappedMods()) key += "|map:" + entry.Key + "=" + entry.Value;
-                // Developer-registered shortcuts are free to change their own detail text or
-                // switch state between frames, so fold both into the cache key.
-                foreach (var shortcut in AndroidApi.Shortcuts)
-                {
-                    bool state = false;
-                    if (shortcut.IsToggle) { try { state = shortcut.Get(); } catch (Exception) { state = false; } }
-                    key += "|sc:" + shortcut.ModId + "/" + shortcut.Id + "=" + shortcut.Label + ":" + (state ? 1 : 0) + ":" + shortcut.Detail;
-                }
+                var mod = ModRegistry.Get(openMod);
+                sb.Append("|rev:").Append(mod?.Config != null ? mod.Config.Revision : -1L)
+                    .Append("|st:").Append(StateLabel(openMod))
+                    .Append("|edit:").Append(editingFieldKey ?? string.Empty)
+                    .Append(MappingSignature(openMod));
+                foreach (var action in AndroidApi.GetActions(openMod))
+                    sb.Append('|').Append(action.Id).Append(':').Append(action.Label).Append(':')
+                        .Append(action.Get == null ? 'a' : SafeToggleValue(action) ? '1' : '0');
+                return sb.ToString();
             }
-            foreach (var id in ids)
-                key += "|" + id + ":" + StateLabel(id) + ":" + AndroidApi.GetModName(id);
-            foreach (var id in ids)
-                foreach (var action in AndroidApi.GetActions(id))
-                    key += "|" + action.Id + ":" + action.Label + ":" + (action.Get == null ? "a" : action.Get() ? "1" : "0");
-            return key;
+
+            switch (page)
+            {
+                case OverlayPresentation.SpeedPage:
+                    sb.Append("|sp:").Append(LocalSpeed.SelectedSpeed.ToString("F2", CultureInfo.InvariantCulture))
+                        .Append("|prev:").Append(options.PreviousSpeed.ToString("F2", CultureInfo.InvariantCulture))
+                        .Append("|saved:").Append(SpeedPanel.SavedSpeed.ToString("F2", CultureInfo.InvariantCulture));
+                    break;
+
+                case OverlayPresentation.SettingsPage:
+                    sb.Append("|idle:").Append(options.IdleSeconds.ToString("F1", CultureInfo.InvariantCulture))
+                        .Append("|idleA:").Append(options.IdleOpacity.ToString("F2", CultureInfo.InvariantCulture))
+                        .Append("|edge:").Append(options.Edge ?? string.Empty)
+                        .Append("|g:").Append(options.Groups.Count);
+                    for (int i = 0; i < options.Groups.Count; i++)
+                        sb.Append(',').Append(options.Groups[i].Name).Append(':').Append(options.Groups[i].Mods.Count);
+                    break;
+
+                case OverlayPresentation.ConsolePage:
+                    sb.Append("|log:").Append(consoleSource)
+                        .Append('|').Append((int)(Time.realtimeSinceStartup / 1.5f));
+                    break;
+
+                case OverlayPresentation.InfoPage:
+                    sb.Append("|n:").Append(CachedModIds().Count).Append('|').Append(Version);
+                    break;
+
+                case OverlayPresentation.AppsPage:
+                    foreach (var shortcut in AndroidApi.Shortcuts)
+                    {
+                        bool state = false;
+                        if (shortcut.IsToggle) { try { state = shortcut.Get(); } catch { state = false; } }
+                        sb.Append("|sc:").Append(shortcut.ModId).Append('/').Append(shortcut.Id)
+                            .Append('=').Append(shortcut.Label).Append(':').Append(state ? '1' : '0')
+                            .Append(':').Append(shortcut.Detail);
+                    }
+                    foreach (var entry in MappedMods())
+                    {
+                        sb.Append("|map:").Append(entry.Key).Append('=').Append(entry.Value)
+                            .Append(':').Append(StateLabel(entry.Key));
+                        var toggle = FindMainToggle(entry.Key);
+                        if (toggle != null) sb.Append(':').Append(SafeToggleValue(toggle) ? '1' : '0');
+                    }
+                    break;
+
+                case OverlayPresentation.ConfigPage:
+                    sb.Append("|g:").Append(options.Groups.Count);
+                    for (int i = 0; i < options.Groups.Count; i++)
+                        sb.Append(',').Append(options.Groups[i].Name).Append(':').Append(options.Groups[i].Mods.Count);
+                    foreach (var id in CachedModIds())
+                    {
+                        var mod = ModRegistry.Get(id);
+                        sb.Append('|').Append(id).Append(':').Append(StateLabel(id))
+                            .Append(':').Append(mod?.Config != null ? mod.Config.Count : 0);
+                    }
+                    break;
+            }
+            return sb.ToString();
         }
 
         /// <summary>The dedicated speed page; the panel is now tall enough to spread it out.</summary>
@@ -288,14 +347,14 @@ namespace CesiumOverlayMod
             if (!canRestore) restore.alpha = .55f;
             y += Px(56);
 
-            Text(body, "变速会改写 Time.timeScale，游戏内动画会同步变化；收起悬浮窗后仍保持。",
+            Text(body, "变速会改写 Time.timeScale，游戏内动画会同步变化；收起悬浮窗或小窗切换后仍保持。",
                 Font(12), 0, y, w, Px(40), OverlayTheme.OnSurfaceVariant); y += Px(46);
             Text(body, "初始为 1.0x，退出游戏后恢复。", Font(12), 0, y, w, Px(24), OverlayTheme.OnSurfaceVariant);
         }
 
         /// <summary>
-        /// Mod configuration: every row is plain navigation into that mod's own options. The
-        /// on/off switch lives on the 功能 page so this list never has two jobs at once.
+        /// Mod configuration list: honours user-configured groups from the APK when present,
+        /// falling back to a flat list. Every row enters the live config &amp; action detail page.
         /// </summary>
         private void RenderConfig()
         {
@@ -307,29 +366,54 @@ namespace CesiumOverlayMod
             var ids = AllMods();
             if (ids.Count == 0)
             {
-                // Two different empty states: no mods at all, or every mod is one this list has
-                // nothing to say about. Telling them apart saves the reader a hunt for a bug.
-                string notice = AndroidApi.GetModIds().Count <= 1
+                string notice = CachedModIds().Count <= 1
                     ? "尚未加载任何模组。"
-                    : "没有可调的模组。只有带选项或按键映射的模组会列在这里。";
+                    : "没有可调的模组。带配置项、选项或按键映射的模组会列在这里。";
                 Text(body, notice, Font(13), 0, y, w, Px(60), OverlayTheme.OnSurfaceVariant);
                 return;
             }
 
-            Text(body, "点按进入该模组的选项与按键映射", Font(12), 0, y, w, Px(22), OverlayTheme.OnSurfaceVariant); y += Px(30);
-            foreach (var id in ids) y = RenderConfigRow(id, y);
+            Text(body, "点按进入实时配置、开关与按键映射", Font(12), 0, y, w, Px(22), OverlayTheme.OnSurfaceVariant); y += Px(28);
+
+            if (options.Groups.Count == 0)
+            {
+                foreach (var id in ids) y = RenderConfigRow(id, y);
+                return;
+            }
+
+            var available = new HashSet<string>(ids, StringComparer.OrdinalIgnoreCase);
+            var shown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool anySection = false;
+            foreach (var group in options.Groups)
+            {
+                var members = new List<string>();
+                foreach (var modId in group.Mods)
+                    if (available.Contains(modId) && shown.Add(modId)) members.Add(modId);
+                if (members.Count == 0) continue;
+                anySection = true;
+                Text(body, group.Name, Font(13), 0, y, w, Px(24), OverlayTheme.Primary); y += Px(28);
+                foreach (var member in members) y = RenderConfigRow(member, y);
+                y += Px(6);
+            }
+
+            var rest = new List<string>();
+            foreach (var id in ids)
+                if (!shown.Contains(id)) rest.Add(id);
+
+            if (rest.Count > 0)
+            {
+                if (anySection)
+                {
+                    Text(body, "其他", Font(13), 0, y, w, Px(24), OverlayTheme.OnSurfaceVariant); y += Px(28);
+                }
+                foreach (var id in rest) y = RenderConfigRow(id, y);
+            }
         }
 
-        /// <summary>
-        /// Every loaded mod that has something behind its row, grouped or not — this page ignores
-        /// group membership. A mod whose detail page would only say 没有可调选项 is left out: most
-        /// mods register nothing but the loader's own status/total-switch actions, which the detail
-        /// page hides, so listing them all produced a column of rows that led nowhere.
-        /// </summary>
         private List<string> AllMods()
         {
             var result = new List<string>();
-            foreach (var id in AndroidApi.GetModIds())
+            foreach (var id in CachedModIds())
             {
                 if (string.Equals(id, "CesiumOverlayMod", StringComparison.OrdinalIgnoreCase)) continue;
                 if (HasOptions(id)) result.Add(id);
@@ -337,16 +421,9 @@ namespace CesiumOverlayMod
             return result;
         }
 
-        /// <summary>
-        /// Whether the detail page of [id] has anything to show: an option of its own, or a key
-        /// binding. Keep this in step with RenderActions/RenderKeyMappings — it is the same filter
-        /// they apply, only asked ahead of time.
-        /// </summary>
         private bool HasOptions(string id)
         {
-            // The loader gives every mod a status action and a master switch, and the detail page
-            // hides both (the switch is the row's own tap target). Counting them here made the test
-            // true for every mod, so the filter never removed anything.
+            if (ModConfigLive.HasEditableConfig(ModRegistry.Get(id))) return true;
             var master = FindMainToggle(id);
             foreach (var action in AndroidApi.GetActions(id))
             {
@@ -364,28 +441,24 @@ namespace CesiumOverlayMod
             float w = body.width;
             var row = new GComponent { opaque = true };
             row.SetXY(0, y); row.SetSize(w, Px(58)); body.AddChild(row);
-            // Always the neutral dark plate: this list must not imply an on/off state it no longer owns.
             RoundRect(row, w, Px(58), OverlayTheme.SurfaceContainerHigh, Px(14));
             var label = Text(row, ModCatalog.Name(id, AndroidApi.GetModName(id)), Font(15), Px(14), Px(4),
                 w - Px(60), Px(28), OverlayTheme.OnSurface);
             label.verticalAlign = VertAlignType.Top;
-            Text(row, StateLabel(id), Font(11), Px(14), Px(30), w - Px(60), Px(20), OverlayTheme.OnSurfaceVariant);
+            var mod = ModRegistry.Get(id);
+            int cfgCount = mod?.Config != null && !string.Equals(id, OverlayPresentation.SpeedId, StringComparison.OrdinalIgnoreCase)
+                ? mod.Config.Count : 0;
+            string subtitle = cfgCount > 0 ? StateLabel(id) + " · " + cfgCount + " 项配置" : StateLabel(id);
+            Text(row, subtitle, Font(11), Px(14), Px(30), w - Px(60), Px(20), OverlayTheme.OnSurfaceVariant);
             Text(row, "›", Font(16), w - Px(40), Px(14), Px(32), Px(30), OverlayTheme.OnSurfaceVariant, true);
 
             row.onClick.Add((EventContext context) => { context.StopPropagation(); OpenMod(id); });
             return y + Px(64);
         }
 
-        /// <summary>
-        /// Fires the long press as soon as the hold threshold passes, so the detail page opens
-        /// without the user having to lift their finger first. Any vertical travel past the slop
-        /// means the player is scrolling the list, so the press is abandoned.
-        /// </summary>
         private void TickLongPress()
         {
             if (longPressRow == null || longPressFired) return;
-            // A scroll gesture can take the touch away from the row without ever firing its
-            // touch-end, so a stale hold is dropped as soon as nothing is down any more.
             int down = 0;
             Vector2 at = longPressStart;
             try
@@ -402,30 +475,45 @@ namespace CesiumOverlayMod
             longPressFired = true;
             string id = longPressRow;
             longPressRow = null; longPressTouch = -1;
-            // The player is still holding the screen, so the usual "wait for the finger" guard
-            // would swallow this render and the page would only appear after release.
             forceRender = true;
             OpenMod(id);
             forceRender = false;
         }
 
-        /// <summary>Tail of the mod log, with one tap exporting it next to the loader data folder.</summary>
+        /// <summary>Multi-source log tail (Errors / Activity / Bootstrap / API) with unified export.</summary>
         private void RenderConsole()
         {
             float w = body.width;
             float y = 0f;
 
-            Button(body, "导出日志", "console.export", 0, y, w, Px(44),
-                () => Run(ExportLog), OverlayTheme.Primary, OverlayTheme.OnPrimary);
-            y += Px(52);
+            float tabGap = Px(6);
+            int tabCount = OverlayLogs.Sources.Length;
+            float tabW = (w - tabGap * (tabCount - 1)) / tabCount;
+            for (int i = 0; i < tabCount; i++)
+            {
+                var src = OverlayLogs.Sources[i];
+                bool selected = string.Equals(consoleSource, src.Key, StringComparison.OrdinalIgnoreCase);
+                Button(body, src.Label, "console.tab." + src.Key,
+                    i * (tabW + tabGap), y, tabW, Px(36),
+                    () => Run(() => { consoleSource = src.Key; }),
+                    selected ? OverlayTheme.Primary : OverlayTheme.SurfaceContainerHigh,
+                    selected ? OverlayTheme.OnPrimary : OverlayTheme.OnSurface);
+            }
+            y += Px(44);
 
-            var lines = ReadLogTail(ConsoleLines);
+            Button(body, "导出全部日志", "console.export", 0, y, w, Px(40),
+                () => Run(ExportLog), OverlayTheme.PrimaryContainer, OverlayTheme.OnPrimaryContainer);
+            y += Px(48);
+
+            string activePath = OverlayLogs.ResolvePath(consoleSource);
+            string fileHint = string.IsNullOrEmpty(activePath) ? "暂无日志文件" : Path.GetFileName(activePath);
+            var lines = OverlayLogs.ReadTail(consoleSource, ConsoleLines);
             if (lines.Count == 0)
             {
-                Text(body, "暂无日志。", Font(12), 0, y, w, Px(26), OverlayTheme.OnSurfaceVariant);
+                Text(body, fileHint + "（空）", Font(12), 0, y, w, Px(26), OverlayTheme.OnSurfaceVariant);
                 return;
             }
-            Text(body, "最近 " + lines.Count + " 行", Font(12), 0, y, w, Px(22), OverlayTheme.OnSurfaceVariant); y += Px(28);
+            Text(body, fileHint + " · 最近 " + lines.Count + " 行", Font(11), 0, y, w, Px(22), OverlayTheme.OnSurfaceVariant); y += Px(26);
             foreach (var line in lines)
             {
                 var text = Text(body, line, Font(10), 0, y, w, Px(18), OverlayTheme.OnSurfaceVariant);
@@ -439,8 +527,6 @@ namespace CesiumOverlayMod
             float w = body.width;
             float y = 0f;
 
-            // Mods can publish their own shortcuts for this page. They are hand-written by the
-            // mod author, so they lead: these are the switches people flip mid-match.
             var shortcuts = AndroidApi.Shortcuts;
             var published = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (shortcuts.Count > 0)
@@ -454,9 +540,6 @@ namespace CesiumOverlayMod
                 y += Px(10);
             }
 
-            // Everything else with a Win key binding: without a hardware keyboard those chords
-            // are the only way to drive such a mod. A mod that already published a shortcut is
-            // skipped, otherwise both sections would show the same mod twice.
             var mapped = MappedMods();
             var rows = new List<KeyValuePair<string, string>>();
             foreach (var entry in mapped)
@@ -474,10 +557,6 @@ namespace CesiumOverlayMod
             }
         }
 
-        /// <summary>
-        /// One developer-registered shortcut. Toggles tint the row and flip on tap; plain buttons
-        /// act as a single press. Both may carry a detail line describing the current state.
-        /// </summary>
         private float RenderShortcutRow(CesiumAndroid.ShortcutItem item, float y)
         {
             float w = body.width;
@@ -509,12 +588,6 @@ namespace CesiumOverlayMod
             return y + Px(64);
         }
 
-        /// <summary>
-        /// One mod as a full-width switch row: the whole row takes the accent colour while the mod
-        /// is on, so the state is readable without hunting for a small knob. A tap toggles it and a
-        /// long press opens that mod's own options. [chords], when given, is printed under the name
-        /// so the row doubles as a shortcut reminder.
-        /// </summary>
         private float RenderModRow(string id, float y, string chords = null)
         {
             float w = body.width;
@@ -536,8 +609,6 @@ namespace CesiumOverlayMod
 
             if (toggle != null)
             {
-                // Tap toggles, hold opens the detail page. The press is resolved on release so a
-                // captured touch (which never becomes a click) still toggles exactly once.
                 row.onTouchBegin.Add((EventContext context) =>
                 {
                     longPressRow = id;
@@ -558,9 +629,6 @@ namespace CesiumOverlayMod
             }
             else
             {
-                // No master switch to flip, so the row has to stand in for its hotkey instead of
-                // opening a detail page nobody asked for: tapping fires the first chord, holding
-                // opens the detail page where the remaining chords and options live.
                 string chord = chords != null && chords.IndexOf('/') >= 0
                     ? chords.Substring(0, chords.IndexOf('/')).Trim()
                     : chords;
@@ -594,6 +662,8 @@ namespace CesiumOverlayMod
                 SelectPage(OverlayPresentation.SpeedPage);
                 return;
             }
+            ModConfigLive.TickPendingSaves(0f, force: true);
+            ClearInlineEditor();
             openMod = id;
             openModPage = page;
             contentKey = null;
@@ -604,11 +674,12 @@ namespace CesiumOverlayMod
         {
             float w = body.width;
             float y = 0f;
-            Button(body, "‹ 返回", "actions.back", 0, y, Px(72), Px(30), () =>
+            var mod = ModRegistry.Get(id);
+
+            Button(body, "‹ 返回", "actions.back", 0, y, Px(76), Px(32), () =>
             {
-                // Clear the detail page before choosing a page: SelectPage() bails out when the
-                // index is unchanged, so calling it while [openMod] was still set left the player
-                // on the detail page and the button looked dead.
+                ModConfigLive.TickPendingSaves(0f, force: true);
+                ClearInlineEditor();
                 int back = openModPage >= 0 ? openModPage : page;
                 openMod = null; openModPage = -1;
                 page = back;
@@ -617,19 +688,52 @@ namespace CesiumOverlayMod
                 contentKey = null;
                 Render();
             }, OverlayTheme.SurfaceContainerHigh, OverlayTheme.Primary);
-            y += Px(38);
-            Text(body, ModCatalog.Name(id, AndroidApi.GetModName(id)), Font(20), 0, y, w, Px(32), OverlayTheme.OnSurface); y += Px(34);
-            Text(body, ModCatalog.Description(id), Font(12), 0, y, w, Px(36), OverlayTheme.OnSurfaceVariant); y += Px(42);
 
-            // The master switch lives on the row the user just held: tapping that row already turns
-            // the mod on and off, so repeating it here would offer two controls for one state.
-            var master = FindMainToggle(id);
+            if (ModConfigLive.HasEditableConfig(mod))
+            {
+                Button(body, "重读配置", "actions.reload", w - Px(92), y, Px(92), Px(32), () =>
+                {
+                    Run(() =>
+                    {
+                        ClearInlineEditor();
+                        bool ok = ModConfigLive.ReloadFromDisk(mod);
+                        AndroidApi.ShowNotice(ok ? "已从磁盘重新加载配置" : "配置文件不存在，保留当前配置");
+                    });
+                }, OverlayTheme.SurfaceContainerHigh, OverlayTheme.OnSurface);
+            }
+            y += Px(40);
+
+            Text(body, ModCatalog.Name(id, AndroidApi.GetModName(id)), Font(20), 0, y, w, Px(32), OverlayTheme.OnSurface); y += Px(34);
+            Text(body, ModCatalog.Description(id), Font(12), 0, y, w, Px(32), OverlayTheme.OnSurfaceVariant); y += Px(36);
 
             bool any = false;
+
+            // ---- Live ModConfig Editor ----
+            if (ModConfigLive.HasEditableConfig(mod))
+            {
+                var fields = ModConfigLive.ReadFields(mod);
+                if (fields.Count > 0)
+                {
+                    any = true;
+                    Text(body, "实时配置（即时生效）", Font(14), 0, y, w, Px(24), OverlayTheme.Primary); y += Px(30);
+                    for (int i = 0; i < fields.Count; i++)
+                        y = RenderLiveConfigField(mod, fields[i], y);
+                    y += Px(6);
+                }
+            }
+
+            // ---- Custom Mod Actions ----
+            var master = FindMainToggle(id);
+            bool hasCustomActions = false;
             foreach (var action in AndroidApi.GetActions(id))
             {
                 if (action.Id == "toys.status" || action.Id.StartsWith("toys.speed.")) continue;
                 if (ReferenceEquals(action, master)) continue;
+                if (!hasCustomActions)
+                {
+                    hasCustomActions = true;
+                    Text(body, "模组操作", Font(14), 0, y, w, Px(24), OverlayTheme.OnSurfaceVariant); y += Px(30);
+                }
                 any = true;
                 var item = action;
                 if (item.IsToggle)
@@ -656,16 +760,234 @@ namespace CesiumOverlayMod
                 }
                 y += Px(52);
             }
-            // Advance y in both branches: leaving it untouched drew the next section's heading on
-            // top of this note, which read as two strings printed over each other.
-            if (!any)
+
+            if (!any && KeyBindings(id).Count == 0)
             {
-                Text(body, "此模组没有可调选项。", Font(12), 0, y, w, Px(30), OverlayTheme.OnSurfaceVariant);
+                Text(body, "此模组没有可调配置项。", Font(12), 0, y, w, Px(30), OverlayTheme.OnSurfaceVariant);
                 y += Px(34);
             }
-            else y += Px(4);
+
             y = RenderKeyMappings(id, y);
-            Text(body, "状态：" + StateLabel(id), Font(12), 0, y, w, Px(30), OverlayTheme.OnSurfaceVariant);
+            Text(body, "状态：" + StateLabel(id), Font(12), 0, y, w, Px(26), OverlayTheme.OnSurfaceVariant);
+        }
+
+        private float RenderLiveConfigField(ModContext mod, LiveConfigField field, float y)
+        {
+            float w = body.width;
+            string title = string.Equals(field.Key, "enabled", StringComparison.OrdinalIgnoreCase)
+                ? "模组总开关 (" + field.Key + ")"
+                : field.Key;
+            bool hasDesc = !string.IsNullOrEmpty(field.Description);
+            bool editingThis = string.Equals(editingModId, mod.ModId, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(editingFieldKey, field.Key, StringComparison.Ordinal);
+
+            switch (field.Kind)
+            {
+                case LiveFieldKind.Boolean:
+                {
+                    bool on = field.Value is bool b && b;
+                    float rowH = hasDesc ? Px(62) : Px(48);
+                    var row = new GComponent { opaque = true };
+                    row.SetXY(0, y); row.SetSize(w, rowH); body.AddChild(row);
+                    RoundRect(row, w, rowH,
+                        on ? OverlayTheme.PrimaryContainer : OverlayTheme.SurfaceContainerHigh, Px(12));
+                    Text(row, title, Font(14), Px(12), hasDesc ? Px(6) : Px(10), w - Px(70), Px(26),
+                        on ? OverlayTheme.OnPrimaryContainer : OverlayTheme.OnSurface);
+                    if (hasDesc)
+                        Text(row, field.Description, Font(11), Px(12), Px(34), w - Px(70), Px(22),
+                            on ? OverlayTheme.OnPrimaryContainer : OverlayTheme.OnSurfaceVariant);
+                    Text(row, on ? "开" : "关", Font(12), w - Px(54), (rowH - Px(22)) * .5f, Px(42), Px(22),
+                        on ? OverlayTheme.OnPrimaryContainer : OverlayTheme.OnSurfaceVariant, true);
+                    row.onClick.Add((EventContext context) =>
+                    {
+                        context.StopPropagation();
+                        Run(() => ApplyLiveConfig(mod, field.Key, !on, deferDiskSave: false));
+                    });
+                    return y + rowH + Px(6);
+                }
+
+                case LiveFieldKind.Integer:
+                case LiveFieldKind.Float:
+                {
+                    float headerH = hasDesc ? Px(48) : Px(26);
+                    float cardH = headerH + Px(46);
+                    var card = new GComponent { opaque = true };
+                    card.SetXY(0, y); card.SetSize(w, cardH); body.AddChild(card);
+                    RoundRect(card, w, cardH, OverlayTheme.SurfaceContainerHigh, Px(12));
+                    Text(card, title, Font(13), Px(12), Px(4), w - Px(24), Px(22), OverlayTheme.OnSurface);
+                    if (hasDesc)
+                        Text(card, field.Description, Font(11), Px(12), Px(26), w - Px(24), Px(20), OverlayTheme.OnSurfaceVariant);
+
+                    float ctrlY = headerH + Px(4);
+                    float btnW = Px(52);
+                    float valW = Mathf.Max(Px(60), w - Px(24) - btnW * 2 - Px(12));
+                    Button(card, "−", "cfg.dec." + field.Key, Px(12), ctrlY, btnW, Px(34),
+                        () => Run(() => ApplyLiveConfig(mod, field.Key, ModConfigLive.StepNumber(field, -1), deferDiskSave: true)),
+                        OverlayTheme.SpeedButton, OverlayTheme.OnSurface);
+                    Button(card, field.Display, "cfg.val." + field.Key, Px(12) + btnW + Px(6), ctrlY, valW, Px(34),
+                        () => Run(() => BeginInlineEdit(mod.ModId, field.Key, field.Display)),
+                        OverlayTheme.SurfaceContainer, OverlayTheme.Primary);
+                    Button(card, "+", "cfg.inc." + field.Key, Px(12) + btnW + valW + Px(12), ctrlY, btnW, Px(34),
+                        () => Run(() => ApplyLiveConfig(mod, field.Key, ModConfigLive.StepNumber(field, +1), deferDiskSave: true)),
+                        OverlayTheme.SpeedButton, OverlayTheme.OnSurface);
+
+                    y += cardH + Px(6);
+                    if (editingThis) y = RenderInlineEditor(mod, field, y);
+                    return y;
+                }
+
+                case LiveFieldKind.Choice:
+                {
+                    float headerH = hasDesc ? Px(48) : Px(26);
+                    float cardH = headerH + Px(44);
+                    var card = new GComponent { opaque = true };
+                    card.SetXY(0, y); card.SetSize(w, cardH); body.AddChild(card);
+                    RoundRect(card, w, cardH, OverlayTheme.SurfaceContainerHigh, Px(12));
+                    Text(card, title, Font(13), Px(12), Px(4), w - Px(24), Px(22), OverlayTheme.OnSurface);
+                    if (hasDesc)
+                        Text(card, field.Description, Font(11), Px(12), Px(26), w - Px(24), Px(20), OverlayTheme.OnSurfaceVariant);
+
+                    string current = field.Display ?? string.Empty;
+                    int count = field.Choices.Length;
+                    float gap = Px(6);
+                    float innerW = w - Px(24);
+                    float pillW = (innerW - gap * (count - 1)) / count;
+                    for (int i = 0; i < count; i++)
+                    {
+                        string option = field.Choices[i];
+                        bool selected = string.Equals(current, option, StringComparison.OrdinalIgnoreCase);
+                        Button(card, option, "cfg.opt." + field.Key + "." + i,
+                            Px(12) + i * (pillW + gap), headerH + Px(4), pillW, Px(34),
+                            () => Run(() => ApplyLiveConfig(mod, field.Key, option, deferDiskSave: false)),
+                            selected ? OverlayTheme.Primary : OverlayTheme.SurfaceContainer,
+                            selected ? OverlayTheme.OnPrimary : OverlayTheme.OnSurface);
+                    }
+                    return y + cardH + Px(6);
+                }
+
+                case LiveFieldKind.Key:
+                case LiveFieldKind.Text:
+                {
+                    float rowH = hasDesc ? Px(66) : Px(50);
+                    var card = new GComponent { opaque = true };
+                    card.SetXY(0, y); card.SetSize(w, rowH); body.AddChild(card);
+                    RoundRect(card, w, rowH, OverlayTheme.SurfaceContainerHigh, Px(12));
+                    float editW = Px(58);
+                    float textW = w - Px(28) - editW;
+                    string prefix = field.Kind == LiveFieldKind.Key ? "[键位] " : string.Empty;
+                    Text(card, prefix + title + " = " + (string.IsNullOrEmpty(field.Display) ? "(空)" : field.Display),
+                        Font(13), Px(12), hasDesc ? Px(6) : Px(12), textW, Px(24), OverlayTheme.OnSurface);
+                    if (hasDesc)
+                        Text(card, field.Description, Font(11), Px(12), Px(34), textW, Px(24), OverlayTheme.OnSurfaceVariant);
+                    Button(card, editingThis ? "收起" : "编辑", "cfg.edit." + field.Key,
+                        w - editW - Px(10), (rowH - Px(34)) * .5f, editW, Px(34),
+                        () => Run(() =>
+                        {
+                            if (editingThis) ClearInlineEditor();
+                            else BeginInlineEdit(mod.ModId, field.Key, field.Value as string ?? string.Empty);
+                        }),
+                        editingThis ? OverlayTheme.Primary : OverlayTheme.SurfaceContainer,
+                        editingThis ? OverlayTheme.OnPrimary : OverlayTheme.Primary);
+
+                    y += rowH + Px(6);
+                    if (editingThis) y = RenderInlineEditor(mod, field, y);
+                    return y;
+                }
+
+                default:
+                {
+                    float rowH = hasDesc ? Px(58) : Px(44);
+                    var card = new GComponent { opaque = true };
+                    card.SetXY(0, y); card.SetSize(w, rowH); body.AddChild(card);
+                    RoundRect(card, w, rowH, OverlayTheme.SurfaceContainerHigh, Px(12));
+                    Text(card, title, Font(13), Px(12), Px(4), w - Px(24), Px(22), OverlayTheme.OnSurfaceVariant);
+                    Text(card, hasDesc ? field.Description + " · " + field.Display : field.Display,
+                        Font(11), Px(12), Px(26), w - Px(24), Px(22), OverlayTheme.OnSurfaceVariant);
+                    return y + rowH + Px(6);
+                }
+            }
+        }
+
+        private void BeginInlineEdit(string modId, string key, string initial)
+        {
+            editingModId = modId;
+            editingFieldKey = key;
+            editingDraft = initial ?? string.Empty;
+            editingNeedsFocus = true;
+        }
+
+        private float RenderInlineEditor(ModContext mod, LiveConfigField field, float y)
+        {
+            float w = body.width;
+            float boxH = Px(94);
+            var box = new GComponent { opaque = true };
+            box.SetXY(0, y); box.SetSize(w, boxH); body.AddChild(box);
+            RoundRect(box, w, boxH, OverlayTheme.SurfaceContainer, Px(12), border: true);
+
+            RoundRect(box, w - Px(20), Px(36), OverlayTheme.Surface, Px(8));
+            var inputBg = box.GetChildAt(box.numChildren - 1);
+            inputBg.SetXY(Px(10), Px(8));
+
+            var input = new GTextInput
+            {
+                name = "cfg.input." + field.Key,
+                singleLine = true,
+                editable = true,
+                keyboardInput = true,
+                text = editingDraft ?? string.Empty,
+                verticalAlign = VertAlignType.Middle,
+            };
+            var fmt = input.textFormat;
+            fmt.size = Font(14);
+            fmt.color = OverlayTheme.OnSurface;
+            input.textFormat = fmt;
+            input.SetXY(Px(16), Px(8));
+            input.SetSize(w - Px(32), Px(36));
+            input.onChanged.Add(() => { editingDraft = input.text; });
+            Action commit = () => Run(() =>
+            {
+                string raw = input.isDisposed ? editingDraft : input.text;
+                if (!ModConfigLive.TryParseInput(field, raw, out object parsed, out string err))
+                {
+                    AndroidApi.ShowNotice(err);
+                    return;
+                }
+                ClearInlineEditor();
+                ApplyLiveConfig(mod, field.Key, parsed, deferDiskSave: false);
+            });
+            input.onSubmit.Add(() => commit());
+            box.AddChild(input);
+
+            if (editingNeedsFocus)
+            {
+                editingNeedsFocus = false;
+                try { input.RequestFocus(); } catch { }
+            }
+
+            float half = (w - Px(28)) / 2f;
+            Button(box, "应用", "cfg.apply." + field.Key, Px(10), Px(50), half, Px(34),
+                commit, OverlayTheme.Primary, OverlayTheme.OnPrimary);
+            Button(box, "取消", "cfg.cancel." + field.Key, Px(18) + half, Px(50), half, Px(34),
+                () => Run(ClearInlineEditor), OverlayTheme.SurfaceContainerHigh, OverlayTheme.OnSurface);
+
+            return y + boxH + Px(6);
+        }
+
+        private void ApplyLiveConfig(ModContext mod, string key, object value, bool deferDiskSave)
+        {
+            var outcome = ModConfigLive.ApplyScalar(mod, key, value, deferDiskSave, Time.realtimeSinceStartup);
+            switch (outcome)
+            {
+                case LiveSaveOutcome.Saved:
+                    AndroidApi.ShowNotice(key + " 已实时生效并保存");
+                    break;
+                case LiveSaveOutcome.PendingDebounce:
+                    AndroidApi.ShowNotice(key + " = " + ModConfigLive.ToJsonToken(value) + "（已实时生效）");
+                    break;
+                case LiveSaveOutcome.MemoryOnly:
+                    AndroidApi.ShowNotice(key + " 已在本局生效（配置文件只读，未持久化）");
+                    break;
+            }
         }
 
         private void RenderInfo()
@@ -674,7 +996,7 @@ namespace CesiumOverlayMod
             float y = 0f;
             Text(body, "Cesium Android FloatingWindow", Font(20), 0, y, w, Px(32), OverlayTheme.OnSurface); y += Px(36);
             Text(body, "悬浮窗 " + Version, Font(13), 0, y, w, Px(24), OverlayTheme.OnSurfaceVariant); y += Px(30);
-            Text(body, "已加载模组：" + AndroidApi.GetModIds().Count + " 个", Font(12), 0, y, w, Px(26), OverlayTheme.OnSurfaceVariant);
+            Text(body, "已加载模组：" + CachedModIds().Count + " 个", Font(12), 0, y, w, Px(26), OverlayTheme.OnSurfaceVariant);
         }
 
         /// <summary>Appearance/size controls, all persisted through the shared options file.</summary>
@@ -683,10 +1005,7 @@ namespace CesiumOverlayMod
             float w = body.width;
             float y = 0f;
 
-            // No width/height controls here any more: the panel is auto-sized to the six-page
-            // rail, and offering a manual scale only produced rows that no longer fit.
             Text(body, "不透明度", Font(13), 0, y, w, Px(22), OverlayTheme.OnSurfaceVariant); y += Px(26);
-            // The APK exposes the full range; the in-game stepper only needs a few useful stops.
             float[] opacities = { .5f, .7f, .85f, 1f };
             float gap = Px(6);
             float cell = (w - gap * 3) / 4f;
@@ -696,7 +1015,7 @@ namespace CesiumOverlayMod
                 bool active = Mathf.Abs(Options.Opacity - value) < .02f;
                 Button(body, Mathf.RoundToInt(value * 100f) + "%", "settings.opacity." + i,
                     i * (cell + gap), y, cell, Px(38),
-                    () => Run(() => { SaveOpacity(value); }),
+                    () => Run(() => { SaveOpacity(value); MarkLayoutDirty(); }),
                     active ? OverlayTheme.Primary : OverlayTheme.SurfaceContainerHigh,
                     active ? OverlayTheme.OnPrimary : OverlayTheme.OnSurface);
             }
@@ -712,15 +1031,12 @@ namespace CesiumOverlayMod
                 bool active = Mathf.Abs(Options.FontScale - value) < .03f;
                 Button(body, Mathf.RoundToInt(value * 100f) + "%", "settings.font." + i,
                     i * (fontCell + fontGap), y, fontCell, Px(38),
-                    // Font scale only sizes text inside the panel, so repainting the page is enough.
-                    // Asking for a shell rebuild here stalled the frame and made the blob flash.
                     () => Run(() => SaveFontScale(value)),
                     active ? OverlayTheme.Primary : OverlayTheme.SurfaceContainerHigh,
                     active ? OverlayTheme.OnPrimary : OverlayTheme.OnSurface);
             }
             y += Px(46);
 
-            // Vanishing timer for the floating blob: it dims instead of staying on top of the board.
             Text(body, "闲置淡出", Font(13), 0, y, w, Px(22), OverlayTheme.OnSurfaceVariant); y += Px(26);
             float[] idleWaits = { 0f, 3f, 5f, 10f };
             string[] idleLabels = { "不淡出", "3 秒", "5 秒", "10 秒" };
@@ -732,7 +1048,7 @@ namespace CesiumOverlayMod
                 bool active = Mathf.Abs(Options.IdleSeconds - value) < .01f;
                 Button(body, idleLabels[i], "settings.idle." + i,
                     i * (idleCell + idleGap), y, idleCell, Px(38),
-                    () => Run(() => { SaveIdleSeconds(value); }),
+                    () => Run(() => { SaveIdleSeconds(value); MarkLayoutDirty(); }),
                     active ? OverlayTheme.Primary : OverlayTheme.SurfaceContainerHigh,
                     active ? OverlayTheme.OnPrimary : OverlayTheme.OnSurface);
             }
@@ -748,16 +1064,16 @@ namespace CesiumOverlayMod
                 bool active = Mathf.Abs(Options.IdleOpacity - value) < .02f;
                 Button(body, Mathf.RoundToInt(value * 100f) + "%", "settings.idleOpacity." + i,
                     i * (alphaCell + alphaGap), y, alphaCell, Px(38),
-                    () => Run(() => SaveIdleOpacity(value)),
+                    () => Run(() => { SaveIdleOpacity(value); MarkLayoutDirty(); }),
                     active ? OverlayTheme.Primary : OverlayTheme.SurfaceContainerHigh,
                     active ? OverlayTheme.OnPrimary : OverlayTheme.OnSurface);
             }
             y += Px(46);
 
-            Text(body, "分组", Font(13), 0, y, w, Px(22), OverlayTheme.OnSurfaceVariant); y += Px(26);
+            Text(body, "模组配置分组", Font(13), 0, y, w, Px(22), OverlayTheme.OnSurfaceVariant); y += Px(26);
             if (options.Groups.Count == 0)
             {
-                Text(body, "尚未分组，全部模组显示在「其他」。在 App 的「悬浮窗」页可创建最多 8 个分组。",
+                Text(body, "尚未分组，全部模组平铺显示在「模组配置」页。在 App 的「悬浮窗」页可创建最多 8 个分组。",
                     Font(12), 0, y, w, Px(44), OverlayTheme.OnSurfaceVariant);
                 y += Px(50);
             }
@@ -775,24 +1091,11 @@ namespace CesiumOverlayMod
             Text(body, "深浅色跟随手机设置；配色来自 App 的 Material You 取色，"
                 + "在 App 内切换主题后游戏内立即生效，无需重启。",
                 Font(12), 0, y, w, Px(44), OverlayTheme.OnSurfaceVariant); y += Px(50);
-            Text(body, "当前方案：" + (OverlayTheme.Dark ? "深色" : "浅色"), Font(12), 0, y, w, Px(24), OverlayTheme.OnSurfaceVariant);
+            Text(body, "当前方案：" + (OverlayTheme.Dark ? "深色" : "浅色") + " · 停靠侧：" + (edge == "right" ? "右" : "左"),
+                Font(12), 0, y, w, Px(24), OverlayTheme.OnSurfaceVariant);
         }
 
         // ---- catalogue helpers ---------------------------------------------------------
-        private List<string> VisibleMods(bool onlyFunctions)
-        {
-            var ids = AndroidApi.GetModIds();
-            var result = new List<string>();
-            foreach (var id in ids)
-            {
-                if (string.Equals(id, "CesiumOverlayMod", StringComparison.OrdinalIgnoreCase)) continue;
-                if (options.Assigned(id)) continue;
-                if (onlyFunctions && !ModCatalog.IsFunction(id)) continue;
-                result.Add(id);
-            }
-            return result;
-        }
-
         private CesiumAndroid.ActionItem FindMainToggle(string id)
         {
             var actions = AndroidApi.GetActions(id);
@@ -820,54 +1123,39 @@ namespace CesiumOverlayMod
         {
             var mod = ModRegistry.Get(id);
             if (mod == null) return "未运行";
-            string state = mod.State.ToString();
-            if (state == "Initialized" || state == "Enabled") return "运行中";
-            if (state == "Loaded" || state == "Initializing") return "加载中";
-            if (state == "Failed" || state == "Faulted") return "加载失败";
-            return "未运行";
-        }
-
-        /// <summary>Last lines of the SDK log, newest last, for the console page.</summary>
-        private static List<string> ReadLogTail(int limit)
-        {
-            var result = new List<string>();
-            try
+            switch (mod.State)
             {
-                string path = AndroidApi.LogPath;
-                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return result;
-                string[] lines = File.ReadAllLines(path);
-                int start = Math.Max(0, lines.Length - limit);
-                for (int i = start; i < lines.Length; i++)
-                {
-                    string line = lines[i];
-                    if (string.IsNullOrEmpty(line)) continue;
-                    if (line.Length > 96) line = line.Substring(0, 96) + "…";
-                    result.Add(line);
-                }
+                case ModLifecycleState.Initialized:
+                    return "运行中";
+                case ModLifecycleState.Loaded:
+                case ModLifecycleState.Initializing:
+                    return "加载中";
+                case ModLifecycleState.Failed:
+                    return "加载失败";
+                default:
+                    string state = mod.State.ToString();
+                    if (state == "Enabled") return "运行中";
+                    if (state == "Faulted") return "加载失败";
+                    return "未运行";
             }
-            catch (Exception error) { AndroidApi.LogError(error.ToString()); }
-            return result;
         }
 
-        /// <summary>
-        /// Copies the tail of every log into one file under the loader data folder, then tells the
-        /// user where it landed. Written next to `toys-overlay.txt` so the APK can pull it later.
-        /// </summary>
         private void ExportLog()
         {
             string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
             string target = AndroidApi.GetLoaderPath("data", "toys-log-" + stamp + ".log");
-            var text = new System.Text.StringBuilder();
+            var text = new StringBuilder();
             text.Append("Cesium Android FloatingWindow ").Append(Version).Append('\n');
             text.Append("导出时间 ").Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)).Append('\n');
             text.Append("屏幕 ").Append(Screen.width).Append('x').Append(Screen.height)
                 .Append(" · 方案 ").Append(OverlayTheme.Dark ? "深色" : "浅色").Append('\n');
             text.Append("倍速 ").Append(LocalSpeed.SelectedSpeed.ToString("0.0", CultureInfo.InvariantCulture)).Append('\n');
-            text.Append("分组 ").Append(options.Groups.Count).Append('\n').Append('\n');
+            text.Append("分组 ").Append(options.Groups.Count).Append('\n');
 
-            foreach (string line in ReadLogTail(400)) text.Append(line).Append('\n');
-            foreach (var id in AndroidApi.GetModIds())
+            foreach (var id in CachedModIds())
                 text.Append("[mod] ").Append(id).Append(' ').Append(StateLabel(id)).Append('\n');
+
+            OverlayLogs.AppendExportBundle(text);
 
             try
             {
@@ -894,8 +1182,6 @@ namespace CesiumOverlayMod
                 AndroidApi.ShowNotice(ModCatalog.HasChinese(error.Message) ? error.Message : "操作失败，请检查模组日志");
             }
             contentKey = null;
-            // Rebuilding the page from inside the click that asked for it disposes the button
-            // mid-dispatch, which stalls the panel and eats the following taps. Defer instead.
             if (FingerDown && !forceRender) renderPending = true;
             else Render();
         }

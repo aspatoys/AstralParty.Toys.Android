@@ -42,11 +42,6 @@ namespace CesiumOverlayMod
 
     internal static class ModCatalog
     {
-        internal static readonly string[] Functions =
-        {
-            "SpeedHackMod", "HideHudMod", "AutoThanksMod", "ShopRelicPeekMod", "PveWaveForecastMod",
-        };
-
         internal static readonly Dictionary<string, string> Names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             { "SpeedHackMod", "游戏全局变速" },
@@ -59,36 +54,36 @@ namespace CesiumOverlayMod
             { "AudioSkinMod", "音效方案替换" },
             { "CardSkinMod", "手牌卡面皮肤" },
             { "CesiumOverlayMod", "工具箱信息" },
+            { "CharacterSkinMod", "角色皮肤替换" },
             { "CharacterTransparencyMod", "角色半透明" },
             { "ChatDurationMod", "消息停留时间" },
             { "CombatOddsMod", "战斗胜率助手" },
+            { "ContentPatcherMod", "内容包替换" },
+            { "FontMod", "自定义字体" },
             { "ForkDirectionMod", "岔路地块标记" },
             { "FreeCameraMod", "自由相机" },
+            { "GameStallDetectorMod", "卡死检测诊断" },
             { "HomeBottomBarMod", "主页底栏调整" },
+            { "HubBridgeMod", "组队大厅桥接" },
             { "LanguageUnlockMod", "语言解锁" },
             { "MapPeekMod", "选人地图预览" },
             { "PinnedRelicsMod", "关键筹码置顶" },
+            { "PlayerBehaviorMod", "玩家行为统计" },
             { "PvePanelMod", "PVE 对局面板" },
             { "QuickChatPlusMod", "快捷短语扩展" },
             { "StarCoinShopMod", "星币商店助手" },
+            { "ToysBadgeMod", "Toys 标识徽章" },
             { "TurnClockMod", "回合时钟" },
             { "TurnFocusMod", "回合置前" },
             { "UnlockFrameRateMod", "帧率解锁" },
             { "UpdateNoticeMod", "更新提示" },
         };
 
-        internal static bool IsFunction(string id)
-        {
-            for (int i = 0; i < Functions.Length; i++)
-                if (string.Equals(Functions[i], id, StringComparison.OrdinalIgnoreCase)) return true;
-            return false;
-        }
-
         internal static string Name(string id, string registered)
         {
             if (Names.TryGetValue(id, out string name)) return name;
             if (!string.IsNullOrEmpty(registered) && HasChinese(registered)) return registered;
-            return "扩展模组";
+            return !string.IsNullOrEmpty(registered) ? registered : id;
         }
 
         internal static bool HasChinese(string value)
@@ -110,11 +105,15 @@ namespace CesiumOverlayMod
                 case "PveWaveForecastMod": return "显示后续波次预告";
                 case "FreeCameraMod": return "双指缩放，保留游戏单指操作";
                 case "CardSkinMod": return "替换手牌与卡面皮肤";
+                case "ContentPatcherMod": return "统一加载卡面、角色与音频内容包";
                 case "CharacterTransparencyMod": return "降低角色遮挡，看清地块";
                 case "CombatOddsMod": return "估算战斗胜负概率";
+                case "GameStallDetectorMod": return "检测对局卡死并记录诊断快照";
                 case "LanguageUnlockMod": return "解锁更多界面语言";
+                case "PlayerBehaviorMod": return "统计局内操作与行为表现";
+                case "ToysBadgeMod": return "在游戏内显示 Toys 联动徽章";
                 case "CesiumOverlayMod": return "侧边功能助手与游戏内操作入口";
-                default: return "点击查看可用操作";
+                default: return "实时调整配置或触发快捷操作";
             }
         }
 
