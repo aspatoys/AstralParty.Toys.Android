@@ -17,6 +17,7 @@ import com.hiynet.aspatoys.data.mods.ModEntry
 import com.hiynet.aspatoys.data.mods.ModIssue
 import com.hiynet.aspatoys.data.mods.ModListFilter
 import com.hiynet.aspatoys.data.mods.ModPackageException
+import com.hiynet.aspatoys.data.mods.ModPackageInspector
 import com.hiynet.aspatoys.data.mods.ModSort
 import com.hiynet.aspatoys.data.settings.StorageAccess
 import com.hiynet.aspatoys.installer.ShizukuShell
@@ -374,7 +375,7 @@ class ModsController(
     }
 
     /**
-     * 检查用户从文件管理器选中的 ZIP：先复制到缓存目录（限定 64 MB），再按本地包处理。
+     * 检查用户从文件管理器选中的 ZIP：先复制到缓存目录（限定 1024 MB），再按本地包处理。
      * 用 SAF 的 content:// 而不是要求「所有文件访问权限」，避免为了检查一个包去申请全盘权限。
      */
     fun checkContentUri(uri: Uri) {
@@ -726,7 +727,7 @@ class ModsController(
 
     companion object {
         /** 从文件管理器选包时的复制上限，与模组包本身的上限一致。 */
-        const val MAX_PICKED_BYTES = 64L * 1024 * 1024
+        const val MAX_PICKED_BYTES = ModPackageInspector.MaxPackageFileBytes
 
         /** 原始 JSON 停止输入多久之后才解析校验。 */
         private const val CONFIG_PARSE_DEBOUNCE_MS = 300L

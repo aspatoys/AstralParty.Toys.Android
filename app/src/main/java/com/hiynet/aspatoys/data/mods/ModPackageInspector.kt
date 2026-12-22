@@ -399,13 +399,13 @@ class ModPackageInspector(private val layout: ModLayout) {
 
     companion object {
         /** mod 包文件（ZIP 本身）大小上限。 */
-        const val MaxPackageFileBytes = 64L * 1024 * 1024
+        const val MaxPackageFileBytes = 1024L * 1024 * 1024
 
         /** mod 包内单个条目的解压上限。 */
-        const val MaxPackageEntryBytes = 64L * 1024 * 1024
+        const val MaxPackageEntryBytes = 1024L * 1024 * 1024
 
         /** mod 包解压后的总大小上限。 */
-        const val MaxPackageTotalBytes = 128L * 1024 * 1024
+        const val MaxPackageTotalBytes = 2048L * 1024 * 1024
 
         /** mod 包内条目数量上限（带资源的模组可能有很多图片）。 */
         const val MaxPackageEntries = 8192

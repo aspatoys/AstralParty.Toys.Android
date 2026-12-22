@@ -1,5 +1,7 @@
 package com.hiynet.aspatoys.data.mods
 
+import com.hiynet.aspatoys.data.market.MarketClient
+import com.hiynet.aspatoys.ui.mods.ModsController
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -279,6 +281,43 @@ class ModPackageInspectorTest {
         val mod = inspector.inspect(zip).mods.single()
 
         assertFalse(mod.dllLooksManaged)
+    }
+
+    @Test
+    fun `allows 1024mb mod packages and 2048mb uncompressed total`() {
+        assertEquals(1024L * 1024 * 1024, ModPackageInspector.MaxPackageFileBytes)
+        assertEquals(1024L * 1024 * 1024, ModPackageInspector.MaxPackageEntryBytes)
+        assertEquals(2048L * 1024 * 1024, ModPackageInspector.MaxPackageTotalBytes)
+        assertEquals(1024L * 1024 * 1024, MarketClient.MaxPackageBytes)
+        assertEquals(1024L * 1024 * 1024, ModsController.MAX_PICKED_BYTES)
+    }
+
+    @Test
+    fun `accepts mod package with uncompressed asset above legacy 128mb limit`() {
+        val file = File(root, "large-mod-${System.nanoTime()}.zip")
+        ZipOutputStream(file.outputStream()).use { output ->
+            output.setLevel(1)
+            output.putNextEntry(ZipEntry("LargeMod/LargeMod.dll"))
+            output.write(managedDll())
+            output.closeEntry()
+
+            output.putNextEntry(ZipEntry("LargeMod/LargeMod.json"))
+            output.write(sidecar("LargeMod", "大资源模组", "1.0.0", ""))
+            output.closeEntry()
+
+            // 150 MiB zero-filled entry compresses down to ~150 KB while exceeding the legacy 64 MB entry / 128 MB total limits.
+            output.putNextEntry(ZipEntry("LargeMod/assets/audio.wav"))
+            val chunk = ByteArray(1024 * 1024)
+            repeat(150) { output.write(chunk) }
+            output.closeEntry()
+        }
+
+        val inspection = inspector.inspect(file)
+
+        val mod = inspection.mods.single()
+        assertEquals("LargeMod", mod.modId)
+        assertTrue(mod.files.contains("assets/audio.wav"))
+        assertTrue(inspection.totalBytes >= 150L * 1024 * 1024)
     }
 
     // ============================== 辅助 ==============================

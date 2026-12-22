@@ -356,8 +356,8 @@ class MarketClient(private val userAgent: String) {
         /** 单张封面上限，与 Forge 的管理端限制一致。 */
         const val MaxCoverBytes = 8 * 1024 * 1024
 
-        /** 单个模组包上限：与桌面版一致，256 MB。 */
-        const val MaxPackageBytes = 256L * 1024 * 1024
+        /** 单个模组包上限：与桌面版一致，1024 MB。 */
+        const val MaxPackageBytes = 1024L * 1024 * 1024
 
         /** 单个资源模组包上限：与桌面版一致，2 GB。 */
         const val MaxResourcePackageBytes = 2L * 1024 * 1024 * 1024

@@ -117,6 +117,7 @@ class ModInstaller(
                     val parent = remote.substringBeforeLast('/')
                     if (parent.length > placement.rootPath.length) fs.makeDirectories(parent)
                     fs.copyIn(local, remote)
+                    local.delete()
                     written += relative
                     files++
                 }
