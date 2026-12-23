@@ -109,6 +109,7 @@ import com.hiynet.aspatoys.BuildConfig
 import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.apps.InstalledAppRepository
 import com.hiynet.aspatoys.data.market.MarketClient
+import com.hiynet.aspatoys.core.AspatoysProtocol
 import com.hiynet.aspatoys.data.settings.AppSettings
 import com.hiynet.aspatoys.data.settings.StorageAccess
 import com.hiynet.aspatoys.data.settings.ThemeMode
@@ -480,15 +481,16 @@ private fun SettingsDetailView(
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val openUrl: (String) -> Unit = { url ->
+        val target = AspatoysProtocol.withInternalOrigin(url) ?: url
         try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
         } catch (_: Exception) {
             Snackbars.show("无法打开浏览器，已复制链接到剪贴板")
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            clipboard?.setPrimaryClip(ClipData.newPlainText("URL", url))
+            clipboard?.setPrimaryClip(ClipData.newPlainText("URL", target))
         }
     }
 

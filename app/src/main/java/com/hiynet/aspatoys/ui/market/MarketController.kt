@@ -93,6 +93,10 @@ class MarketController(
         private set
     var resourceDetail by mutableStateOf<ResourceDetail?>(null)
         private set
+    var resourceDetailTargetId by mutableStateOf<String?>(null)
+        private set
+    var resourceDetailRequestedVersion by mutableStateOf<String?>(null)
+        private set
     var resourceDetailLoading by mutableStateOf(false)
         private set
     var resourceDetailError by mutableStateOf<String?>(null)
@@ -124,6 +128,12 @@ class MarketController(
     var detail by mutableStateOf<MarketModDetail?>(null)
         private set
 
+    var detailTargetId by mutableStateOf<String?>(null)
+        private set
+
+    var detailRequestedVersion by mutableStateOf<String?>(null)
+        private set
+
     var detailLoading by mutableStateOf(false)
         private set
 
@@ -150,9 +160,11 @@ class MarketController(
     var message by mutableStateOf<String?>(null)
         private set
 
+    private data class PendingDetail(val mode: Mode, val id: String, val version: String? = null)
+
     private var loadedPage = 0
     private var cancellation: HttpCancellation? = null
-    private var pendingDetailId: String? = null
+    private var pendingDetail: PendingDetail? = null
     private var detailJob: Job? = null
     private var resourceDetailJob: Job? = null
 
@@ -429,14 +441,23 @@ class MarketController(
         }
     }
 
-    fun openResourceDetail(id: String) {
-        if (!requireConsent()) return
+    fun openResourceDetail(id: String, requestedVersion: String? = null) {
+        val normalizedId = id.trim()
+        if (normalizedId.isEmpty()) return
+        val normalizedVersion = requestedVersion?.trim()?.takeIf { it.isNotEmpty() }
+        if (mode != Mode.RESOURCES) switchMode(Mode.RESOURCES)
+        if (!requireConsent()) {
+            pendingDetail = PendingDetail(Mode.RESOURCES, normalizedId, normalizedVersion)
+            return
+        }
         dismissDetails()
+        resourceDetailTargetId = normalizedId
+        resourceDetailRequestedVersion = normalizedVersion
         resourceDetailLoading = true
         resourceDetailJob = scope.launch {
             try {
                 val loaded = withContext(Dispatchers.IO) {
-                    client.resourceDetail(baseUrl, id, settings.language())
+                    client.resourceDetail(baseUrl, normalizedId, settings.language())
                 }
                 resourceDetail = loaded
                 ensureCover("res:${loaded.id}", loaded.coverUrl)
@@ -456,6 +477,8 @@ class MarketController(
         resourceDetailJob = null
         resourceDetailLoading = false
         resourceDetail = null
+        resourceDetailTargetId = null
+        resourceDetailRequestedVersion = null
         resourceDetailError = null
     }
 
@@ -611,15 +634,28 @@ class MarketController(
         settings.marketConsentVersion = com.hiynet.aspatoys.data.settings.AppSettings.CurrentConsentVersion
         consentGranted = true
         showConsent = false
-        val pending = pendingDetailId
-        pendingDetailId = null
-        refresh()
-        if (!pending.isNullOrBlank()) openDetail(pending)
+        val pending = pendingDetail
+        pendingDetail = null
+        if (pending != null) {
+            if (mode != pending.mode) {
+                mode = pending.mode
+                tag = ""
+                error = null
+            }
+            refreshCurrent()
+            if (pending.mode == Mode.RESOURCES) {
+                openResourceDetail(pending.id, pending.version)
+            } else {
+                openDetail(pending.id, pending.version)
+            }
+        } else {
+            refreshCurrent()
+        }
     }
 
     fun dismissConsent() {
         showConsent = false
-        pendingDetailId = null
+        pendingDetail = null
         message = "未同意免责声明，本次不会连接市场。"
     }
 
@@ -656,18 +692,23 @@ class MarketController(
 
     // ============================== 详情 ==============================
 
-    fun openDetail(id: String) {
+    fun openDetail(id: String, requestedVersion: String? = null) {
+        val normalizedId = id.trim()
+        if (normalizedId.isEmpty()) return
+        val normalizedVersion = requestedVersion?.trim()?.takeIf { it.isNotEmpty() }
         if (mode != Mode.MODS) switchMode(Mode.MODS)
         if (!requireConsent()) {
-            pendingDetailId = id
+            pendingDetail = PendingDetail(Mode.MODS, normalizedId, normalizedVersion)
             return
         }
         dismissDetails()
+        detailTargetId = normalizedId
+        detailRequestedVersion = normalizedVersion
         detailLoading = true
         detailJob = scope.launch {
             try {
                 val loaded = withContext(Dispatchers.IO) {
-                    client.detail(baseUrl, id, settings.language())
+                    client.detail(baseUrl, normalizedId, settings.language())
                 }
                 detail = loaded
                 ensureCover(loaded.id, loaded.coverUrl)
@@ -687,6 +728,8 @@ class MarketController(
         detailJob = null
         detailLoading = false
         detail = null
+        detailTargetId = null
+        detailRequestedVersion = null
         detailError = null
     }
 

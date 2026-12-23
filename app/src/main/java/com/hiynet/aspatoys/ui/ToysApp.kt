@@ -76,6 +76,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import com.hiynet.aspatoys.R
+import com.hiynet.aspatoys.core.AspatoysLink
 import com.hiynet.aspatoys.data.AppContainer
 import com.hiynet.aspatoys.installer.LoaderInstaller
 import com.hiynet.aspatoys.installer.ShizukuShell
@@ -99,6 +100,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import com.hiynet.aspatoys.ui.settings.SettingsScreen
 import com.hiynet.aspatoys.ui.components.OperationHost
+import com.hiynet.aspatoys.ui.components.Snackbars
 import com.hiynet.aspatoys.ui.components.ToysSnackbarHost
 import com.hiynet.aspatoys.ui.onboarding.LoaderOnboarding
 import com.hiynet.aspatoys.ui.theme.ToysBackdrop
@@ -148,6 +150,9 @@ private val DockDestinations = listOf(
     Destination.SETTINGS,
 )
 
+/** 外部 `aspatoys://` 协议唤起事件；带自增序号确保连续点击同一链接也会重新触发。 */
+data class IncomingProtocolLink(val id: Long, val link: AspatoysLink)
+
 /**
  * App 外壳：装配依赖、持有页面状态、按窗口宽度切换导航。
  *
@@ -155,7 +160,10 @@ private val DockDestinations = listOf(
  * 让内容拿到完整高度，市场页也能左右分栏。
  */
 @Composable
-fun ToysApp() {
+fun ToysApp(
+    pendingLink: IncomingProtocolLink? = null,
+    onConsumeLink: (Long) -> Unit = {},
+) {
     val appContext = LocalContext.current.applicationContext
     val settings = remember { AppSettings(appContext) }
     var workspace by remember { mutableStateOf(settings.workspace) }
@@ -205,6 +213,16 @@ fun ToysApp() {
 
     var selected by rememberSaveable { mutableStateOf(Destination.OVERVIEW) }
     val reducedMotion = observeSystemReducedMotion()
+
+    LaunchedEffect(pendingLink?.id, onboarding) {
+        val incoming = pendingLink ?: return@LaunchedEffect
+        if (onboarding == null) return@LaunchedEffect
+        if (incoming.link is AspatoysLink.Invalid) {
+            Snackbars.show("这个 aspatoys 链接格式不对，打不开详情页。")
+            onConsumeLink(incoming.id)
+        }
+    }
+
     if (onboarding == null) return
     if (onboarding == true) {
         CompositionLocalProvider(LocalSystemReducedMotion provides reducedMotion) {
@@ -231,7 +249,7 @@ fun ToysApp() {
     // 首次引导、手动切包、修改根目录共用同一个边界。旧队列和待删倒计时随作用域取消。
     key(workspace) {
         val container = remember { AppContainer(appContext, settings, workspace) }
-        WorkspaceApp(container, selected, { selected = it }, reducedMotion)
+        WorkspaceApp(container, selected, { selected = it }, reducedMotion, pendingLink, onConsumeLink)
     }
 }
 
@@ -241,6 +259,8 @@ private fun WorkspaceApp(
     destination: Destination,
     navigate: (Destination) -> Unit,
     reducedMotion: Boolean,
+    pendingLink: IncomingProtocolLink?,
+    onConsumeLink: (Long) -> Unit,
 ) {
     val appContext = container.context
     val scope = rememberCoroutineScope()
@@ -265,6 +285,27 @@ private fun WorkspaceApp(
     LaunchedEffect(destination, hasMods, market.consentGranted, market.baseUrl, market.sort) {
         if (hasMods && destination in listOf(Destination.OVERVIEW, Destination.MODS, Destination.MARKET)) {
             market.checkModUpdates()
+        }
+    }
+    LaunchedEffect(pendingLink?.id) {
+        val incoming = pendingLink ?: return@LaunchedEffect
+        when (val link = incoming.link) {
+            is AspatoysLink.InstallMod -> {
+                navigate(Destination.MARKET)
+                market.openDetail(link.modId, link.version)
+                onConsumeLink(incoming.id)
+            }
+
+            is AspatoysLink.InstallResource -> {
+                navigate(Destination.MARKET)
+                market.openResourceDetail(link.resourceId, link.version)
+                onConsumeLink(incoming.id)
+            }
+
+            is AspatoysLink.Invalid -> {
+                Snackbars.show("这个 aspatoys 链接格式不对，打不开详情页。")
+                onConsumeLink(incoming.id)
+            }
         }
     }
     val configuration = LocalConfiguration.current

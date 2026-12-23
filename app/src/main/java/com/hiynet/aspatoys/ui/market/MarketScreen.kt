@@ -126,6 +126,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.hiynet.aspatoys.core.AspatoysProtocol
 import com.hiynet.aspatoys.data.market.MarketClient
 import com.hiynet.aspatoys.data.market.MarketListItem
 import com.hiynet.aspatoys.data.market.MarketModDetail
@@ -194,9 +195,15 @@ fun MarketScreen(
         }
     }
 
-    // 首次进入市场页：已同意就先拉一份目录，不必再点刷新。
+    // 首次进入市场页：已同意就先拉当前分栏的目录，不必再点刷新。
     LaunchedEffect(Unit) {
-        if (controller.consentGranted && controller.items.isEmpty() && !controller.loading) controller.refresh()
+        if (controller.consentGranted && !controller.loading) {
+            if (controller.mode == MarketController.Mode.RESOURCES) {
+                if (controller.resourceItems.isEmpty()) controller.refreshResources()
+            } else if (controller.items.isEmpty()) {
+                controller.refresh()
+            }
+        }
         controller.syncInstalled()
     }
 
@@ -244,11 +251,15 @@ fun MarketScreen(
         val resDetail = controller.resourceDetail
         val resDetailOpen = resDetail != null || controller.resourceDetailLoading || controller.resourceDetailError != null
 
-        // 详情加载好之后以详情为准；还在加载时用点开那张卡片的信息（从别的页面跳进来时没有，就等详情）。
+        // 详情加载好之后以详情为准；还在加载时只沿用与当前目标 ID 一致的卡片头，避免外部深链闪现上一张卡。
         val modHeader = detail?.let { CardHeader("mod:${it.id}", it.name.ifBlank { it.id }, it.id) }
-            ?: pendingModHeader?.takeIf { controller.detailLoading }
+            ?: pendingModHeader?.takeIf {
+                controller.detailLoading && it.key.equals("mod:${controller.detailTargetId}", ignoreCase = true)
+            }
         val resHeader = resDetail?.let { CardHeader("res:${it.id}", it.name.ifBlank { it.id }, "res:${it.id}") }
-            ?: pendingResHeader?.takeIf { controller.resourceDetailLoading }
+            ?: pendingResHeader?.takeIf {
+                controller.resourceDetailLoading && it.key.equals("res:${controller.resourceDetailTargetId}", ignoreCase = true)
+            }
         // 当前「被拿起来」的那张卡：它在列表里的封面和标题让位给详情卡片头。
         val liftedKey = when {
             detailOpen -> modHeader?.key
@@ -468,7 +479,8 @@ fun MarketScreen(
             // 退场动画期间 controller.detail 已经清空：用最后一次的内容画完，卡片头才能变形回列表。
             val shown = rememberLatest(detail, keep = detailOpen)
             val header = rememberLatest(modHeader, keep = detailOpen)
-            MarketDetailSheet(controller, shown, header)
+            val requestedVersion = rememberLatest(controller.detailRequestedVersion, keep = detailOpen)
+            MarketDetailSheet(controller, shown, header, requestedVersion)
         }
 
         DetailLayer(
@@ -479,7 +491,8 @@ fun MarketScreen(
         ) {
             val shown = rememberLatest(resDetail, keep = resDetailOpen)
             val header = rememberLatest(resHeader, keep = resDetailOpen)
-            ResourceDetailSheet(controller, shown, header)
+            val requestedVersion = rememberLatest(controller.resourceDetailRequestedVersion, keep = resDetailOpen)
+            ResourceDetailSheet(controller, shown, header, requestedVersion)
         }
 
         // 下载 / 安装进度画在全局进度面板（Operations）里；检查报告等面板关掉再弹，免得两层叠在一起。
@@ -810,7 +823,12 @@ private fun MarketRow(
 }
 
 @Composable
-private fun MarketDetailSheet(controller: MarketController, detail: MarketModDetail?, header: CardHeader?) {
+private fun MarketDetailSheet(
+    controller: MarketController,
+    detail: MarketModDetail?,
+    header: CardHeader?,
+    requestedVersion: String? = null,
+) {
     val context = LocalContext.current
     Column(
         modifier = Modifier
@@ -898,6 +916,23 @@ private fun MarketDetailSheet(controller: MarketController, detail: MarketModDet
             Spacer(Modifier.height(12.dp))
             VersionHeading(detail.versions.size)
             Spacer(Modifier.height(8.dp))
+            val matchedRequested = remember(detail.versions, requestedVersion) {
+                requestedVersion?.let { wanted ->
+                    detail.versions.firstOrNull { it.version.equals(wanted, ignoreCase = true) }
+                }
+            }
+            val orderedVersions = remember(detail.versions, matchedRequested) {
+                if (matchedRequested == null) detail.versions
+                else listOf(matchedRequested) + detail.versions.filterNot { it === matchedRequested }
+            }
+            if (!requestedVersion.isNullOrBlank() && matchedRequested == null && detail.versions.isNotEmpty()) {
+                MessageBanner(
+                    text = "链接指定的版本 v$requestedVersion 未在当前列表找到，可从下方选择其他版本。",
+                    container = MaterialTheme.colorScheme.secondaryContainer,
+                    content = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+                Spacer(Modifier.height(8.dp))
+            }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (detail.versions.isEmpty()) {
                     Text(
@@ -906,10 +941,14 @@ private fun MarketDetailSheet(controller: MarketController, detail: MarketModDet
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                detail.versions.forEach { version ->
+                orderedVersions.forEach { version ->
+                    val isLatest = version.version.equals(detail.latestVersion, ignoreCase = true)
+                    val isRequested = matchedRequested != null && version === matchedRequested
                     VersionRow(
                         version = version,
-                        isLatest = version.version.equals(detail.latestVersion, ignoreCase = true),
+                        isLatest = isLatest,
+                        isRequested = isRequested,
+                        emphasize = if (matchedRequested != null) isRequested else isLatest,
                         downloading = controller.download != null,
                         progress = controller.download?.takeIf { it.modId == detail.id && it.version == version.version },
                         onDownload = { controller.downloadVersion(version) },
@@ -962,6 +1001,8 @@ private fun MarketDetailSheet(controller: MarketController, detail: MarketModDet
 private fun VersionRow(
     version: MarketModVersion,
     isLatest: Boolean,
+    isRequested: Boolean,
+    emphasize: Boolean,
     downloading: Boolean,
     progress: DownloadState?,
     onDownload: () -> Unit,
@@ -976,6 +1017,10 @@ private fun VersionRow(
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("v${version.version}", style = MaterialTheme.typography.titleSmall)
+                if (isRequested) {
+                    Spacer(Modifier.width(6.dp))
+                    Pill("链接指定", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
+                }
                 if (isLatest) {
                     Spacer(Modifier.width(6.dp))
                     Pill("最新", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
@@ -1004,9 +1049,9 @@ private fun VersionRow(
             }
         }
         Spacer(Modifier.width(8.dp))
-        // 详情里只有最新版是主按钮；旧版本退成线框，一屏不再并排一串实心按钮。
-        EmphasisButton(primary = isLatest, onClick = onDownload, enabled = !downloading) {
-            DownloadButtonLabel(progress, if (isLatest) "下载并安装" else "安装此版本")
+        // 详情里只有主推版本（链接指定版本或最新版）是主按钮；其余退成线框，一屏不再并排一串实心按钮。
+        EmphasisButton(primary = emphasize, onClick = onDownload, enabled = !downloading) {
+            DownloadButtonLabel(progress, if (emphasize) "下载并安装" else "安装此版本")
         }
     }
 }
@@ -1245,7 +1290,12 @@ private fun ResourceRow(
 }
 
 @Composable
-private fun ResourceDetailSheet(controller: MarketController, detail: ResourceDetail?, header: CardHeader?) {
+private fun ResourceDetailSheet(
+    controller: MarketController,
+    detail: ResourceDetail?,
+    header: CardHeader?,
+    requestedVersion: String? = null,
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1341,11 +1391,32 @@ private fun ResourceDetailSheet(controller: MarketController, detail: ResourceDe
             Spacer(Modifier.height(12.dp))
             VersionHeading(detail.versions.size)
             Spacer(Modifier.height(8.dp))
+            val matchedRequested = remember(detail.versions, requestedVersion) {
+                requestedVersion?.let { wanted ->
+                    detail.versions.firstOrNull { it.version.equals(wanted, ignoreCase = true) }
+                }
+            }
+            val orderedVersions = remember(detail.versions, matchedRequested) {
+                if (matchedRequested == null) detail.versions
+                else listOf(matchedRequested) + detail.versions.filterNot { it === matchedRequested }
+            }
+            if (!requestedVersion.isNullOrBlank() && matchedRequested == null && detail.versions.isNotEmpty()) {
+                MessageBanner(
+                    text = "链接指定的版本 v$requestedVersion 未在当前列表找到，可从下方选择其他版本。",
+                    container = MaterialTheme.colorScheme.secondaryContainer,
+                    content = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+                Spacer(Modifier.height(8.dp))
+            }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                detail.versions.forEach { version ->
+                orderedVersions.forEach { version ->
+                    val isLatest = version.version.equals(detail.latestVersion, ignoreCase = true)
+                    val isRequested = matchedRequested != null && version === matchedRequested
                     ResourceVersionRow(
                         version = version,
-                        isLatest = version.version.equals(detail.latestVersion, ignoreCase = true),
+                        isLatest = isLatest,
+                        isRequested = isRequested,
+                        emphasize = if (matchedRequested != null) isRequested else isLatest,
                         downloading = controller.download != null,
                         progress = controller.download?.takeIf { it.modId == detail.id && it.version == version.version },
                         onDownload = { controller.downloadResourceVersion(version) },
@@ -1386,6 +1457,8 @@ private fun ResourceDetailSheet(controller: MarketController, detail: ResourceDe
 private fun ResourceVersionRow(
     version: ResourceVersion,
     isLatest: Boolean,
+    isRequested: Boolean,
+    emphasize: Boolean,
     downloading: Boolean,
     progress: DownloadState?,
     onDownload: () -> Unit,
@@ -1397,6 +1470,10 @@ private fun ResourceVersionRow(
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("v${version.version}", style = MaterialTheme.typography.titleSmall)
+                if (isRequested) {
+                    Spacer(Modifier.width(6.dp))
+                    Pill("链接指定", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
+                }
                 if (isLatest) {
                     Spacer(Modifier.width(6.dp))
                     Pill("最新", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
@@ -1419,8 +1496,8 @@ private fun ResourceVersionRow(
             }
         }
         Spacer(Modifier.width(8.dp))
-        EmphasisButton(primary = isLatest, onClick = onDownload, enabled = !downloading) {
-            DownloadButtonLabel(progress, if (isLatest) "下载并安装" else "安装此版本")
+        EmphasisButton(primary = emphasize, onClick = onDownload, enabled = !downloading) {
+            DownloadButtonLabel(progress, if (emphasize) "下载并安装" else "安装此版本")
         }
     }
 }
@@ -1441,15 +1518,16 @@ private fun ExternalLinkButton(url: String, label: String, outlined: Boolean = t
 private fun openExternalLink(context: Context, url: String, onCopied: () -> Unit = {}) {
     val trimmed = url.trim()
     if (!isHttpUrl(trimmed)) return
+    val target = AspatoysProtocol.withInternalOrigin(trimmed) ?: trimmed
     try {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(trimmed)).apply {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
             if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
     } catch (_: Exception) {
         val copied = runCatching {
             val clipboard = checkNotNull(context.getSystemService(ClipboardManager::class.java))
-            clipboard.setPrimaryClip(ClipData.newPlainText("URL", trimmed))
+            clipboard.setPrimaryClip(ClipData.newPlainText("URL", target))
         }.isSuccess
         if (copied) {
             onCopied()
