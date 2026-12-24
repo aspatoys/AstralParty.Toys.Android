@@ -18,7 +18,7 @@ namespace CesiumOverlayMod
 {
     public static class ModEntry
     {
-        internal const string OverlayVersion = "1.3.1";
+        internal const string OverlayVersion = "1.3.2";
         public static void Main() { ModBase.Run(new OverlayController(), tag: "CesiumOverlay"); }
     }
 

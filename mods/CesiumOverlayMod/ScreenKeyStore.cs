@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Text;
 using CesiumAndroid;
 using CesiumLoader.SDK.Mods;
@@ -25,31 +24,28 @@ namespace CesiumOverlayMod
 
         private void LoadScreenKeys()
         {
-            if (screenKeys != null && !keyReadFailed) return;
             try
             {
-                using (var stream = File.OpenRead(KeyPath))
-                {
-                    ScreenKeyOptions loaded = null;
-                    if (stream.Length <= ScreenKeyOptions.MaxBytes)
-                    {
-                        using (var reader = new StreamReader(stream, Encoding.UTF8, false))
-                            loaded = ScreenKeyOptions.Parse(reader.ReadToEnd());
-                    }
-                    keyReadFailed = loaded == null;
-                    screenKeys = loaded ?? new ScreenKeyOptions();
-                }
+                screenKeys = ScreenKeyFile.Load(KeyPath);
+                keyReadFailed = screenKeys == null;
+                if (keyReadFailed) AndroidApi.LogError("Screen keys: unsupported header or oversized file");
             }
-            catch (FileNotFoundException) { screenKeys = new ScreenKeyOptions(); keyReadFailed = false; }
-            catch (DirectoryNotFoundException) { screenKeys = new ScreenKeyOptions(); keyReadFailed = false; }
-            catch { screenKeys = new ScreenKeyOptions(); keyReadFailed = true; }
+            catch (Exception error)
+            {
+                keyReadFailed = true;
+                AndroidApi.LogError("Reading screen keys: " + error);
+            }
         }
 
         private void SaveScreenKeys(bool redraw = true)
         {
             if (keyReadFailed) return;
-            try { ModConfigLive.WriteTextAtomic(KeyPath, screenKeys.Encode()); }
-            catch { KeyToast("按键设置未能保存，本次游戏仍可使用"); }
+            try { ScreenKeyFile.Save(KeyPath, screenKeys); }
+            catch (Exception error)
+            {
+                AndroidApi.LogError("Saving screen keys: " + error);
+                KeyToast("按键设置未能保存，本次游戏仍可使用");
+            }
             keyRevision++;
             if (redraw) SyncScreenKeys();
         }

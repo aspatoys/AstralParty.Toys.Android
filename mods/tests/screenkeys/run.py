@@ -20,6 +20,7 @@ sources = [repo / 'mods/CesiumOverlayMod/VirtualKeyState.cs',
            repo / 'mods/CesiumOverlayMod/VirtualKeyboard.cs',
            repo / 'mods/CesiumOverlayMod/ScreenKeyGesture.cs',
            repo / 'mods/CesiumOverlayMod/ScreenKeyOptions.cs',
+           repo / 'mods/CesiumOverlayMod/ScreenKeyFile.cs',
            here.parent / 'keymapping/Stubs.cs', here / 'ScreenKeyTests.cs']
 options = ['-nologo', '-nostdlib+', '-langversion:latest', '-target:exe', '-out:' + str(assembly)]
 options += ['-r:' + str(path.resolve()) for path in references]

@@ -114,10 +114,12 @@ namespace CesiumOverlayMod
             return text.ToString();
         }
 
-        // A missing header or an oversized file is a failed read, never an empty configuration.
+        // Only a genuinely empty file is equivalent to a fresh installation.
         internal static ScreenKeyOptions Parse(string raw)
         {
             if (raw == null || raw.Length > MaxBytes || Utf8.GetByteCount(raw) > MaxBytes) return null;
+            if (raw.Length == 0) return new ScreenKeyOptions();
+            if (raw[0] == '\ufeff') raw = raw.Substring(1);
             var lines = raw.Replace("\r\n", "\n").Split('\n');
             if (lines[0] != "version=1") return null;
             var options = new ScreenKeyOptions();

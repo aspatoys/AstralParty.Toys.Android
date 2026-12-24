@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using CesiumOverlayMod;
 using CesiumLoader.SDK.Inputs;
 using FairyGUI;
@@ -16,6 +17,10 @@ internal static class ScreenKeyTests
 
     private static void Codec()
     {
+        Check(ScreenKeyOptions.Parse("")?.Keys.Count == 0, "zero-byte settings open an empty page");
+        Check(ScreenKeyOptions.Parse("\ufeffversion=1\nvisible=0")?.Visible == false, "BOM on version line");
+        Check(ScreenKeyOptions.Parse("damaged") == null, "nonempty broken header stays protected");
+        Check(ScreenKeyOptions.Parse(null) == null, "failed read is distinct from empty");
         var options = new ScreenKeyOptions { Visible = false, Opacity = .5f };
         options.Keys.Add(new ScreenKey { Id = "one", Chord = "Alt+X", Note = "集火|🎯", X = .123f, Y = .75f });
         options.Keys.Add(new ScreenKey { Mod = "Mod", Id = "toggleKey", Enabled = false, Chord = "H" });
@@ -50,6 +55,34 @@ internal static class ScreenKeyTests
         Check(ScreenKey.Short("Alpha1+Keypad1") == "1+N1", "digits");
         Check(ScreenKey.Short("BackQuote+Space+Escape") == "\u0060+空格+Esc", "special keys");
         Check(ScreenKey.Short("F3+X") == "F3+X", "simple keys");
+    }
+
+    private static void FileRecovery()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "screenkeys-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        string path = Path.Combine(dir, "toys-keys.txt");
+        try
+        {
+            Check(ScreenKeyFile.Load(path).Keys.Count == 0 && !File.Exists(path), "missing file remains absent");
+            File.WriteAllBytes(path, new byte[0]);
+            var settings = ScreenKeyFile.Load(path);
+            Check(settings.Keys.Count == 0 && new FileInfo(path).Length == 0, "empty file not rewritten on read");
+            settings.Keys.Add(new ScreenKey { Id = "focusKey", Mod = "Mod", Note = "集火", Enabled = false });
+            ScreenKeyFile.Save(path, settings);
+            Check(ScreenKeyFile.Load(path).Encode() == settings.Encode(), "first save over empty file");
+            settings.Keys[0].Enabled = true;
+            ScreenKeyFile.Save(path, settings);
+            File.WriteAllBytes(path, new byte[0]);
+            Check(ScreenKeyFile.Load(path).Encode() == settings.Encode(), "empty file uses latest backup");
+            File.Delete(path);
+            Check(ScreenKeyFile.Load(path).Keys[0].Enabled, "interrupted move loads backup");
+            File.WriteAllText(path, "version=2");
+            Check(ScreenKeyFile.Load(path) == null && File.ReadAllText(path) == "version=2", "unknown version beats backup");
+            File.WriteAllText(path, new string('x', ScreenKeyOptions.MaxBytes + 1));
+            Check(ScreenKeyFile.Load(path) == null, "oversize is not empty");
+        }
+        finally { Directory.Delete(dir, true); }
     }
 
     private static void Gestures()
@@ -151,6 +184,7 @@ internal static class ScreenKeyTests
     public static void Main()
     {
         Codec();
+        FileRecovery();
         Gestures();
         Layout();
         Console.WriteLine($"{passed} pass, 0 fail");
