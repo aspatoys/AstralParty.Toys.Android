@@ -20,7 +20,7 @@ import java.security.MessageDigest
 class GitHubUpdatesTest {
     private val sha = "a".repeat(64)
     private val loaderUrl = "https://github.com/higashitaniyume/CesiumLoader/releases/download/modloader-3.8.7/cesium-loader-3.8.7.zip"
-    private val apkUrl = "https://github.com/higashitaniyume/AstralParty.Toys.Android/releases/download/v1.3.0/aspatoys-1.3.0.apk"
+    private val apkUrl = "https://github.com/aspatoys/AstralParty.Toys.Android/releases/download/v1.3.0/aspatoys-1.3.0.apk"
 
     private fun resource(body: ByteArray) = HttpResource(200, body.size.toLong(), "application/json", ByteArrayInputStream(body)) {}
 
@@ -86,6 +86,16 @@ class GitHubUpdatesTest {
         assertTrue(GitHubUpdates.newer("3.10.0", "3.9.9"))
         assertFalse(GitHubUpdates.newer("3.8.7", "3.8.7"))
         assertFalse(GitHubUpdates.newer("garbage", "3.8.6"))
+    }
+
+    @Test fun `apk manifest with the pre-migration repository is mapped to the current one`() {
+        val legacyUrl = "https://github.com/higashitaniyume/AstralParty.Toys.Android/releases/download/v1.3.0/aspatoys-1.3.0.apk"
+        val server = Server { manifest(version = "1.3.0", key = "androidApk", url = legacyUrl, file = "aspatoys-1.3.0.apk") }
+        val release = updates(server).check(false)
+        assertEquals(apkUrl, release.url)
+        assertEquals("https://github.com/aspatoys/AstralParty.Toys.Android/releases/latest/download/version.json", server.requested.single())
+        val foreign = manifest(key = "androidApk", url = legacyUrl.replace("higashitaniyume", "someone"), file = "aspatoys-1.3.0.apk")
+        try { GitHubUpdates.parseManifest(foreign, GitHubUpdates.APP_REPO, false); fail("accepted foreign repo") } catch (_: IllegalArgumentException) { }
     }
 
     @Test fun `mirror mapping matches the desktop loader options`() {

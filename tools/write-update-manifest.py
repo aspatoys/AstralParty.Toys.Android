@@ -20,6 +20,8 @@ if not re.fullmatch(r'\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?', args.version):
 name = f'aspatoys-{args.version}.apk'
 if args.apk.name != name:
     raise SystemExit(f'Expected APK filename {name}.')
+# 仓库已迁到 aspatoys，但 2.1.1 及更早版本只接受旧地址，改掉会让它们无法应用内更新。
+# 新版本解析清单时会自行换成 aspatoys；旧地址靠 GitHub 的仓库跳转生效。
 repo = 'higashitaniyume/AstralParty.Toys.Android'
 
 

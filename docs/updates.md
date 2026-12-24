@@ -43,7 +43,7 @@
 
 「设置 → 软件更新」提供检查、下载、安装三个操作，以及自动检查、自动下载、自动打开系统安装开关。自动检查在打开应用时触发，不是后台定时任务；下载在当前应用进程继续进行。进程退出后可以重新检查和下载。
 
-软件更新使用 Android 仓库：`higashitaniyume/AstralParty.Toys.Android`，不会下载 Win EXE。优先 version.json 的 androidApk 包，旧发行版没有清单时读取 GitHub Release API。未发现新版本不下载，不请求安装权限。
+软件更新使用 Android 仓库：`aspatoys/AstralParty.Toys.Android`，不会下载 Win EXE。`version.json` 里的下载地址仍写迁移前的 `higashitaniyume/AstralParty.Toys.Android`，因为 2.1.1 及更早版本只接受该地址；新版本解析时会换成 `aspatoys`。优先 version.json 的 androidApk 包，旧发行版没有清单时读取 GitHub Release API。未发现新版本不下载，不请求安装权限。
 
 下载后验证 APK 的包名、版本号递增、SHA-256，以及与当前应用和固定正式证书一致的签名。签名 SHA-256 为 `7cdb0644cd2bc4370152643950dde7b8cbf99ba4f770e094e9ecb775ca392bcc`。验证失败不会打开安装界面。
 

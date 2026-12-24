@@ -981,7 +981,7 @@ private fun SettingsDetailView(
                     RepositoryItem(
                         title = "安卓版 Toys 仓库",
                         description = "安卓端模组管理、加载器部署与游戏内悬浮窗",
-                        url = "https://github.com/higashitaniyume/AstralParty.Toys.Android",
+                        url = "https://github.com/aspatoys/AstralParty.Toys.Android",
                         onOpenUrl = openUrl,
                     )
 

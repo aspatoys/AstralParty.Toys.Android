@@ -24,7 +24,9 @@ class GitHubUpdates(
 ) {
     companion object {
         const val LOADER_REPO = "higashitaniyume/CesiumLoader"
-        const val APP_REPO = "higashitaniyume/AstralParty.Toys.Android"
+        const val APP_REPO = "aspatoys/AstralParty.Toys.Android"
+        /** 仓库迁移前的名字。发行清单仍写这个地址（2.1.1 及更早版本只认它），解析时换成 [APP_REPO]，不依赖 GitHub 跳转。 */
+        private const val LEGACY_APP_REPO = "higashitaniyume/AstralParty.Toys.Android"
         const val CNB_ORG = "aspatoys"
         const val LOADER_PACKAGE = "https://github.com/$LOADER_REPO/releases/latest/download/cesium-loader.zip"
         const val LOADER_MANIFEST = "https://github.com/$LOADER_REPO/releases/latest/download/version.json"
@@ -80,7 +82,11 @@ class GitHubUpdates(
             require(SemVer.parse(ver) != null) { "更新版本号无效。" }
             val pkg = (root["packages"] as? JsonObject)?.get(if (loader) "loaderZip" else "androidApk") as? JsonObject
                 ?: error("清单没有对应平台的更新包。")
-            val url = pkg.string("url"); verifyAssetUrl(url, repo)
+            val url = pkg.string("url").let { raw ->
+                val legacy = "https://github.com/$LEGACY_APP_REPO/releases/download/"
+                if (repo == APP_REPO && raw.startsWith(legacy)) "https://github.com/$APP_REPO/releases/download/" + raw.removePrefix(legacy) else raw
+            }
+            verifyAssetUrl(url, repo)
             val sha = pkg.string("sha256").lowercase()
             require(sha.matches(Regex("[0-9a-f]{64}"))) { "更新包缺少 SHA-256。" }
             val tag = root.string("releaseTag")
