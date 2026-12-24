@@ -72,7 +72,7 @@ fun CesiumLoaderSection(
     val expanded = mods.loaderExpanded ?: false
     LaunchedEffect(status) {
         if (status != null && mods.loaderExpanded == null) {
-            mods.loaderExpanded = !status.loaderPayload || !status.injected ||
+            mods.loaderExpanded = !status.loaderPayload || !status.entryPresent ||
                 status.overlayState == BuiltinOverlay.State.DISABLED || status.overlayState == BuiltinOverlay.State.MISSING
         }
     }
@@ -182,7 +182,7 @@ fun CesiumLoaderSection(
                     ) { Text("导入发布包") }
 
                     val canToggle = status?.let { it.supportedVersion && it.loaderPayload } == true
-                    val isInjected = status?.injected == true
+                    val isInjected = status?.entryPresent == true
                     val toggleLabel = if (isInjected) "禁用加载器" else "启用加载器"
                     OutlinedButton(
                         modifier = Modifier.fillMaxWidth(),
@@ -203,6 +203,14 @@ fun CesiumLoaderSection(
                             }
                             Text("加载器", maxLines = 1)
                         }
+                    }
+
+                    if (status?.unknownCacheHook == true) {
+                        Text(
+                            "本机没有这份缓存的原包记录，不能在这里禁用。想恢复官方原包，可以在游戏内修复资源。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
                     }
 
                     OutlinedButton(
@@ -328,12 +336,15 @@ fun CesiumLoaderSection(
                     pickReleaseZip.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
                     return@ConfirmDialog
                 }
+                if (action == "注入游戏") {
+                    mods.injectGame(targetLabel)
+                    return@ConfirmDialog
+                }
                 run(action) { log ->
                     when (action) {
                         ForceUninstallAction -> installer.forceUninstall(log)
                         "禁用加载器" -> installer.setEnabled(false, log)
                         "启用加载器" -> installer.setEnabled(true, log)
-                        "注入游戏" -> installer.injectGame(log)
                         else -> installer.install(log)
                     }
                 }

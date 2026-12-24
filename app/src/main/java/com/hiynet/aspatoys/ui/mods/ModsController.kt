@@ -275,6 +275,11 @@ class ModsController(
         }
     }
 
+    /** 概览页与「模组」页共用的注入流程；只重写缓存入口，不动 SDK、模组和配置。 */
+    fun injectGame(targetLabel: String) = runLoader("注入游戏 → $targetLabel") { log ->
+        LoaderInstaller(context, gamePackage).injectGame(log)
+    }
+
     /** 进入页面时刷新加载器状态，只有清单失效时才重扫目录。 */
     fun onEnter() {
         if (scannedVersion != repo.version) refresh()

@@ -127,7 +127,16 @@ class LoaderInstaller(
 
         /** 按 `(bundlePath, sha256)` 缓存资源钩子与引导钩子检测结果，避免重复解压 18 MB 缓存包。 */
         private val assetHooksCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
-        private val bootHookCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+        private val bootHookCache = java.util.concurrent.ConcurrentHashMap<String, BootHook>()
+
+        /** 读不懂的包也要记下来，否则每次刷新都会重读一遍。 */
+        private enum class BootHook(val present: Boolean?) {
+            PRESENT(true), ABSENT(false), UNREADABLE(null);
+
+            companion object {
+                fun of(state: Boolean?) = entries.first { it.present == state }
+            }
+        }
 
         /** 按 `(catalogPath, size, mtime)` 缓存 `catalog_*.json` 中 `AstralParty.Runtime.dll` 的目标哈希。 */
         private val catalogHashCache = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -252,7 +261,21 @@ class LoaderInstaller(
         val legacyBootstrapFound: Boolean = false,
         /** `logs/bootstrap-*.log` 中最新一份文件名；为空说明游戏尚未成功进入托管引导或无日志写入权限。 */
         val latestBootLog: String? = null,
-    )
+        /**
+         * 缓存版本不认识、但加载器文件还在时，实际查一遍缓存包里有没有加载器入口：
+         * `true` = 有，只是本机没有恢复记录（换过设备、清过数据），游戏照常加载；
+         * `false` = 没有，多半是游戏热更新换了新缓存；`null` = 没查或包读不懂。
+         */
+        val unknownCacheHook: Boolean? = null,
+    ) {
+        /** 游戏启动时会经过加载器入口，不管本机认不认识这份缓存。 */
+        val entryPresent: Boolean get() = injected || unknownCacheHook == true
+
+        /** 加载器文件还在，只差把入口重新写进当前缓存。用户主动停用的不算。 */
+        val needsReinject: Boolean
+            get() = shizukuGranted && bundleSha256 != null && loaderPayload && !injected &&
+                !supportedVersion && unknownCacheHook == false
+    }
 
     private val isChannel = gamePackage != GAME_PACKAGE
     private val loaderRoot = AndroidPaths.gameLoaderDir(gamePackage).invariantSeparatorsPath
@@ -293,7 +316,7 @@ class LoaderInstaller(
         val cacheKey = "$path#$sha"
         assetHooksCache[cacheKey]?.let { return it }
         val bytes = runCatching { bundleIo.read(path) }.getOrNull() ?: return null
-        hookState(bytes)?.let { bootHookCache[cacheKey] = it }
+        bootHookCache[cacheKey] = BootHook.of(hookState(bytes))
         val state = assetHooksState(bytes) ?: return null
         assetHooksCache[cacheKey] = state
         return state
@@ -304,13 +327,16 @@ class LoaderInstaller(
         if (!serviceAvailable() || !permissionGranted()) return null
         val path = runCatching { resolveBundle() }.getOrNull() ?: return null
         val sha = runCatching { bundleIo.hash(path) }.getOrNull() ?: return null
+        return bootHookIn(path, sha)
+    }
+
+    /** 要读整个缓存包，所以同一份内容只查一次；读取失败不记，下次再试。 */
+    private fun bootHookIn(path: String, sha: String): Boolean? {
         val cacheKey = "$path#$sha"
-        bootHookCache[cacheKey]?.let { return it }
-        val bytes = runCatching { bundleIo.read(path) }.getOrNull() ?: return null
+        bootHookCache[cacheKey]?.let { return it.present }
+        val bytes = runCatching { bundleIo.read(path) }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
         assetHooksState(bytes)?.let { assetHooksCache[cacheKey] = it }
-        val state = hookState(bytes) ?: return null
-        bootHookCache[cacheKey] = state
-        return state
+        return BootHook.of(hookState(bytes)).also { bootHookCache[cacheKey] = it }.present
     }
 
     // ---------------------------------------------------------------- 状态
@@ -342,6 +368,8 @@ class LoaderInstaller(
         val state = transaction.classify(sha, path)
 
         val payloadReady = runCatching { hasPayload() }.getOrDefault(false)
+        val unknownCacheHook =
+            if (state == LoaderBundleTransaction.State.UNKNOWN && payloadReady && sha != null) bootHookIn(path, sha) else null
         val latestBootLog = if (!payloadReady) null else runCatching {
             loaderFs.listFiles("$loaderRoot/logs")
                 .filter { it.startsWith("bootstrap-") && it.endsWith(".log") }
@@ -370,6 +398,8 @@ class LoaderInstaller(
                 sha == null -> "读不到缓存包指纹"
                 state == LoaderBundleTransaction.State.ORIGINAL -> "原版缓存包，可以安装"
                 state == LoaderBundleTransaction.State.INSTALLED -> "已识别当前缓存的加载器入口，可更新或还原"
+                unknownCacheHook == true -> "当前缓存已带加载器入口，但本机没有它的恢复记录，游戏可以正常加载"
+                unknownCacheHook == false -> "当前缓存里没有加载器入口，重新注入即可"
                 else -> "未知缓存版本，安装时将在本机检查并编辑当前程序集"
             },
             cacheState = when (state) {
@@ -383,6 +413,7 @@ class LoaderInstaller(
                 loaderFs.exists("$loaderRoot/${com.hiynet.aspatoys.data.updates.ManagedLoaderUpdate.LEGACY_BOOTSTRAP_RELATIVE}")
             }.getOrDefault(false),
             latestBootLog = latestBootLog,
+            unknownCacheHook = unknownCacheHook,
         )
     }
 

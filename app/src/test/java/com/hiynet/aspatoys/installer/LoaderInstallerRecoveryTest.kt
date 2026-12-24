@@ -252,6 +252,64 @@ class LoaderInstallerRecoveryTest {
         assertEquals(null, LoaderInstaller.hookState(ByteArray(64) { 7 }))
     }
 
+    private val sdkPath = "${LoaderInstaller.LOADER_ROOT}/sdk/CesiumLoader.SDK.dll"
+
+    @Test
+    fun hotUpdatedCacheWithoutEntryIsReportedForReinjectionAndReadOnlyOnce() {
+        io.files[sdkPath] = byteArrayOf(1)
+        io.files[remotePath] = originalBytes
+        io.hashes[remotePath] = "a1".repeat(32)
+
+        val status = installer().status()
+        repeat(3) { installer().status() }
+
+        assertEquals(false, status.unknownCacheHook)
+        assertTrue(status.needsReinject)
+        assertFalse(status.entryPresent)
+        assertEquals("the whole bundle is read once per sha256", 1, io.reads.count { it == remotePath })
+    }
+
+    @Test
+    fun unrecordedCacheThatAlreadyCarriesTheEntryIsNotReportedForReinjection() {
+        io.files[sdkPath] = byteArrayOf(1)
+        io.files[remotePath] = patchedBytes
+        io.hashes[remotePath] = "a2".repeat(32)
+
+        val status = installer().status()
+
+        assertEquals("未知版本", status.cacheState)
+        assertTrue(status.entryPresent)
+        assertFalse(status.needsReinject)
+    }
+
+    @Test
+    fun unreadableCacheIsNotGuessedNorReadAgain() {
+        io.files[sdkPath] = byteArrayOf(1)
+        io.files[remotePath] = ByteArray(64) { 7 }
+        io.hashes[remotePath] = "a3".repeat(32)
+
+        val status = installer().status()
+        installer().status()
+
+        assertEquals(null, status.unknownCacheHook)
+        assertFalse(status.needsReinject)
+        assertEquals(1, io.reads.count { it == remotePath })
+    }
+
+    @Test
+    fun bundleIsNotReadWhenTheCacheIsKnownOrThePayloadIsMissing() {
+        io.files[remotePath] = originalBytes
+        io.hashes[remotePath] = "a4".repeat(32)
+        assertFalse(installer().status().needsReinject)
+
+        io.files[sdkPath] = byteArrayOf(1)
+        io.hashes[remotePath] = LoaderInstaller.ORIGINAL_SHA256
+        val disabled = installer().status()
+        assertTrue(disabled.supportedVersion)
+        assertFalse(disabled.needsReinject)
+        assertEquals(0, io.reads.count { it == remotePath })
+    }
+
     @Test
     fun forceUninstallRestoresEveryCacheWhateverItsStateAndDeletesTheLoader() {
         fun cache(name: String) = "/sdcard/Android/data/${LoaderInstaller.GAME_PACKAGE}/files/com.unity.addressables/" +
@@ -337,10 +395,14 @@ class LoaderInstallerRecoveryTest {
     private class FakeIo : BundleIo {
         val files = mutableMapOf<String, ByteArray>()
         val hashes = mutableMapOf<String, String>()
+        val reads = mutableListOf<String>()
         var stopCount = 0
         var publishCount = 0
 
-        override fun read(path: String): ByteArray = files[path] ?: ByteArray(0)
+        override fun read(path: String): ByteArray {
+            reads += path
+            return files[path] ?: ByteArray(0)
+        }
 
         override fun hash(path: String): String = hashes[path] ?: sha(files[path] ?: ByteArray(0))
 

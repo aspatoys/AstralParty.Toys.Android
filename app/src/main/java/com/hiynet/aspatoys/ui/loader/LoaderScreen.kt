@@ -104,6 +104,7 @@ import com.hiynet.aspatoys.installer.RootShell
 import com.hiynet.aspatoys.installer.ShizukuShell
 import com.hiynet.aspatoys.ui.components.DiagnosticExportButton
 import com.hiynet.aspatoys.ui.components.EmphasisButton
+import com.hiynet.aspatoys.ui.components.MessageBanner
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.components.Pill
 import com.hiynet.aspatoys.ui.components.SkeletonLine
@@ -140,6 +141,7 @@ fun OverviewScreen(
     val status = mods.loaderStatus
     var mode by remember { mutableStateOf(settings.privilegeMode) }
     val operationBusy = updates.loaderBusy || Operations.busy
+    val badge = loaderBadge(status)
 
     fun selectGame(next: String) {
         if (updates.loaderBusy || Operations.busy) return
@@ -204,6 +206,13 @@ fun OverviewScreen(
                 color = MaterialTheme.colorScheme.error,
             )
         }
+
+        GameActions(
+            badge = badge,
+            enabled = !operationBusy && !mods.loaderBusy && mods.busyModIds.isEmpty() && mods.pendingDeleteIds.isEmpty(),
+            onInject = { mods.injectGame(targetLabel) },
+            onLaunch = { launchGame(context, gamePackage, targetLabel)?.let { Snackbars.show(it) } },
+        )
 
         ToysSection("访问权限") {
             PrivilegeModeCard(
@@ -277,16 +286,17 @@ fun OverviewScreen(
                         "加载器",
                         when {
                             current.injected && !current.loaderPayload -> "注入入口存在，载荷缺失"
-                        current.injected -> "已启用"
+                            current.entryPresent -> "已启用"
+                            current.needsReinject -> "需要重新注入（文件都在）"
                             current.supportedVersion && current.loaderPayload -> "已禁用（保留本地文件）"
                             else -> "未安装或状态未知"
                         },
-                        if (current.injected && current.loaderPayload) StatusTone.Good else StatusTone.Neutral,
+                        if (current.entryPresent && current.loaderPayload) StatusTone.Good else StatusTone.Neutral,
                     )
                     StatusLine("原包恢复", if (current.hasBackup) "已校验原包可用" else "无可用恢复来源", if (current.hasBackup) StatusTone.Good else StatusTone.Neutral)
                     StatusLine(
                         "启动日志",
-                        current.latestBootLog ?: if (current.injected) "暂无（重启游戏后生成）" else "—",
+                        current.latestBootLog ?: if (current.entryPresent) "暂无（重启游戏后生成）" else "—",
                     )
                     current.ownershipWarning?.let { warning ->
                         Spacer(Modifier.height(2.dp))
@@ -296,7 +306,7 @@ fun OverviewScreen(
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
-                    if (current.injected && current.latestBootLog == null && !rootMode && current.ownershipWarning == null) {
+                    if (current.entryPresent && current.latestBootLog == null && !rootMode && current.ownershipWarning == null) {
                         Spacer(Modifier.height(2.dp))
                         Text(
                             "非 Root Shizuku 模式下如重启游戏后仍无悬浮窗且启动日志为空，可能是系统限制了游戏目录属主或权限，可导出诊断日志排查，或改用 Root 启动 Shizuku / Root 模式。",
@@ -373,6 +383,7 @@ internal enum class LoaderBadge(val label: String, val good: Boolean = false, va
     READY("就绪", good = true),
     CHECKING("检测中"),
     DISABLED("已禁用"),
+    REINJECT("需要重新注入", bad = true),
     UNAUTHORIZED("未授权", bad = true),
     MISSING("载荷缺失", bad = true),
     UNKNOWN("状态未知"),
@@ -384,10 +395,40 @@ internal fun loaderBadge(status: LoaderInstaller.Status?): LoaderBadge = when {
     status.note == "状态读取失败" -> LoaderBadge.UNKNOWN
     !status.shizukuGranted -> LoaderBadge.UNAUTHORIZED
     status.injected && !status.loaderPayload -> LoaderBadge.MISSING
-    status.injected -> LoaderBadge.READY
+    // 缓存带入口但本机没有恢复记录：游戏照常加载，重新注入也不会改变什么。
+    status.entryPresent -> LoaderBadge.READY
+    status.needsReinject -> LoaderBadge.REINJECT
     !status.supportedVersion -> LoaderBadge.UNKNOWN
     status.loaderPayload -> LoaderBadge.DISABLED
     else -> LoaderBadge.UNINSTALLED
+}
+
+/** 启动游戏；游戏热更新冲掉加载器入口时，先提示并给出「注入游戏」。每个状态只有一个主按钮。 */
+@Composable
+private fun GameActions(
+    badge: LoaderBadge,
+    enabled: Boolean,
+    onInject: () -> Unit,
+    onLaunch: () -> Unit,
+) {
+    val needsReinject = badge == LoaderBadge.REINJECT
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (needsReinject) {
+            MessageBanner(
+                "当前游戏缓存里没有加载器，多半是游戏刚热更新过。重新注入即可，模组和配置都会保留。注入时会先自动关闭游戏。",
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            if (needsReinject) {
+                EmphasisButton(primary = true, onClick = onInject, enabled = enabled) { Text("注入游戏", maxLines = 1) }
+            }
+            EmphasisButton(
+                primary = badge == LoaderBadge.READY,
+                onClick = onLaunch,
+                enabled = enabled && (badge == LoaderBadge.READY || badge == LoaderBadge.DISABLED),
+            ) { Text("启动游戏", maxLines = 1) }
+        }
+    }
 }
 
 /**
