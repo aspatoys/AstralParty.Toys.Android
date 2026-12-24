@@ -13,11 +13,12 @@ using FairyGUI;
 using FairyGUI.Utils;
 using UnityEngine;
 
-[assembly: ModManifest("Cesium Android FloatingWindow", "1.2.0", "TenkinMori/囚鱼玖", "为CesiumLoader安卓端定制的悬浮窗口", Permissions = ModPermission.ReadGameState | ModPermission.UI | ModPermission.FileWrite | ModPermission.SpeedHack)]
+[assembly: ModManifest("Cesium Android FloatingWindow", CesiumOverlayMod.ModEntry.OverlayVersion, "TenkinMori/囚鱼玖", "为CesiumLoader安卓端定制的悬浮窗口", Permissions = ModPermission.ReadGameState | ModPermission.UI | ModPermission.FileWrite | ModPermission.SpeedHack)]
 namespace CesiumOverlayMod
 {
     public static class ModEntry
     {
+        internal const string OverlayVersion = "1.3.0";
         public static void Main() { ModBase.Run(new OverlayController(), tag: "CesiumOverlay"); }
     }
 
@@ -79,7 +80,7 @@ namespace CesiumOverlayMod
         private bool Compact => Mathf.Min(width, height) <= 1200f;
 
         public override string Name => "Cesium Android FloatingWindow";
-        public override string Version => "1.2.0";
+        public override string Version => ModEntry.OverlayVersion;
 
         public override void OnLoad() { SpeedPanel.BeginSession(); }
 

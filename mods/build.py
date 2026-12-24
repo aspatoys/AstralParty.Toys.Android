@@ -1,6 +1,7 @@
 """Build the in-game overlay without replacing the official SDK or game payload."""
 import argparse
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -102,12 +103,14 @@ if not args.overlay_only:
     shutil.copy2(api, staged / 'CesiumLoader.Mobile.API.dll')
 shutil.copy2(overlay, target / overlay.name)
 shutil.copy2(ROOT / 'CesiumOverlayMod/overlay.png', target / 'overlay.png')
+entry = (ROOT / 'CesiumOverlayMod/ModEntry.cs').read_text(encoding='utf-8')
+overlay_version = re.search(r'const string OverlayVersion = "([0-9.]+)"', entry).group(1)
 icons = target / 'icons'
 icons.mkdir(parents=True, exist_ok=True)
 for icon in (ROOT / 'CesiumOverlayMod/icons').glob('*.png'):
     shutil.copy2(icon, icons / icon.name)
 (target / 'CesiumOverlayMod.json').write_text(json.dumps({
-    'id': 'CesiumOverlayMod', 'name': 'Cesium Android FloatingWindow', 'version': '1.2.1',
+    'id': 'CesiumOverlayMod', 'name': 'Cesium Android FloatingWindow', 'version': overlay_version,
     'author': 'TenkinMori/囚鱼玖',
     'description': '为CesiumLoader安卓端定制的悬浮窗口',
     'sdkVersion': '2.8.6', 'permissions': 141, 'platforms': ['android'],

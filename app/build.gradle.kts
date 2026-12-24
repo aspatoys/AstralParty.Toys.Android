@@ -204,9 +204,9 @@ val syncLoaderAssets = tasks.register("syncLoaderAssets") {
                 ?.readText()?.contains("2.7.2-android-pinch") == true) {
             "缺少内置悬浮窗：$buildModsHint"
         }
-        // 清单里的版本号是 build.py 写死的常量，只看它会把任意旧二进制放行，
-        // 所以再读一遍 DLL，确认它确实出自当前源码。
-        val overlayVersion = "1.2.1"
+        val entry = File(repoRootDir, "mods/CesiumOverlayMod/ModEntry.cs").readText()
+        val overlayVersion = Regex("""const string OverlayVersion = "([0-9.]+)" """.trim())
+            .find(entry)?.groupValues?.get(1) ?: error("无法读取悬浮窗版本")
         val overlayManifest = File(assetsCesium, "mods/CesiumOverlayMod/CesiumOverlayMod.json")
         val declaredVersion = Regex("\"version\"\\s*:\\s*\"([^\"]+)\"")
             .find(overlayManifest.takeIf { it.isFile }?.readText().orEmpty())?.groupValues?.get(1)
