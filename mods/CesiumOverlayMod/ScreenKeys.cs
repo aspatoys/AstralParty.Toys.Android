@@ -11,10 +11,16 @@ namespace CesiumOverlayMod
     {
         private sealed class CircleHit : IHitTest
         {
+            private readonly ScreenKeyGesture gesture;
+            internal CircleHit(ScreenKeyGesture gesture) { this.gesture = gesture; }
+
             public bool HitTest(Rect rect, Vector2 point)
             {
                 float r = rect.width * .5f;
-                return (point - rect.center).sqrMagnitude <= r * r;
+                if ((point - rect.center).sqrMagnitude <= r * r) return true;
+                // The battle camera polls Stage.isTouchOnUI before onTouchMove
+                // repositions the disk. CaptureTouch alone only routes events.
+                return gesture.Owner.HasValue && TouchReader.HitsOwner(gesture, HitTestContext.screenPoint);
             }
         }
 
@@ -138,7 +144,6 @@ namespace CesiumOverlayMod
             var button = new GComponent { opaque = true };
             button.SetSize(d, d);
             button.SetXY((box.Width - d) / 2, box.Height - d);
-            ((Container)button.displayObject).hitArea = new CircleHit();
             host.AddChild(button);
             if (keyDisk == null)
             {
@@ -158,6 +163,7 @@ namespace CesiumOverlayMod
                 OverlayTheme.OnPrimary, true).singleLine = true;
 
             var view = new KeyView { Key = key, Host = host, Disk = disk, Chord = chord, Note = key.Note };
+            ((Container)button.displayObject).hitArea = new CircleHit(view.Gesture);
             button.onTouchBegin.Add((EventContext e) =>
             {
                 e.StopPropagation();
@@ -195,29 +201,49 @@ namespace CesiumOverlayMod
             Feedback(view, false);
         }
 
-        // FairyGUI delivers both Ended and Canceled through onTouchEnd. Read only the
-        // phase of the matching Unity finger, without taking a dependency on InputLegacy.
-        private static class TouchPhaseReader
+        // Use the same Unity sample as Stage.GetHitTarget, without linking InputLegacy.
+        private static class TouchReader
         {
             private static readonly Type Input = RuntimeAssemblyService.FindType("UnityEngine.Input");
             private static readonly PropertyInfo Count = Input?.GetProperty("touchCount");
             private static readonly MethodInfo Touch = Input?.GetMethod("GetTouch", new[] { typeof(int) });
             private static readonly PropertyInfo Finger = Touch?.ReturnType.GetProperty("fingerId");
             private static readonly PropertyInfo Phase = Touch?.ReturnType.GetProperty("phase");
+            private static readonly PropertyInfo Position = Touch?.ReturnType.GetProperty("position");
+
+            private static object FindTouch(int id)
+            {
+                if (Count == null || Finger == null) return null;
+                int count = (int)Count.GetValue(null, null);
+                for (int i = 0; i < count; i++)
+                {
+                    object touch = Touch.Invoke(null, new object[] { i });
+                    if ((int)Finger.GetValue(touch, null) == id) return touch;
+                }
+                return null;
+            }
+
+            internal static bool HitsOwner(ScreenKeyGesture gesture, Vector2 probe)
+            {
+                try
+                {
+                    int id = gesture.Owner.Value;
+                    object touch = FindTouch(id);
+                    if (touch == null || Position == null) return false;
+                    var p = (Vector2)Position.GetValue(touch, null);
+                    return gesture.HitCaptured(id, p.x, p.y, probe.x, probe.y);
+                }
+                catch { return false; } // Preserve normal hit testing without Unity touch data.
+            }
+
             internal static bool Canceled(int id)
             {
                 try
                 {
-                    if (Count == null || Finger == null || Phase == null) return false;
-                    int count = (int)Count.GetValue(null);
-                    for (int i = 0; i < count; i++)
-                    {
-                        object touch = Touch.Invoke(null, new object[] { i });
-                        if ((int)Finger.GetValue(touch) == id) return Phase.GetValue(touch).ToString() == "Canceled";
-                    }
+                    object touch = FindTouch(id);
+                    return touch != null && Phase?.GetValue(touch, null)?.ToString() == "Canceled";
                 }
-                catch { } // Unknown phase: a normal release. Treating it as canceled would swallow every tap.
-                return false;
+                catch { return false; } // Unknown phase must not swallow normal taps.
             }
         }
 
@@ -227,7 +253,7 @@ namespace CesiumOverlayMod
             int id = e.inputEvent.touchId;
             var gesture = view.Gesture;
             if (gesture.Owner != id) return;
-            if (end && TouchPhaseReader.Canceled(id)) { CancelKey(view); return; }
+            if (end && TouchReader.Canceled(id)) { CancelKey(view); return; }
             var p = GRoot.inst.GlobalToLocal(e.inputEvent.position);
             if (gesture.Move(id, p.x, p.y) == KeyAction.Drag)
             {

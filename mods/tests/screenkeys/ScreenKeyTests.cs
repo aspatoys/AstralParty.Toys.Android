@@ -62,13 +62,19 @@ internal static class ScreenKeyTests
         a.Begin(4, 10, 30, 0, 8);
         b.Begin(5, 10, 30, 0, 8);
         Check(a.End(5) == KeyAction.None && b.Move(4, 200, 200) == KeyAction.None, "ignore other finger");
+        Check(a.HitCaptured(4, 900, 500, 900, 500), "camera sees UI even before the button catches up");
+        Check(!a.HitCaptured(5, 900, 500, 900, 500), "other finger is not captured");
+        Check(!a.HitCaptured(4, 900, 500, 902, 500), "unrelated map position stays touchable");
         Check(a.Move(4, 10, 38) == KeyAction.Drag && a.Tick(1) == KeyAction.None, "drag threshold");
         Check(b.Tick(.3f) == KeyAction.Hold && b.Tick(1) == KeyAction.None, "hold once");
         Check(a.Move(4, 10, 30) == KeyAction.Drag && a.End(4) == KeyAction.Save, "drag stays drag");
+        Check(!a.HitCaptured(4, 900, 500, 900, 500), "release restores camera hit testing");
+        Check(b.HitCaptured(5, 123, 444, 123.1f, 444), "hold remains on UI after sliding off");
         Check(b.Move(5, 300, 300) == KeyAction.None && b.End(5) == KeyAction.Release, "hold until up");
         a.Begin(0, 0, 0, 0, 8);
         Check(a.Cancel() == KeyAction.Release && a.End(0) == KeyAction.None, "cancel before tap");
 
+        Check(!a.HitCaptured(0, 1, 2, 1, 2), "cancel restores camera hit testing");
         GRoot.inst = new GRoot();
         VirtualKeyboard.Install();
         var kb = VirtualKeyboard.Instance;

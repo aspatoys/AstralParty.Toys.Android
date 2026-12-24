@@ -23,6 +23,11 @@ namespace CesiumOverlayMod
             return true;
         }
 
+        // The UI probe and the Unity touch use physical pixels. Allow for float
+        // rounding when FairyGUI flips the vertical coordinate twice.
+        internal bool HitCaptured(int id, float x, float y, float probeX, float probeY) =>
+            Owner == id && Math.Abs(x - probeX) < .5f && Math.Abs(y - probeY) < .5f;
+
         internal KeyAction Tick(float now)
         {
             if (!Owner.HasValue || mode != KeyAction.None || now - startTime < .30f) return KeyAction.None;
