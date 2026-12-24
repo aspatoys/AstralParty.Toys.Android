@@ -25,6 +25,8 @@ import com.hiynet.aspatoys.data.market.MarketModSummary
 import com.hiynet.aspatoys.data.market.MarketModVersion
 import com.hiynet.aspatoys.data.market.PackageCheckReport
 import com.hiynet.aspatoys.data.market.ResourceDetail
+import com.hiynet.aspatoys.data.market.StickerKind
+import com.hiynet.aspatoys.data.market.StickerTarget
 import com.hiynet.aspatoys.data.market.ResourceListItem
 import com.hiynet.aspatoys.data.market.ResourceSummary
 import com.hiynet.aspatoys.data.market.ResourceTypeItem
@@ -65,8 +67,8 @@ class MarketController(
     var onNavigation: (MarketNavigation) -> Unit = {}
 
     enum class Mode(val label: String) {
-        MODS("模组市场"),
-        RESOURCES("资源市场"),
+        MODS("模组"),
+        RESOURCES("资源"),
     }
 
     var mode by mutableStateOf(Mode.MODS)
@@ -82,8 +84,12 @@ class MarketController(
     var baseUrl by mutableStateOf(settings.marketBaseUrl)
         private set
 
+    /** 搜索框里的文字；按下搜索键（[submitSearch]）或清空之后才生效。 */
     var query by mutableStateOf("")
         private set
+
+    /** 列表正在用的搜索词。 */
+    private var searched by mutableStateOf("")
 
     var sort by mutableStateOf(SortDownloads)
         private set
@@ -96,13 +102,7 @@ class MarketController(
         private set
     var resourceTypes by mutableStateOf<List<ResourceTypeItem>>(emptyList())
         private set
-    var resourceItems by mutableStateOf<List<ResourceListItem>>(emptyList())
-        private set
     var resourceTags by mutableStateOf<List<String>>(emptyList())
-        private set
-    var resourceTotal by mutableStateOf(0)
-        private set
-    var resourcePage by mutableStateOf(1)
         private set
     var resourceDetail by mutableStateOf<ResourceDetail?>(null)
         private set
@@ -114,24 +114,7 @@ class MarketController(
         private set
     var resourceDetailError by mutableStateOf<String?>(null)
         private set
-    val resourcePageCount: Int get() = if (resourceTotal <= 0) 1 else (resourceTotal + PageSize - 1) / PageSize
-
-    var items by mutableStateOf<List<MarketListItem>>(emptyList())
-        private set
-
     var tags by mutableStateOf<List<String>>(emptyList())
-        private set
-
-    var total by mutableStateOf(0)
-        private set
-
-    var loading by mutableStateOf(false)
-        private set
-
-    var loadingMore by mutableStateOf(false)
-        private set
-
-    var error by mutableStateOf<String?>(null)
         private set
 
     /** 模组 ID → 已缓存的封面文件路径。 */
@@ -175,7 +158,6 @@ class MarketController(
 
     private data class PendingDetail(val mode: Mode, val id: String, val version: String? = null)
 
-    private var loadedPage = 0
     private var cancellation: HttpCancellation? = null
     private var pendingDetail: PendingDetail? = null
     private var detailJob: Job? = null
@@ -198,37 +180,166 @@ class MarketController(
         clearResourceDetail()
     }
 
-    /** 当前页码；翻页由 [goToPage] 负责替换列表，不再只追加。 */
-    var page by mutableStateOf(1)
-        private set
+    // ============================== 列表 ==============================
 
-    val pageCount: Int get() = if (total <= 0) 1 else (total + PageSize - 1) / PageSize
+    private data class ListKey(
+        val source: String,
+        val language: String,
+        val type: String,
+        val query: String,
+        val tag: String,
+        val sort: String,
+    ) {
+        /** 没有任何筛选，可以把完整目录里的可更新模组都置顶。 */
+        val unfiltered: Boolean get() = query.isBlank() && tag.isBlank()
+    }
 
-    val hasMore: Boolean get() = items.size < total
+    private fun listKey(target: Mode) = ListKey(
+        source = baseUrl,
+        language = settings.language(),
+        type = if (target == Mode.RESOURCES) resourceType else "",
+        query = searched,
+        tag = tag,
+        sort = sort,
+    )
+
+    private val modFeed = PagedFeed<ListKey, MarketModSummary>(
+        scope = scope,
+        idOf = { modKey(it.id) },
+        describe = { describe(it, "读取模组目录失败") },
+        fetch = { key, page, token ->
+            val result = withContext(Dispatchers.IO) {
+                client.list(key.source, key.language, key.query, key.tag, key.sort, page, PageSize, token)
+            }
+            if (page == 1) installedVersions = withContext(Dispatchers.IO) { installedIndex() }
+            tags = result.tags
+            FeedPage(result.items, result.total, page.toLong() * PageSize >= result.total)
+        },
+        onPage = { first, added ->
+            if (first) pinned = emptyList()
+            // 筛选后只在第一页里挑可更新的置顶；后面翻到的留在原位，免得列表往下跳。
+            pinUpdates(if (first) added.map { modKey(it.id) } else emptyList())
+            prepareRows()
+        },
+    )
+
+    private val resourceFeed = PagedFeed<ListKey, ResourceSummary>(
+        scope = scope,
+        idOf = { modKey(it.id) },
+        describe = { describe(it, "读取资源目录失败") },
+        fetch = { key, page, token ->
+            val result = withContext(Dispatchers.IO) {
+                client.listResources(
+                    baseUrl = key.source,
+                    language = key.language,
+                    type = key.type.ifBlank { null },
+                    query = key.query.ifBlank { null },
+                    tag = key.tag.ifBlank { null },
+                    sort = key.sort,
+                    page = page,
+                    pageSize = PageSize,
+                    cancellation = token,
+                )
+            }
+            if (page == 1) installedResources = withContext(Dispatchers.IO) { installedResourceIndex() }
+            if (result.types.isNotEmpty()) resourceTypes = result.types.filter { it.enabled }
+            resourceTags = result.tags
+            FeedPage(result.items, result.total, page.toLong() * PageSize >= result.total)
+        },
+        onPage = { _, added ->
+            loadResourceCovers(added)
+            stickers.refresh(added.map { StickerTarget(StickerKind.RESOURCE, it.id) })
+        },
+    )
+
+    private val feed: PagedFeed<ListKey, *> get() = if (mode == Mode.RESOURCES) resourceFeed else modFeed
+
+    val loading: Boolean get() = feed.loading
+    val loadingMore: Boolean get() = feed.loadingMore
+    val canLoadMore: Boolean get() = feed.canLoadMore
+    val listFinished: Boolean get() = feed.finished
+    val listPage: Int get() = feed.page
+    val error: String? get() = feed.error
+
+    /** 失败的是第一页或下拉刷新；为 false 时是继续往下翻失败。 */
+    val errorAtTop: Boolean get() = feed.retryFirst
+    val listEmpty: Boolean get() = feed.items.isEmpty()
+    val modTotal: Int get() = modFeed.total
+    val resourceTotal: Int get() = resourceFeed.total
+
+    private var installedVersions by mutableStateOf<Map<String, Pair<String, Boolean>>>(emptyMap())
+    private var installedResources by mutableStateOf<Map<String, String>>(emptyMap())
+
+    /**
+     * 置顶的可更新模组。加载第一页时重新挑，之后只会往里加：
+     * 更新完一个，它留在原位变成「已安装」，不会从手指下面跳走。
+     */
+    private var pinned by mutableStateOf<List<String>>(emptyList())
+
+    /** 列表里的模组：可更新的在最前，其余按服务端顺序，往下翻时一直追加。 */
+    val displayedMods: List<MarketListItem> by derivedStateOf {
+        val extra = if (modFeed.key?.unfiltered == true) catalog else emptyMap()
+        arrange(modFeed.items, pinned, { modKey(it.id) }, extra).map { toListItem(it, installedVersions) }
+    }
+
+    val displayedResources: List<ResourceListItem> by derivedStateOf {
+        resourceFeed.items.map { ResourceListItem(it, installedResources[modKey(it.id)].orEmpty()) }
+    }
+
+    /** 贴纸回应。 */
+    val stickers = StickerController(
+        container = container,
+        scope = scope,
+        baseUrl = { baseUrl },
+        allowed = { consentGranted && settings.marketConsentGranted },
+    )
+
+    /** 没有筛选时从完整目录里挑，筛选后只从 [firstPage] 里挑。 */
+    private fun pinUpdates(firstPage: List<String> = emptyList()) {
+        val candidates = if (modFeed.key?.unfiltered == true) catalog.keys + firstPage else firstPage
+        val loaded = modFeed.items.associateBy { modKey(it.id) }
+        val fresh = candidates.filter { id ->
+            id !in pinned && (loaded[id] ?: catalog[id])?.let { toListItem(it, installedVersions).updatable } == true
+        }
+        if (fresh.isNotEmpty()) pinned = pinned + fresh
+    }
+
+    /** 给列表里新出现的模组补封面和贴纸计数。 */
+    private fun prepareRows() {
+        val rows = displayedMods.map { it.summary }
+        loadCovers(rows.filter { it.id !in covers })
+        stickers.refresh(rows.map { StickerTarget(StickerKind.MOD, it.id) })
+    }
+
+    private fun describe(failure: Exception, action: String): String =
+        (failure as? MarketException)?.message ?: "$action：${failure.message}"
+
+    /** 当前分栏还没有内容，或者筛选条件变了时加载。 */
+    fun ensureLoaded() {
+        if (consentGranted) feed.ensure(listKey(mode))
+    }
+
+    /** 重新加载当前分栏，内容到了再替换；贴纸计数也重新读。 */
+    fun refresh() {
+        if (!requireConsent()) return
+        feed.load(listKey(mode))
+        val shown = if (mode == Mode.RESOURCES) resourceFeed.items.map { StickerTarget(StickerKind.RESOURCE, it.id) }
+        else displayedMods.map { StickerTarget(StickerKind.MOD, it.summary.id) }
+        stickers.refresh(shown, force = true)
+    }
+
+    fun loadMore() {
+        if (consentGranted) feed.loadMore()
+    }
+
+    fun retry() {
+        if (requireConsent()) feed.retry()
+    }
 
     // 独立拉取公共目录，永远不把本地模组清单发给市场，也不沿用当前搜索条件。
     private data class CatalogKey(val source: String, val language: String, val sort: String)
     private var catalogKey: CatalogKey? = null
     private var catalogExpires = 0L
-    private var loadedCatalogKey by mutableStateOf<CatalogKey?>(null)
-    private var unfilteredPageKey by mutableStateOf<CatalogKey?>(null)
-    private var installedVersions by mutableStateOf<Map<String, Pair<String, Boolean>>>(emptyMap())
-
-    // 无筛选时先在全目录稳定置顶，再切页。搜索和标签保留服务端返回的匹配范围。
-    val displayedMods by derivedStateOf {
-        if (items.isNotEmpty() && catalog.size == total && loadedCatalogKey != null &&
-            loadedCatalogKey == unfilteredPageKey && items.size <= PageSize
-        ) {
-            catalog.values.map { toListItem(it, installedVersions) }
-                .sortedByDescending { it.updatable }
-                .drop((page - 1) * PageSize).take(PageSize)
-        } else items.sortedByDescending { it.updatable }
-    }
-
-    fun loadPinnedCovers(rows: List<MarketListItem>) {
-        val pageIds = items.mapTo(mutableSetOf()) { it.summary.id }
-        loadCovers(rows.map { it.summary }.filter { it.id !in pageIds && it.id !in covers })
-    }
 
     private var catalogJob: Job? = null
     private var catalogRequest: HttpCancellation? = null
@@ -271,8 +382,12 @@ class MarketController(
                     all
                 }
                 if (catalogKey == key && settings.marketConsentGranted && !token.isCancelled) {
-                    loadedCatalogKey = key
                     catalog = index
+                    // 首页已经显示出来才拿到目录时，把漏掉的可更新模组补进置顶。
+                    if (!modFeed.items.isEmpty()) {
+                        pinUpdates()
+                        prepareRows()
+                    }
                     catalogExpires = SystemClock.elapsedRealtime() + 120_000L
                 }
             } catch (cancelled: CancellationException) {
@@ -300,100 +415,7 @@ class MarketController(
         }
     }
 
-    // ============================== 目录 ==============================
-
-    private suspend fun fetchModPage(number: Int): com.hiynet.aspatoys.data.market.MarketPage {
-        val key = CatalogKey(baseUrl, settings.language(), sort)
-        val search = query
-        val selectedTag = tag
-        val pageData = withContext(Dispatchers.IO) {
-            client.list(key.source, key.language, search, selectedTag, key.sort, number, PageSize)
-        }
-        val installed = withContext(Dispatchers.IO) { installedIndex() }
-        if (!consentGranted || key.source != baseUrl || key.language != settings.language()) {
-            throw HttpCancelledException()
-        }
-        unfilteredPageKey = key.takeIf { search.isBlank() && selectedTag.isBlank() }
-        installedVersions = installed
-        items = pageData.items.map { toListItem(it, installed) }
-        return pageData
-    }
-
-    fun refresh() {
-        if (loading) return
-        if (!requireConsent()) return
-        loading = true
-        error = null
-        scope.launch {
-            try {
-                val result = fetchModPage(1)
-                tags = result.tags
-                total = result.total
-                loadedPage = 1
-                page = 1
-                loadCovers(result.items)
-            } catch (cancelled: HttpCancelledException) {
-                message = "已取消。"
-            } catch (failure: MarketException) {
-                error = failure.message
-            } catch (failure: Exception) {
-                error = "读取模组目录失败：${failure.message}"
-            } finally {
-                loading = false
-            }
-        }
-    }
-
-    fun loadMore() {
-        if (loading || loadingMore || !hasMore) return
-        loadingMore = true
-        scope.launch {
-            try {
-                val next = loadedPage + 1
-                val page = withContext(Dispatchers.IO) {
-                    client.list(baseUrl, settings.language(), query, tag, sort, next, PageSize)
-                }
-                val installed = withContext(Dispatchers.IO) { installedIndex() }
-                val existing = items.map { it.summary.id }.toSet()
-                val appended = page.items.filter { it.id !in existing }.map { toListItem(it, installed) }
-                items = items + appended
-                total = page.total
-                loadedPage = next
-                loadCovers(page.items)
-            } catch (failure: MarketException) {
-                error = failure.message
-            } catch (failure: Exception) {
-                error = "加载更多失败：${failure.message}"
-            } finally {
-                loadingMore = false
-            }
-        }
-    }
-
-    fun goToPage(target: Int) {
-        if (loading || loadingMore) return
-        if (!requireConsent()) return
-        val next = target.coerceIn(1, pageCount)
-        if (next == page) return
-        loading = true
-        error = null
-        scope.launch {
-            try {
-                val result = fetchModPage(next)
-                tags = result.tags
-                total = result.total
-                loadedPage = next
-                page = next
-                loadCovers(result.items)
-            } catch (failure: MarketException) {
-                error = failure.message
-            } catch (failure: Exception) {
-                error = "翻页失败：${failure.message}"
-            } finally {
-                loading = false
-            }
-        }
-    }
+    // ============================== 筛选 ==============================
 
     fun switchMode(next: Mode) {
         if (mode == next) return
@@ -405,68 +427,41 @@ class MarketController(
         if (mode == next) return
         mode = next
         tag = ""
-        error = null
-        if (next == Mode.RESOURCES) {
-            if (resourceItems.isEmpty() && consentGranted) refreshResources()
-        } else {
-            if (items.isEmpty() && consentGranted) refresh()
-        }
+        ensureLoaded()
     }
 
     fun updateResourceType(value: String) {
         if (resourceType == value) return
         onNavigation(MarketNavigation.BROWSED)
         resourceType = value
-        refreshResources()
+        applyFilters()
     }
 
-    fun refreshCurrent() {
-        if (mode == Mode.RESOURCES) refreshResources() else refresh()
+    fun updateQuery(value: String) {
+        query = value
+        if (value.isEmpty() && searched.isNotEmpty()) submitSearch()
     }
 
-    fun refreshResources(targetPage: Int = 1) {
-        if (loading) return
-        if (!requireConsent()) return
-        loading = true
-        error = null
-        scope.launch {
-            try {
-                val result = withContext(Dispatchers.IO) {
-                    client.listResources(
-                        baseUrl = baseUrl,
-                        language = settings.language(),
-                        type = resourceType.ifBlank { null },
-                        query = query.ifBlank { null },
-                        tag = tag.ifBlank { null },
-                        sort = sort,
-                        page = targetPage.coerceAtLeast(1),
-                        pageSize = PageSize,
-                    )
-                }
-                val installed = withContext(Dispatchers.IO) {
-                    runCatching { container.resourceInstaller.loadInstalled(container.workspace.loaderRootPath) }.getOrDefault(emptyMap())
-                }
-                resourceItems = result.items.map { s ->
-                    ResourceListItem(
-                        summary = s,
-                        installedVersion = installed[s.id.lowercase()]?.version.orEmpty(),
-                    )
-                }
-                if (result.types.isNotEmpty()) resourceTypes = result.types.filter { it.enabled }
-                resourceTags = result.tags
-                resourceTotal = result.total
-                resourcePage = result.page
-                loadResourceCovers(result.items)
-            } catch (cancelled: HttpCancelledException) {
-                message = "已取消。"
-            } catch (failure: MarketException) {
-                error = failure.message
-            } catch (failure: Exception) {
-                error = "读取资源市场目录失败：${failure.message}"
-            } finally {
-                loading = false
-            }
-        }
+    fun updateTag(value: String) {
+        if (tag == value) return
+        onNavigation(MarketNavigation.BROWSED)
+        tag = value
+        applyFilters()
+    }
+
+    fun updateSort(value: String) {
+        if (sort == value) return
+        sort = value
+        applyFilters()
+    }
+
+    fun submitSearch() {
+        searched = query.trim()
+        applyFilters()
+    }
+
+    private fun applyFilters() {
+        if (requireConsent()) feed.ensure(listKey(mode))
     }
 
     fun openResourceDetail(id: String, requestedVersion: String? = null) {
@@ -493,6 +488,7 @@ class MarketController(
                     client.resourceDetail(baseUrl, normalizedId, settings.language())
                 }
                 resourceDetail = loaded
+                stickers.refresh(listOf(StickerTarget(StickerKind.RESOURCE, loaded.id)), force = true)
                 ensureCover("res:${loaded.id}", loaded.coverUrl)
             } catch (failure: MarketException) {
                 if (isActive) resourceDetailError = failure.message
@@ -519,11 +515,36 @@ class MarketController(
 
     fun downloadResourceVersion(version: ResourceVersion) {
         val target = resourceDetail ?: return
+        startResourceInstall(target.id, target.name, version.version, version.sizeBytes) { target to version }
+    }
+
+    /** 从列表直接安装（或更新）资源的最新版，不打开详情。 */
+    fun installResource(item: ResourceListItem) {
+        val summary = item.summary
+        startResourceInstall(summary.id, summary.name, summary.latestVersion, summary.sizeBytes, if (item.installed) "更新" else "安装") { token ->
+            val target = withContext(Dispatchers.IO) {
+                client.resourceDetail(baseUrl, summary.id, settings.language(), token)
+            }
+            val version = target.versions.firstOrNull { it.version.equals(target.latestVersion, ignoreCase = true) }
+                ?: target.versions.firstOrNull()
+                ?: throw MarketException("市场没有登记可下载的版本。")
+            target to version
+        }
+    }
+
+    private fun startResourceInstall(
+        id: String,
+        title: String,
+        versionLabel: String,
+        sizeBytes: Long,
+        verb: String = "安装",
+        resolve: suspend (HttpCancellation) -> Pair<ResourceDetail, ResourceVersion>,
+    ) {
         if (download != null) return
         if (!requireConsent()) return
 
-        val name = target.name.ifBlank { target.id }
-        val operation = Operations.start("安装资源「$name」v${version.version}", onCancel = ::cancelDownload) ?: return
+        val name = title.ifBlank { id }
+        val operation = Operations.start("${verb}资源「$name」v$versionLabel", onCancel = ::cancelDownload) ?: return
         activeOperation = operation
         operation.status("正在准备多线程下载…")
 
@@ -531,17 +552,18 @@ class MarketController(
         cancellation = handle
         lastProgressBucket = -1
         download = DownloadState(
-            modId = target.id,
+            modId = id,
             modName = name,
-            version = version.version,
+            version = versionLabel,
             phase = DownloadState.Phase.PREPARE,
             received = 0,
-            total = version.sizeBytes.takeIf { it > 0 },
+            total = sizeBytes.takeIf { it > 0 },
             percent = null,
         )
 
         scope.launch {
             try {
+                val (target, version) = resolve(handle)
                 val zipFile = withContext(Dispatchers.IO) {
                     val dir = File(settings.downloadsDir, "resources").apply { mkdirs() }
                     val safeId = target.id.replace(Regex("[^A-Za-z0-9._-]"), "_").take(64).ifBlank { "resource" }
@@ -581,16 +603,16 @@ class MarketController(
                 operation.succeed(
                     outcome.message + if (outcome.requiresRestart) " 请完全重启游戏生效。" else "",
                 )
-                signalLanding("res:${target.id}", "res:${target.id}", name, resource = true)
+                signalLanding("res:$id", "res:$id", name, resource = true)
                 refreshResourceInstalledBadges()
             } catch (cancelled: HttpCancelledException) {
                 operation.cancelled("已取消下载，断点已保留。")
             } catch (failure: MarketException) {
                 operation.fail(failure.message ?: "下载失败。")
-                signalFailure("res:${target.id}")
+                signalFailure("res:$id")
             } catch (failure: Exception) {
                 operation.fail("安装失败：${failure.message}")
-                signalFailure("res:${target.id}")
+                signalFailure("res:$id")
             } finally {
                 download = null
                 cancellation = null
@@ -600,13 +622,13 @@ class MarketController(
     }
 
     private suspend fun refreshResourceInstalledBadges() {
-        val installed = withContext(Dispatchers.IO) {
-            runCatching { container.resourceInstaller.loadInstalled(container.workspace.loaderRootPath) }.getOrDefault(emptyMap())
-        }
-        resourceItems = resourceItems.map { item ->
-            item.copy(installedVersion = installed[item.summary.id.lowercase()]?.version.orEmpty())
-        }
+        installedResources = withContext(Dispatchers.IO) { installedResourceIndex() }
     }
+
+    private fun installedResourceIndex(): Map<String, String> =
+        runCatching { container.resourceInstaller.loadInstalled(container.workspace.loaderRootPath) }
+            .getOrDefault(emptyMap())
+            .mapValues { it.value.version }
 
     private fun loadResourceCovers(summaries: List<ResourceSummary>) {
         val withCover = summaries.filter { !it.coverUrl.isNullOrBlank() }
@@ -640,30 +662,6 @@ class MarketController(
         }
     }
 
-    fun updateQuery(value: String) {
-        query = value
-    }
-
-    fun updateTag(value: String) {
-        onNavigation(MarketNavigation.BROWSED)
-        tag = value
-        refreshCurrent()
-    }
-
-    fun updateSort(value: String) {
-        if (sort == value) return
-        sort = value
-        refreshCurrent()
-    }
-
-    fun submitSearch() = refreshCurrent()
-
-    fun clearSearch() {
-        if (query.isEmpty()) return
-        query = ""
-        refreshCurrent()
-    }
-
     // ============================== 同意 ==============================
 
     fun acceptConsent() {
@@ -676,16 +674,15 @@ class MarketController(
             if (mode != pending.mode) {
                 mode = pending.mode
                 tag = ""
-                error = null
             }
-            refreshCurrent()
+            ensureLoaded()
             if (pending.mode == Mode.RESOURCES) {
                 loadResourceDetail(pending.id, pending.version)
             } else {
                 loadModDetail(pending.id, pending.version)
             }
         } else {
-            refreshCurrent()
+            ensureLoaded()
         }
     }
 
@@ -708,18 +705,19 @@ class MarketController(
         if (baseUrlChanged) clearDetails()
         baseUrl = newBaseUrl
         consentGranted = settings.marketConsentGranted
+        if (baseUrlChanged || !consentGranted) {
+            modFeed.clear()
+            resourceFeed.clear()
+            pinned = emptyList()
+            stickers.reset()
+        }
+        if (baseUrlChanged) covers = emptyMap()
         checkModUpdates()
         if (!consentGranted) {
             showConsent = true
             return
         }
-        if (baseUrlChanged) {
-            items = emptyList()
-            total = 0
-            loadedPage = 0
-            covers = emptyMap()
-        }
-        refresh()
+        ensureLoaded()
     }
 
     private fun requireConsent(): Boolean {
@@ -754,6 +752,7 @@ class MarketController(
                     client.detail(baseUrl, normalizedId, settings.language())
                 }
                 detail = loaded
+                stickers.refresh(listOf(StickerTarget(StickerKind.MOD, loaded.id)), force = true)
                 ensureCover(loaded.id, loaded.coverUrl)
             } catch (failure: MarketException) {
                 if (isActive) detailError = failure.message
@@ -853,26 +852,42 @@ class MarketController(
      * 多个模组逐个下载、检查、写入，共用一个进度面板；一个没成不影响后面的。
      * [onFinished] 在全部结束（含失败、取消）之后调用，用来重扫已装列表。
      */
-    fun updateMods(targets: List<MarketListItem>, onFinished: () -> Unit = {}) {
+    fun updateMods(targets: List<MarketListItem>, onFinished: () -> Unit = {}) = installEach(targets, keepReport = false, onFinished)
+
+    /** 从市场列表直接安装或更新一个模组。没成时留下检查报告，和在详情里安装一样。 */
+    fun installMod(item: MarketListItem) {
+        if (item.supported) installEach(listOf(item), keepReport = true) {}
+    }
+
+    private fun installEach(targets: List<MarketListItem>, keepReport: Boolean, onFinished: () -> Unit) {
         if (targets.isEmpty() || download != null || !requireConsent()) return
         fun nameOf(item: MarketListItem) = item.summary.name.ifBlank { item.summary.id }
-        val title = targets.singleOrNull()?.let { "更新「${nameOf(it)}」" } ?: "更新 ${targets.size} 个模组"
+        val verb = installVerb(targets)
+        val single = targets.singleOrNull()
+        val title = single?.let { "$verb「${nameOf(it)}」" } ?: "$verb ${targets.size} 个模组"
         val operation = Operations.start(title, onCancel = ::cancelDownload) ?: return
         val handle = HttpCancellation()
         activeOperation = operation
         cancellation = handle
         report = null
+        if (single != null) download = preparing(single.summary.id, nameOf(single), single.summary.latestVersion)
         scope.launch {
             try {
-                val summary = updateEach(targets, ::nameOf) { index, item ->
+                val summary = updateEach(targets, ::nameOf, verb) { index, item ->
                     handle.throwIfCancelled()
                     val prefix = if (targets.size > 1) "（${index + 1}/${targets.size}）" else ""
-                    updateOne(item, "$prefix${nameOf(item)}", operation, handle)
+                    installOne(item, "$prefix${nameOf(item)}", operation, handle, keepReport)
                 }
+                val more = if (report != null) "点「完成」后可以查看检查报告。" else ""
                 when {
                     summary.success -> operation.succeed(summary.text())
                     summary.cancelled -> operation.cancelled(summary.text())
-                    else -> operation.fail(summary.text())
+                    else -> operation.fail(summary.text() + more)
+                }
+                if (single != null) {
+                    val id = single.summary.id
+                    if (summary.success) signalLanding("mod:$id", id, nameOf(single), resource = false)
+                    else if (!summary.cancelled) signalFailure("mod:$id")
                 }
                 // 角标读不到不影响更新结果，下次进市场会再读。
                 runCatching { refreshInstalledBadges() }
@@ -885,26 +900,31 @@ class MarketController(
         }
     }
 
-    private suspend fun updateOne(
+    private fun preparing(id: String, name: String, version: String) = DownloadState(
+        modId = id,
+        modName = name,
+        version = version,
+        phase = DownloadState.Phase.PREPARE,
+        received = 0,
+        total = null,
+        percent = null,
+    )
+
+    private suspend fun installOne(
         item: MarketListItem,
         label: String,
         operation: Operations.Operation,
         handle: HttpCancellation,
+        keepReport: Boolean,
     ) {
         operation.allowCancel(true)
         operation.status("$label：正在读取版本信息…")
-        val target = withContext(Dispatchers.IO) { client.detail(baseUrl, item.summary.id, settings.language()) }
+        val target = withContext(Dispatchers.IO) { client.detail(baseUrl, item.summary.id, settings.language(), handle) }
         val version = versionOf(target, null) ?: error("市场没有登记可下载的版本")
+        check(ModPlatforms.supportsAndroid(version.platforms)) { "最新版只支持 Windows，手机上用不了" }
         lastProgressBucket = -1
-        download = DownloadState(
-            modId = target.id,
-            modName = target.name.ifBlank { target.id },
-            version = version.version,
-            phase = DownloadState.Phase.PREPARE,
-            received = 0,
-            total = null,
-            percent = null,
-        )
+        // 按钮按列表里的 ID 认进度，所以这里沿用它。
+        download = preparing(item.summary.id, target.name.ifBlank { target.id }, version.version)
         val result = withContext(Dispatchers.IO) {
             container.packageService().downloadAndCheck(
                 baseUrl = baseUrl,
@@ -915,6 +935,7 @@ class MarketController(
                 cancellation = handle,
             )
         }
+        if (!result.success && keepReport) report = result
         check(result.success) {
             result.issues.firstOrNull { it.level == CheckIssue.Level.ERROR }?.message ?: result.headline
         }
@@ -922,8 +943,17 @@ class MarketController(
         // shell 命令发出去之后就不能中断了。
         operation.allowCancel(false)
         operation.status("$label：正在写入加载器…")
-        withContext(Dispatchers.IO) {
-            container.loader.install(java.io.File(result.filePath)) { line -> operation.log(line) }
+        mainHandler.post { download = download?.copy(phase = DownloadState.Phase.INSTALL) }
+        try {
+            withContext(Dispatchers.IO) {
+                container.loader.install(java.io.File(result.filePath)) { line -> operation.log(line) }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            // 已经下好了，别让它白下：在报告里可以重试写入。
+            if (keepReport) report = result
+            throw failure
         }
     }
 
@@ -996,7 +1026,7 @@ class MarketController(
     /** 装完之后重算目录里每个模组的「已装」角标。 */
     suspend fun syncInstalled() {
         if (!consentGranted) return
-        if (items.isNotEmpty()) {
+        if (modFeed.items.isNotEmpty()) {
             try {
                 refreshInstalledBadges()
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -1005,16 +1035,14 @@ class MarketController(
                 message = "已装模组状态读取失败：${failure.message.orEmpty()}"
             }
         }
-        if (resourceItems.isNotEmpty()) refreshResourceInstalledBadges()
+        if (resourceFeed.items.isNotEmpty()) refreshResourceInstalledBadges()
     }
 
     private suspend fun refreshInstalledBadges() {
         val installed = withContext(Dispatchers.IO) { container.loader.installedIndex() }
         installedVersions = installed
-        items = items.map { item ->
-            val entry = installed[item.summary.id.lowercase()]
-            item.copy(installedVersion = entry?.first ?: "", enabled = entry?.second ?: true)
-        }
+        pinUpdates()
+        prepareRows()
     }
 
     fun cancelDownload() {
@@ -1027,10 +1055,6 @@ class MarketController(
 
     fun clearMessage() {
         message = null
-    }
-
-    fun clearError() {
-        error = null
     }
 
     private var lastProgressBucket = -1
@@ -1136,6 +1160,8 @@ class MarketController(
         }
     }
 
+    private fun modKey(id: String) = id.trim().lowercase()
+
     private fun toListItem(
         summary: MarketModSummary,
         installed: Map<String, Pair<String, Boolean>>,
@@ -1150,6 +1176,10 @@ class MarketController(
     }
 
     companion object {
+        /** 面板标题和结果用的动词：只要有一个是新装的就叫「安装」。 */
+        internal fun installVerb(targets: List<MarketListItem>): String =
+            if (targets.all { it.installed }) "更新" else "安装"
+
         const val PageSize = 24
         const val SortDownloads = "downloads"
         const val SortUpdated = "updated"

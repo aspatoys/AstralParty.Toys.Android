@@ -598,7 +598,8 @@ private fun DestinationContent(
             label = "destination",
         ) { target ->
             // 这几页自己把 bottomInset 加进滚动内容，列表能从底栏下面滚过去；其余页面整体停在底栏上方。
-            val scrollsUnderDock = target == Destination.OVERVIEW || target == Destination.MODS || target == Destination.LOADER
+            val scrollsUnderDock = target == Destination.OVERVIEW || target == Destination.MODS ||
+                target == Destination.LOADER || target == Destination.MARKET
             Box(if (scrollsUnderDock) Modifier else Modifier.padding(bottom = bottomInset)) {
             pages.SaveableStateProvider(target) {
                 when (target) {
@@ -641,7 +642,7 @@ private fun DestinationContent(
                         onOpenLoader = onOpenLoader,
                     )
 
-                    Destination.MARKET -> MarketScreen(controller = market)
+                    Destination.MARKET -> MarketScreen(controller = market, bottomInset = bottomInset)
 
                     Destination.CUSTOMIZE -> CustomizeScreen(
                         gamePackage = container.workspace.gamePackage,

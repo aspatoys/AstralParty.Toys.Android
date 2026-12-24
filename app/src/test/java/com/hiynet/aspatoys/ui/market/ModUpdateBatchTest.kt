@@ -1,6 +1,8 @@
 package com.hiynet.aspatoys.ui.market
 
 import com.hiynet.aspatoys.core.HttpCancelledException
+import com.hiynet.aspatoys.data.market.MarketListItem
+import com.hiynet.aspatoys.data.market.MarketModSummary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -48,5 +50,31 @@ class ModUpdateBatchTest {
     fun successTextNamesASingleMod() {
         assertEquals("「甲」已更新。完全重启游戏后生效。", run("甲") {}.text())
         assertEquals("已更新 2 个模组。完全重启游戏后生效。", run("甲", "乙") {}.text())
+    }
+
+    @Test
+    fun installingSaysInstalledNotUpdated() {
+        fun install(vararg mods: String, step: suspend (String) -> Unit) =
+            runBlocking { updateEach(mods.toList(), { it }, "安装") { _, mod -> step(mod) } }.text()
+        assertEquals("「甲」已安装。完全重启游戏后生效。", install("甲") {})
+        assertEquals("已取消，没有写入加载器。", install("甲") { throw HttpCancelledException() })
+        assertEquals("已安装 1 个，1 个没完成。乙：哈希不符。", install("甲", "乙") { check(it == "甲") { "哈希不符" } })
+        assertFalse("更新" in install("甲", "乙") {})
+    }
+
+    @Test
+    fun theVerbAndTheRowButtonFollowWhatIsInstalled() {
+        fun item(installed: String, latest: String = "2.0.0", platforms: List<String> = emptyList(), builtIn: Boolean = false) =
+            MarketListItem(MarketModSummary(id = "M", latestVersion = latest, platforms = platforms), installed, true, builtIn)
+        assertEquals("安装", MarketController.installVerb(listOf(item(""))))
+        assertEquals("更新", MarketController.installVerb(listOf(item("1.0.0"), item("1.5.0"))))
+        assertEquals(RowAction.INSTALL, rowActionOf(item("")))
+        assertEquals(RowAction.UPDATE, rowActionOf(item("1.0.0")))
+        assertEquals(RowAction.INSTALLED, rowActionOf(item("2.0.0")))
+        assertEquals(RowAction.BUILT_IN, rowActionOf(item("1.0.0", builtIn = true)))
+        val windows = rowActionOf(item("", platforms = listOf("windows")))
+        assertEquals(RowAction.UNSUPPORTED, windows)
+        assertFalse(windows.clickable)
+        assertEquals(RowAction.INSTALL, rowActionOf(item("", platforms = listOf("windows", "android"))))
     }
 }
