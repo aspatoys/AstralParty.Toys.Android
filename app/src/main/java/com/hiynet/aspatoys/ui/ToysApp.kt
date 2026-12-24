@@ -608,9 +608,7 @@ private fun DestinationContent(
             },
             label = "destination",
         ) { target ->
-            // 各页自己把 bottomInset 加进滚动内容，从底栏下面滚过去；账号页还没改，整体停在底栏上方。
-            val scrollsUnderDock = target != Destination.ACCOUNT
-            Box(if (scrollsUnderDock) Modifier else Modifier.padding(bottom = bottomInset)) {
+            // 各页自己把 bottomInset 加进滚动内容，从底栏下面滚过去。
             pages.SaveableStateProvider(target) {
                 when (target) {
                     Destination.OVERVIEW -> OverviewScreen(
@@ -675,6 +673,7 @@ private fun DestinationContent(
                         onOpenLoader = onOpenLoader,
                         // 宽屏侧栏里有「我的账号」，直接点进来时没有来处，不需要返回按钮。
                         onBack = onBack.takeIf { !wide || navigation.accountOrigin != null },
+                        bottomInset = bottomInset,
                     )
 
                     Destination.SETTINGS -> SettingsScreen(
@@ -687,7 +686,6 @@ private fun DestinationContent(
                         bottomInset = bottomInset,
                     )
                 }
-            }
             }
         }
     }

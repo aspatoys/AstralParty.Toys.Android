@@ -43,8 +43,8 @@ class AccountController(
     enum class Tab(val label: String) {
         ROLES("角色"),
         FRIENDS("好友"),
-        MATCHES("近期战绩"),
-        LOOKUP("玩家查询"),
+        MATCHES("战绩"),
+        LOOKUP("查玩家"),
     }
 
     var consentGranted by mutableStateOf(settings.myAccountConsentGranted)
@@ -166,7 +166,7 @@ class AccountController(
                 credentialModVersion = mod?.version.orEmpty()
                 credentials = list
                 scanError = if (!fs.isAvailable()) {
-                    "尚未获得 Shizuku / Root 授权，无法读取游戏加载器目录。"
+                    "连接 Shizuku 或 Root 后，才能读取游戏目录里的登录信息。"
                 } else {
                     fsErr
                 }
@@ -177,7 +177,7 @@ class AccountController(
                     else -> list.firstOrNull()?.uid
                 }
             } catch (e: Exception) {
-                scanError = e.message ?: "扫描账号凭据失败"
+                scanError = e.message ?: "读取登录信息失败。"
             } finally {
                 scanning = false
             }
@@ -196,7 +196,7 @@ class AccountController(
                         container.loader.setEnabled(entry, true)
                     }
                 }
-                Snackbars.show("已启用「获取账号凭据」模组，请进入游戏主界面后返回刷新")
+                Snackbars.show("已启用。进一次游戏主界面，再回来刷新。")
                 refreshEnvironment()
             } catch (e: Exception) {
                 statusError = "启用模组失败：${e.message}"
@@ -220,17 +220,17 @@ class AccountController(
                 withContext(Dispatchers.IO) {
                     AccountCredentials.delete(fs, container.workspace.loaderRootPath, uid)
                 }
-                Snackbars.show("已删除 UID $uid 的本地账号凭据")
+                Snackbars.show("已删除 UID $uid 的登录信息。")
                 refreshEnvironment()
             } catch (e: Exception) {
-                statusError = "删除凭据失败：${e.message}"
+                statusError = "删除失败：${e.message}"
             }
         }
     }
 
     fun connect() {
         val uid = selectedUid ?: run {
-            statusError = "请先选择一个账号凭据。"
+            statusError = "先选一个账号。"
             return
         }
         if (connecting || scanning || !consentGranted) return
@@ -301,7 +301,7 @@ class AccountController(
         if (friendsLoading) return
         val now = System.currentTimeMillis()
         if (!force && now - lastFriendRefreshMs < 3_000L) {
-            Snackbars.show("刷新过于频繁，请 3 秒后再试")
+            Snackbars.show("刚刷新过，过几秒再试。")
             return
         }
         friendsLoading = true
@@ -352,13 +352,13 @@ class AccountController(
     fun lookupPlayer(uidText: String = lookupInput) {
         val targetUid = uidText.trim().toLongOrNull()
         if (targetUid == null || targetUid <= 0L) {
-            lookupError = "请输入有效的数字 UID。"
+            lookupError = "UID 是一串数字"
             return
         }
         lookupInput = targetUid.toString()
         activeTab = Tab.LOOKUP
         val s = session ?: run {
-            lookupError = "请先连接一个账号凭据后再查询其他玩家。"
+            lookupError = "先连接自己的账号，才能查其他玩家。"
             return
         }
         if (lookupLoading) return
