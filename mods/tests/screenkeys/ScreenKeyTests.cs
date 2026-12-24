@@ -100,6 +100,20 @@ internal static class ScreenKeyTests
         VirtualKeyboard.PressScreen("a", "X", true);
         Time.frameCount += 60;
         Check(kb.GetKey(KeyCode.X), "hold replaces pulse without toggling");
+        kb.Release("a");
+        Time.frameCount += 2;
+        kb.Aim(new Vector2(300, 400));
+        Vector2 at;
+        Check(!kb.TryGetMousePosition(out at) || at.x != 300, "the pointer is untouched while no screen key is down");
+        VirtualKeyboard.PressScreen(ScreenKey.Prefix + "x", "X", false);
+        Time.frameCount++;
+        Check(kb.GetKeyDown(KeyCode.X) && kb.TryGetMousePosition(out at) && at.x == 300 && at.y == 400,
+            "a screen key points at the last touched spot");
+        Time.frameCount += 60;
+        kb.GetKey(KeyCode.X);
+        Check(!kb.TryGetMousePosition(out at) || at.x != 300, "and lets go of it afterwards");
+        VirtualKeyboard.PressScreen("a", "X", true);
+        Time.frameCount += 2;
         GRoot.inst.focus = new GTextInput();
         Check(VirtualKeyboard.PressScreen("a", "X", true) != null && !kb.GetKey(KeyCode.X), "text capture");
         GRoot.inst.focus = null;

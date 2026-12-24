@@ -279,11 +279,23 @@ namespace CesiumOverlayMod
             }
         }
 
+        /// <summary>Follows the finger while it is on the game and not on the overlay.</summary>
+        private void TrackAim()
+        {
+            if (keyViews.Count == 0 || !FingerDown) return;
+            // Both values are read for the current frame, so the target belongs to this position.
+            for (DisplayObject at = Stage.inst.touchTarget; at != null; at = at.parent)
+                if (at == root.displayObject) return;
+            Vector2 touch = Stage.inst.touchPosition;
+            VirtualKeyboard.Instance?.Aim(new Vector2(touch.x, Screen.height - touch.y));
+        }
+
         private void TickScreenKeys(float now)
         {
             if (toast != null && !toast.isDisposed && now >= toastUntil) toast.visible = false;
             if (keyLayer == null) return;
             if (keyLayer.isDisposed || root.parent != GRoot.inst) { DisposeScreenKeys(); return; }
+            TrackAim();
             int count = -1;
             foreach (var view in keyViews.Values)
             {

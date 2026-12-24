@@ -11,7 +11,8 @@ namespace CesiumOverlayMod
         internal bool Enabled = true;
         internal float X, Y;
         internal bool Custom => Mod.Length == 0;
-        internal string Source => "screen:" + Mod.Length + ":" + Mod + Id;
+        internal const string Prefix = "screen:";
+        internal string Source => Prefix + Mod.Length + ":" + Mod + Id;
 
         internal static string Caption(string value)
         {

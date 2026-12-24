@@ -58,6 +58,12 @@ namespace CesiumOverlayMod
             if (sources.TryGetValue(source, out value)) value.End = frame + 1;
         }
         internal bool HasSource(string source) { return sources.ContainsKey(source); }
+        internal bool HasSourceLike(string prefix)
+        {
+            foreach (var item in sources)
+                if (item.Key.StartsWith(prefix, StringComparison.Ordinal)) return true;
+            return false;
+        }
         internal void Advance(int frame)
         {
             if (sampled == frame) return;

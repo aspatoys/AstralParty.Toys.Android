@@ -70,6 +70,7 @@ namespace CesiumOverlayMod
             if (screenKeys.Keys.Count == 0) y = KeyLine("打开下方开关，或点「添加按键」开始。", y);
             if (screenKeys.Keys.Count >= ScreenKeyOptions.Limit) y = KeyLine("已保存 24 个按键，移除一个后可继续添加。", y);
             y = KeyLine("模组的按键", y);
+            y = KeyLine("要指着目标的按键（如集火）：先点目标，再点按键。", y - Px(4));
             foreach (var row in keyBindings)
                 y = RenderKeyRow(screenKeys.Keys.Find(row.Matches), row, y);
             foreach (var key in screenKeys.Keys)

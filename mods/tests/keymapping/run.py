@@ -18,6 +18,7 @@ if not args.compiler.is_file() or not references:
 assembly = output / 'KeyMappingTests.dll'
 sources = [repo / 'mods/CesiumOverlayMod/VirtualKeyState.cs',
            repo / 'mods/CesiumOverlayMod/VirtualKeyboard.cs',
+           repo / 'mods/CesiumOverlayMod/ScreenKeyOptions.cs',
            here / 'Stubs.cs', here / 'KeyMappingTests.cs']
 options = ['-nologo', '-nostdlib+', '-langversion:latest', '-target:exe', '-out:' + str(assembly)]
 options += ['-r:' + str(path.resolve()) for path in references]

@@ -66,6 +66,17 @@ namespace CesiumOverlayMod
             return null;
         }
 
+        private Vector2 aim;
+        private bool aimed;
+
+        /// <summary>
+        /// Remembers where the player last touched the game itself, in Input.mousePosition coordinates.
+        /// Some mods act on whatever the mouse points at. On a touch screen the pointer is on the
+        /// button at that moment, so while a screen key is down they get this spot instead:
+        /// touch the target, then the key.
+        /// </summary>
+        internal void Aim(Vector2 position) { aim = position; aimed = true; }
+
         internal void Clear() { state.Clear(); }
         internal bool Holding(string source) { Tick(); return state.HasSource(source); }
         internal void Send(string source, string chord, bool hold)
@@ -141,6 +152,8 @@ namespace CesiumOverlayMod
         public Vector2 GetMouseScrollDelta() { try { return original == null ? Vector2.zero : original.GetMouseScrollDelta(); } catch { return Vector2.zero; } }
         public bool TryGetMousePosition(out Vector2 position)
         {
+            Tick();
+            if (aimed && state.HasSourceLike(ScreenKey.Prefix)) { position = aim; return true; }
             position = Vector2.zero; try { return original != null && original.TryGetMousePosition(out position); } catch { return false; }
         }
         public bool TryGetMouseDelta(out Vector2 delta)
