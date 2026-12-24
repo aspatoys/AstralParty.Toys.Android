@@ -124,7 +124,6 @@ namespace CesiumOverlayMod
                 cachedModIds = AndroidApi.GetModIds();
                 cachedModIdsSig = unchecked(ModRegistry.Count * 397 ^ AndroidApi.Actions.Count);
                 cachedModIdsAt = now;
-                RefreshScreenBindings(changed);
                 if (root == null || root.isDisposed || root.parent != GRoot.inst
                     || width != GRoot.inst.width || height != GRoot.inst.height)
                 {
@@ -133,6 +132,7 @@ namespace CesiumOverlayMod
                 }
                 else if (changed)
                 {
+                    RefreshScreenBindings(true);
                     PaintChrome();
                     MarkLayoutDirty();
                     if (!IsEditingText)
@@ -141,6 +141,7 @@ namespace CesiumOverlayMod
                         Render();
                     }
                 }
+                else RefreshScreenBindings(false);
             }
 
             bool animating = !motion.Idle;
@@ -391,6 +392,7 @@ namespace CesiumOverlayMod
             layoutDirty = true;
             PaintChrome();
             ApplyLayout();
+            RefreshScreenBindings(true);
             Render();
         }
 

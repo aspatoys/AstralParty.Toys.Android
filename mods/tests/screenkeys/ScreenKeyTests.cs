@@ -43,6 +43,9 @@ internal static class ScreenKeyTests
         Check(ScreenKeyOptions.Parse(raw).Keys.Count == 24, "count limit");
         Check(ScreenKey.Caption("1234567🎯9") == "1234567🎯", "no split surrogate");
         Check(ScreenKey.Caption("1234567e\u0301x") == "1234567e\u0301", "combining accent");
+        Check(ScreenKey.Caption("1234567👩🏽‍🚀X") == "1234567👩🏽‍🚀", "joined emoji");
+        Check(ScreenKey.Caption("1234567🇨🇳X") == "1234567🇨🇳", "paired regional indicators");
+        Check(ScreenKey.Caption("一键集火快捷键") == "一键集火快捷键", "short note");
         Check(ScreenKey.Short("LeftAlt+H") == "Alt+H", "modifier");
         Check(ScreenKey.Short("Alpha1+Keypad1") == "1+N1", "digits");
         Check(ScreenKey.Short("BackQuote+Space+Escape") == "\u0060+空格+Esc", "special keys");

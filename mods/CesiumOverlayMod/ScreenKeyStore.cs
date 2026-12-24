@@ -30,11 +30,15 @@ namespace CesiumOverlayMod
             {
                 using (var stream = File.OpenRead(KeyPath))
                 {
-                    if (stream.Length > ScreenKeyOptions.MaxBytes) throw new InvalidDataException();
-                    using (var reader = new StreamReader(stream, new UTF8Encoding(false), false))
-                        screenKeys = ScreenKeyOptions.Parse(reader.ReadToEnd()) ?? throw new InvalidDataException();
+                    ScreenKeyOptions loaded = null;
+                    if (stream.Length <= ScreenKeyOptions.MaxBytes)
+                    {
+                        using (var reader = new StreamReader(stream, Encoding.UTF8, false))
+                            loaded = ScreenKeyOptions.Parse(reader.ReadToEnd());
+                    }
+                    keyReadFailed = loaded == null;
+                    screenKeys = loaded ?? new ScreenKeyOptions();
                 }
-                keyReadFailed = false;
             }
             catch (FileNotFoundException) { screenKeys = new ScreenKeyOptions(); keyReadFailed = false; }
             catch (DirectoryNotFoundException) { screenKeys = new ScreenKeyOptions(); keyReadFailed = false; }
@@ -66,8 +70,25 @@ namespace CesiumOverlayMod
 
         private void RefreshScreenBindings(bool repaint)
         {
+            if (keyReadFailed) return;
+            try { UpdateScreenBindings(repaint); }
+            catch (Exception error)
+            {
+                // Keep the launcher usable if an optional key API is stripped by the game.
+                keyReadFailed = true;
+                AndroidApi.LogError("Screen keys: " + error);
+            }
+        }
+
+        private void UpdateScreenBindings(bool repaint)
+        {
             if (screenKeys == null) LoadScreenKeys();
-            if (page != OverlayPresentation.KeysPage && !screenKeys.Keys.Exists(k => !k.Custom) && !repaint) return;
+            if (keyReadFailed) return;
+            if (page != OverlayPresentation.KeysPage && !screenKeys.Keys.Exists(k => !k.Custom))
+            {
+                if (repaint && screenKeys.Keys.Count != 0) SyncScreenKeys(true);
+                return;
+            }
             var signature = new StringBuilder();
             keyBindings.Clear();
             foreach (string id in CachedModIds())

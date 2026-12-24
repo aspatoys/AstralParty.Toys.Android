@@ -96,6 +96,13 @@ else:
         subprocess.run(['dotnet', 'build', str(ROOT / 'LanguageUnlockMod'), '-c', 'Release', '--nologo', '-p:GameRefs=' + str(args.refs.resolve()), '-p:CesiumSdkDll=' + str(sdk.resolve())], check=True)
         language = ROOT / 'LanguageUnlockMod/bin/Release/netstandard2.0/LanguageUnlockMod.dll'
 
+# The Android game's stripped runtime fails to load the entire method even when
+# a reference to a missing type is only in an error branch (before the first UI frame).
+overlay_bytes = overlay.read_bytes()
+for stripped_type in ('InvalidDataException', 'StringInfo'):
+    if stripped_type.encode() + b'\0' in overlay_bytes:
+        raise SystemExit(f'CesiumOverlayMod references {stripped_type}, unavailable on Android')
+
 staged = out / 'assets'
 target = staged / 'mods/CesiumOverlayMod'
 target.mkdir(parents=True, exist_ok=True)

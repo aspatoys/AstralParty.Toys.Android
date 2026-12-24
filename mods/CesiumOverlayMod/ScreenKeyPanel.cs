@@ -43,7 +43,8 @@ namespace CesiumOverlayMod
                 KeyLine("无法读取按键设置，已保留原文件", 0);
                 KeyButton("重新读取", "retry", 0, Px(32), body.width, () =>
                 {
-                    LoadScreenKeys();
+                    keyReadFailed = false;
+                    screenKeys = null;
                     RefreshScreenBindings(true);
                 });
                 return;

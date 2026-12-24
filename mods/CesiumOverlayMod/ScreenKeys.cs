@@ -41,12 +41,10 @@ namespace CesiumOverlayMod
 
         private void BuildScreenKeys()
         {
-            LoadScreenKeys();
             keyLayout = new KeyLayout(width, height, uiScale);
             keyLayer = new GComponent { opaque = false, name = "overlay.screenKeys" };
             keyLayer.SetSize(width, height);
             root.AddChild(keyLayer);
-            RefreshScreenBindings(true);
         }
 
         private void KeyToast(string message)

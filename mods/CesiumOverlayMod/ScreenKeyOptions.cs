@@ -15,8 +15,37 @@ namespace CesiumOverlayMod
 
         internal static string Caption(string value)
         {
-            var text = new StringInfo((value ?? "").Trim().Replace('\r', ' ').Replace('\n', ' '));
-            return text.LengthInTextElements <= 8 ? text.String : text.SubstringByTextElements(0, 8);
+            // The Android player strips StringInfo. Walk UTF-16 without splitting a
+            // surrogate pair, combining marks, flag pairs or joined emoji at the cut.
+            string text = (value ?? "").Trim().Replace('\r', ' ').Replace('\n', ' ');
+            if (text.Length <= 8) return text;
+            int count = 0;
+            bool join = false, regional = false;
+            for (int i = 0; i < text.Length;)
+            {
+                int code = text[i];
+                int size = 1;
+                if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.Length &&
+                    text[i + 1] >= 0xdc00 && text[i + 1] <= 0xdfff)
+                {
+                    code = 0x10000 + ((code - 0xd800) << 10) + text[i + 1] - 0xdc00;
+                    size = 2;
+                }
+                bool flag = code >= 0x1f1e6 && code <= 0x1f1ff;
+                bool continuation = join || (regional && flag) || code == 0x200d ||
+                    (code >= 0x1f3fb && code <= 0x1f3ff) || (code >= 0xe0100 && code <= 0xe01ef);
+                if (size == 1 && code >= 0x300)
+                {
+                    var category = char.GetUnicodeCategory(text[i]);
+                    continuation |= category == UnicodeCategory.NonSpacingMark ||
+                        category == UnicodeCategory.SpacingCombiningMark || category == UnicodeCategory.EnclosingMark;
+                }
+                if (!continuation && ++count > 8) return text.Substring(0, i);
+                regional = flag && !regional;
+                join = code == 0x200d;
+                i += size;
+            }
+            return text;
         }
 
         internal static string Short(string chord)
@@ -111,7 +140,7 @@ namespace CesiumOverlayMod
                         options.Keys.Add(k);
                     }
                     catch (FormatException) { }
-                    catch (DecoderFallbackException) { }
+                    catch (ArgumentException) { }
                 }
             }
             return options;
