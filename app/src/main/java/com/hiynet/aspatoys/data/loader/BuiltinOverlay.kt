@@ -40,12 +40,15 @@ class BuiltinOverlay(
      * [tokens] supplies optional `name=#AARRGGBB` lines for the overlay's Material 3 roles, so the
      * in-game UI can follow the phone's dynamic colour instead of a hand-tuned baseline. Defaults to
      * empty, which keeps the file at the two lines older overlays understand.
+     *
+     * [beforeWrite] runs once every precondition has passed and nothing has been written yet.
      */
     fun install(
         root: String,
         mode: ThemeMode,
         systemDark: Boolean,
         log: (String) -> Unit = {},
+        beforeWrite: () -> Unit = {},
         tokens: () -> String = { "" },
     ): Outcome {
         check(fs.isAvailable()) { "请先在「概览」页连接 Shizuku 或 Root" }
@@ -55,6 +58,7 @@ class BuiltinOverlay(
         for (id in listOf(ID, SPEED_ID, CAMERA_ID)) {
             require(listAssets("cesium/mods/$id").contains("$id.dll")) { "内置模组缺失：$id" }
         }
+        beforeWrite()
         // 位置由共享的 ModStateStore 决定：停用的继续保持停用，双副本/空目录/旧平铺布局一并整理。
         val store = ModStateStore(fs)
         fun copyDirectory(asset: String, remote: String) {

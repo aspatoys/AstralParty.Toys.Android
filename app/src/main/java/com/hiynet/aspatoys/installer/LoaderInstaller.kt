@@ -482,7 +482,7 @@ class LoaderInstaller(
         check(serviceAvailable() && permissionGranted()) { "请先连接 Shizuku / Root 并授权" }
         owner.reset()
         val problems = mutableListOf<String>()
-        runCatching { bundleIo.stopGame() }.onSuccess { log("已强制停止游戏") }
+        GameProcess.stopOrLog(log) { bundleIo.stopGame() }
         val bundleRoot = AndroidPaths.bundleCacheDir(gamePackage).invariantSeparatorsPath
         val valid = Regex(Regex.escape(bundleRoot) + "/[a-f0-9]{32}/[a-f0-9]{32}/__data")
         val paths = runCatching { candidatePaths().distinct() }.getOrElse { problems += "读取缓存列表失败：${it.message}"; emptyList() }
@@ -547,7 +547,7 @@ class LoaderInstaller(
 
     /** Update the in-game overlay without rewriting the game's resource bundle. */
     fun installOverlay(log: (String) -> Unit): Status {
-        installOverlayAt(loaderRoot, log)
+        installOverlayAt(loaderRoot, log, beforeWrite = { GameProcess.stopOrLog(log) { bundleIo.stopGame() } })
         return status()
     }
 
@@ -557,9 +557,14 @@ class LoaderInstaller(
         return status()
     }
 
-    private fun installOverlayAt(root: String, log: (String) -> Unit, fs: LoaderFs = loaderFs) {
+    private fun installOverlayAt(
+        root: String,
+        log: (String) -> Unit,
+        fs: LoaderFs = loaderFs,
+        beforeWrite: () -> Unit = {},
+    ) {
         val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        BuiltinOverlay(context, fs).install(root, AppSettings(context).themeMode, dark, log) {
+        BuiltinOverlay(context, fs).install(root, AppSettings(context).themeMode, dark, log, beforeWrite) {
             OverlayPalette.tokens(context)
         }
     }

@@ -243,11 +243,13 @@ class Updates private constructor(context: Context) {
         return outcome
     }
 
+    private fun publisher() = LoaderPublisher(AppSettings(app).workspace, fs, syncOverlay = ::syncBuiltinOverlay)
+
     /** 返回 false 表示没有开始（没检查过版本，或者已有加载器操作在进行），此时不会回调 [listener]。 */
     fun updateLoader(listener: UpdateProgressListener? = null, onUpdated: () -> Unit): Boolean {
         val release = loaderRelease ?: return false
         if (loaderBusy) return false
-        val root = AppSettings(app).loaderRootPath // Capture once; settings changes never redirect a running update.
+        val publisher = publisher() // Capture once; settings changes never redirect a running update.
         loaderBusy = true; val cancel = HttpCancellation(); loaderCancel = cancel
         fun step(text: String) { loaderStatus = text; listener?.step(text) }
         scope.launch {
@@ -263,20 +265,16 @@ class Updates private constructor(context: Context) {
                     }
                     val downloaded = System.nanoTime()
                     step("正在校验并解压发布包…")
-                    val installer = ManagedLoaderUpdate(fs)
-                    val pkg = installer.prepare(zipFile, release.version, stage) { step(it) }
+                    val pkg = ManagedLoaderUpdate(fs).prepare(zipFile, release.version, stage) { step(it) }
                     cancel.throwIfCancelled()
                     val bootstrap = stageBootstrap(stage)
                     val prepared = System.nanoTime()
                     withContext(NonCancellable) {
-                        val installResult = installer.install(root, pkg, bootstrap = bootstrap) { step(it) }
-                        val installed = System.nanoTime()
-                        val overlay = syncBuiltinOverlay(root, ::step)
+                        val published = publisher.publish(pkg, bootstrap, step = ::step)
                         android.util.Log.d("LoaderUpdate", "ms download=${(downloaded - started) / 1_000_000} " +
                             "prepare=${(prepared - downloaded) / 1_000_000} " +
-                            "install=${(installed - prepared) / 1_000_000} overlay=${(System.nanoTime() - installed) / 1_000_000}")
-                        val legacyBoot = fs.exists("$root/${ManagedLoaderUpdate.LEGACY_BOOTSTRAP_RELATIVE}")
-                        Triple(installResult, overlay, legacyBoot)
+                            "publish=${(System.nanoTime() - prepared) / 1_000_000}")
+                        published
                     }
                 }
                 loaderStatus = buildString {
@@ -302,14 +300,14 @@ class Updates private constructor(context: Context) {
     /** 返回 false 表示没有开始（已有加载器操作在进行），此时不会回调 [listener]。 */
     fun importLoader(uri: Uri, listener: UpdateProgressListener? = null, onUpdated: () -> Unit): Boolean {
         if (loaderBusy) return false
-        val root = AppSettings(app).loaderRootPath // Capture once; settings changes never redirect a running import.
+        val publisher = publisher() // Capture once; settings changes never redirect a running import.
         loaderBusy = true
         fun step(text: String) { loaderStatus = text; listener?.step(text) }
         step("正在读取本地发布包…")
         scope.launch {
             val stage = File(app.cacheDir, "updates/loader-stage-${java.util.UUID.randomUUID()}")
             try {
-                val (pkg, result, overlayOutcome, hasLegacyBootstrap) = withContext(Dispatchers.IO) {
+                val (pkg, published) = withContext(Dispatchers.IO) {
                     check(fs.isAvailable()) { "请先在「概览」页连接 Shizuku / Root。" }
                     stage.mkdirs()
                     val localZip = File(stage, "imported-loader.zip")
@@ -329,15 +327,14 @@ class Updates private constructor(context: Context) {
                         }
                     }
                     step("正在校验发布包清单和 SHA-256…")
-                    val installer = ManagedLoaderUpdate(fs)
-                    val pkg = installer.prepare(localZip, expectedVersion = null, staging = File(stage, "unpacked")) { step(it) }
+                    val pkg = ManagedLoaderUpdate(fs)
+                        .prepare(localZip, expectedVersion = null, staging = File(stage, "unpacked")) { step(it) }
+                    val bootstrap = stageBootstrap(stage)
                     withContext(NonCancellable) {
-                        val installResult = installer.install(root, pkg, source = "local-import", bootstrap = stageBootstrap(stage)) { step(it) }
-                        val overlay = syncBuiltinOverlay(root, ::step)
-                        val legacyBoot = fs.exists("$root/${ManagedLoaderUpdate.LEGACY_BOOTSTRAP_RELATIVE}")
-                        ImportOutcome(pkg, installResult, overlay, legacyBoot)
+                        pkg to publisher.publish(pkg, bootstrap, source = "local-import", step = ::step)
                     }
                 }
+                val (result, overlayOutcome, hasLegacyBootstrap) = published
                 loaderStatus = buildString {
                     append("已导入发布包 ${pkg.version}（${pkg.mods.size} 个模组）；安卓悬浮窗、变速与自由相机已同步，请完全重启游戏。")
                     if (result.skippedLocalMods.isNotEmpty())
@@ -360,11 +357,5 @@ class Updates private constructor(context: Context) {
         return true
     }
 
-    private data class ImportOutcome(
-        val pkg: ManagedLoaderUpdate.Package,
-        val result: ManagedLoaderUpdate.InstallResult,
-        val overlay: BuiltinOverlay.Outcome,
-        val hasLegacyBootstrap: Boolean,
-    )
     fun cancelLoader() { loaderCancel?.cancel() }
 }

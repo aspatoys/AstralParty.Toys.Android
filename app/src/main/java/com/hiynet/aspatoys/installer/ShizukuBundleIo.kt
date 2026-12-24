@@ -60,6 +60,6 @@ class ShizukuBundleIo(
         owner.requireOwned(path)
     }
 
-    override fun stopGame() { ShizukuShell.exec("am force-stop " + q(gamePackage)) }
+    override fun stopGame() = GameProcess.stop(gamePackage)
     private fun q(path: String) = ShizukuShell.quote(path)
 }

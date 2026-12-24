@@ -902,7 +902,7 @@ private fun InstallAction(
         }
         Spacer(Modifier.height(2.dp))
         Text(
-            "安装前请先完全退出游戏。",
+            "安装时会先自动关闭游戏。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

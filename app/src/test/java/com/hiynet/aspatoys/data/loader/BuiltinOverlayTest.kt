@@ -56,6 +56,18 @@ class BuiltinOverlayTest {
         assertTrue(fs.files.isEmpty())
     }
 
+    @Test fun `game is stopped after the checks and before the first write`() {
+        val fs = InMemoryLoaderFs()
+        var stops = 0
+        val stop = { stops++; assertFalse(fs.exists("$root/CesiumLoader.Mobile.API.dll")) }
+        assertTrue(runCatching { overlay(fs).install(root, ThemeMode.DARK, false, beforeWrite = stop) }.isFailure)
+        assertEquals(0, stops)
+        fs.files["$root/sdk/CesiumLoader.SDK.dll"] = byteArrayOf(9)
+        overlay(fs).install(root, ThemeMode.DARK, false, beforeWrite = stop)
+        assertEquals(1, stops)
+        assertTrue(fs.exists("$root/CesiumLoader.Mobile.API.dll"))
+    }
+
     @Test fun `legacy direct installer dll is backed up and not loaded twice`() {
         val fs = InMemoryLoaderFs()
         fs.files["$root/CesiumLoader.SDK.dll"] = byteArrayOf(9)

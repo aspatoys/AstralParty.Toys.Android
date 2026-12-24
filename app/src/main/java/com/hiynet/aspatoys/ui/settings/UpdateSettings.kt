@@ -208,9 +208,9 @@ fun LoaderUpdateCard(onUpdated: () -> Unit, enabled: Boolean = true, actions: @C
             lines = listOf(
                 "从 GitHub 下载并更新官方 SDK 和模组。",
                 "保留 Android 引导、游戏注入和现有配置。",
-                "请先完全退出游戏，完成后重启游戏生效。",
+                "下载并校验后会先自动关闭游戏，完成后重启游戏生效。",
             ),
-            confirmLabel = "已退出游戏，开始更新",
+            confirmLabel = "更新",
             onConfirm = {
                 confirm = false
                 if (enabled) {

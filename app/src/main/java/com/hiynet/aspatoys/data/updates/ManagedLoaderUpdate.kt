@@ -14,6 +14,9 @@ import java.util.zip.ZipFile
 /** Imports only the managed SDK/mod payload from the same official ZIP used on Windows. */
 class ManagedLoaderUpdate(private val fs: LoaderFs) {
     companion object {
+        /** `installed.json` 里记录的来源：在线更新。 */
+        val GITHUB_SOURCE = "https://github.com/${GitHubUpdates.LOADER_REPO}"
+
         val protectedMods = setOf("CesiumOverlayMod", "SpeedHackMod", "FreeCameraMod", "FontMod")
         private val idPattern = Regex("[A-Za-z0-9_.-]{1,128}")
 
@@ -145,7 +148,7 @@ class ManagedLoaderUpdate(private val fs: LoaderFs) {
     fun install(
         root: String,
         pkg: Package,
-        source: String = "https://github.com/${GitHubUpdates.LOADER_REPO}",
+        source: String = GITHUB_SOURCE,
         bootstrap: File? = null,
         progress: (String) -> Unit = {},
     ): InstallResult {

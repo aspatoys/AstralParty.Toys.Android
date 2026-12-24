@@ -166,7 +166,7 @@ fun CesiumLoaderSection(
                 ) {
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        "操作前请完全退出游戏。禁用会保留文件；强制卸载会把游戏恢复成官方原样，并删除模组、配置和预设。",
+                        "这些操作会先自动关闭游戏。禁用会保留文件；强制卸载会把游戏恢复成官方原样，并删除模组、配置和预设。",
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                     )
@@ -216,7 +216,7 @@ fun CesiumLoaderSection(
 
                     Text("内置悬浮窗", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "游戏内头像入口，提供模组操作与变速控制。每次启动为 1 倍，仅通过悬浮窗变速。窗口跟随设置中的主题；无需系统悬浮窗权限。更新后请完全重启游戏。",
+                        "游戏内头像入口，提供模组操作与变速控制。每次启动为 1 倍，仅通过悬浮窗变速。窗口跟随设置中的主题；无需系统悬浮窗权限。安装或更新时会先自动关闭游戏，完成后重启游戏生效。",
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                     )
@@ -298,6 +298,7 @@ fun CesiumLoaderSection(
             )
             ImportReleaseAction -> listOf(
                 "从手机里选一个 CesiumLoader 发布的 cesium-loader-*.zip，校验清单和 SHA-256 后安装。",
+                "校验通过后会先自动关闭游戏，再开始安装。",
                 "会覆盖托管 SDK 和官方模组。",
                 "保留安卓悬浮窗、变速、自由相机和已有配置。",
             )
@@ -307,14 +308,17 @@ fun CesiumLoaderSection(
             )
         } + (if (action in listOf("安装内置加载器", "注入游戏", "启用加载器")) {
             listOf("未识别的渠道资源无法直接编辑时，会尝试按大小选择兼容基准。若运行异常，可禁用加载器恢复原包。")
-        } else emptyList()) + "请先完全退出游戏。"
+        } else emptyList()) + (if (action in listOf(ForceUninstallAction, ImportReleaseAction)) emptyList() else listOf("会先自动关闭游戏。"))
         ConfirmDialog(
             title = "$action？",
             lines = listOf("目标游戏：$targetLabel（$gamePackage）") + lines,
             confirmLabel = when (action) {
                 ForceUninstallAction -> "强制卸载"
-                ImportReleaseAction -> "已退出游戏，选择发布包"
-                else -> "已退出游戏，继续"
+                ImportReleaseAction -> "选择发布包"
+                "注入游戏" -> "注入"
+                "禁用加载器" -> "禁用"
+                "启用加载器" -> "启用"
+                else -> "安装"
             },
             danger = action == ForceUninstallAction,
             onConfirm = {
