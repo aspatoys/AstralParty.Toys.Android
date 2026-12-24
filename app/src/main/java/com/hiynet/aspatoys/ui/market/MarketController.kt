@@ -1,6 +1,7 @@
 package com.hiynet.aspatoys.ui.market
 
 import androidx.compose.runtime.derivedStateOf
+import com.hiynet.aspatoys.data.market.CheckIssue
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
@@ -843,6 +844,86 @@ class MarketController(
                 cancellation = null
                 activeOperation = null
             }
+        }
+    }
+
+    /**
+     * 在列表里直接更新到市场登记的最新版，不打开详情。
+     *
+     * 多个模组逐个下载、检查、写入，共用一个进度面板；一个没成不影响后面的。
+     * [onFinished] 在全部结束（含失败、取消）之后调用，用来重扫已装列表。
+     */
+    fun updateMods(targets: List<MarketListItem>, onFinished: () -> Unit = {}) {
+        if (targets.isEmpty() || download != null || !requireConsent()) return
+        fun nameOf(item: MarketListItem) = item.summary.name.ifBlank { item.summary.id }
+        val title = targets.singleOrNull()?.let { "更新「${nameOf(it)}」" } ?: "更新 ${targets.size} 个模组"
+        val operation = Operations.start(title, onCancel = ::cancelDownload) ?: return
+        val handle = HttpCancellation()
+        activeOperation = operation
+        cancellation = handle
+        report = null
+        scope.launch {
+            try {
+                val summary = updateEach(targets, ::nameOf) { index, item ->
+                    handle.throwIfCancelled()
+                    val prefix = if (targets.size > 1) "（${index + 1}/${targets.size}）" else ""
+                    updateOne(item, "$prefix${nameOf(item)}", operation, handle)
+                }
+                when {
+                    summary.success -> operation.succeed(summary.text())
+                    summary.cancelled -> operation.cancelled(summary.text())
+                    else -> operation.fail(summary.text())
+                }
+                // 角标读不到不影响更新结果，下次进市场会再读。
+                runCatching { refreshInstalledBadges() }
+            } finally {
+                download = null
+                cancellation = null
+                activeOperation = null
+                onFinished()
+            }
+        }
+    }
+
+    private suspend fun updateOne(
+        item: MarketListItem,
+        label: String,
+        operation: Operations.Operation,
+        handle: HttpCancellation,
+    ) {
+        operation.allowCancel(true)
+        operation.status("$label：正在读取版本信息…")
+        val target = withContext(Dispatchers.IO) { client.detail(baseUrl, item.summary.id, settings.language()) }
+        val version = versionOf(target, null) ?: error("市场没有登记可下载的版本")
+        lastProgressBucket = -1
+        download = DownloadState(
+            modId = target.id,
+            modName = target.name.ifBlank { target.id },
+            version = version.version,
+            phase = DownloadState.Phase.PREPARE,
+            received = 0,
+            total = null,
+            percent = null,
+        )
+        val result = withContext(Dispatchers.IO) {
+            container.packageService().downloadAndCheck(
+                baseUrl = baseUrl,
+                detail = target,
+                version = version,
+                onProgress = ::onProgress,
+                onPhase = ::onPhase,
+                cancellation = handle,
+            )
+        }
+        check(result.success) {
+            result.issues.firstOrNull { it.level == CheckIssue.Level.ERROR }?.message ?: result.headline
+        }
+        handle.throwIfCancelled()
+        // shell 命令发出去之后就不能中断了。
+        operation.allowCancel(false)
+        operation.status("$label：正在写入加载器…")
+        withContext(Dispatchers.IO) {
+            container.loader.install(java.io.File(result.filePath)) { line -> operation.log(line) }
         }
     }
 
