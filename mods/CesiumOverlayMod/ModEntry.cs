@@ -405,6 +405,8 @@ namespace CesiumOverlayMod
                 Mathf.Max(Px(160), width - Wbar - PGAP - MARGIN));
             float panelH = Mathf.Min(vH * Mathf.Clamp(Options.Height, .65f, 1.6f), height - 2 * MARGIN);
             float panelX = edge == "left" ? vX + vW + PGAP : vX - PGAP - panelW;
+            // Share the rail's centre, not its top: a taller panel grows both ways and stays on screen.
+            float panelY = Mathf.Clamp(y + (vH - panelH) / 2f, MARGIN, Mathf.Max(MARGIN, height - panelH - MARGIN));
 
             backdrop.SetSize(width, height);
             backdrop.alpha = backdropAlpha * .999f;
@@ -452,7 +454,7 @@ namespace CesiumOverlayMod
             if (panelVisible)
             {
                 panel.SetSize(panelW, panelH);
-                panel.SetXY(panelX + (1f - panelAlpha) * Px(24) * (edge == "left" ? 1 : -1), y);
+                panel.SetXY(panelX + (1f - panelAlpha) * Px(24) * (edge == "left" ? 1 : -1), panelY);
                 float panelRadius = Px(24);
                 PaintSurface(panelSkin, Mathf.Max(1f, panelW), Mathf.Max(1f, panelH),
                     panelRadius, panelRadius, panelRadius, panelRadius, OverlayTheme.SurfaceContainer);

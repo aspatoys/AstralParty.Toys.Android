@@ -251,7 +251,7 @@ private class OverlayPainter(
         val w = geometry.panelWidth
         val h = geometry.panelHeight
         val x = side(geometry.railWidth + geometry.panelGap + (1 - shown) * 24 * unit, w)
-        val y = geometry.openTop
+        val y = geometry.panelTop
         fun font(design: Float) = design * unit * fontScale.coerceIn(.8f, 1.4f)
         block(x, y, w, h, 24 * unit, color("surfaceContainer"), alpha)
         art?.icons?.getOrNull(ConfigPage)?.let { picture(it, x + 20 * unit, y + 16 * unit, 24 * unit, alpha, color("primary")) }

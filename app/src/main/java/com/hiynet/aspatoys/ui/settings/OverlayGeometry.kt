@@ -30,10 +30,11 @@ internal class OverlayGeometry private constructor(
     val railRadius = 28 * unit
     val panelGap = 10 * unit
 
-    /** 展开后长条和面板共用的上边：长条在屏幕里竖直居中，面板跟它顶端对齐。 */
-    val openTop: Float = top(screenHeight / 2, railHeight)
+    /** 展开后长条和面板都在屏幕里竖直居中，所以面板比长条高或矮时，两头错开得一样多。 */
+    val railTop: Float = top(screenHeight / 2, railHeight)
+    val panelTop: Float = top(screenHeight / 2, panelHeight)
 
-    /** 高 [height] 的长条以 [center] 为中心时的上边，上下至少留出边距。 */
+    /** 高 [height] 的一块以 [center] 为中心时的上边，上下至少留出边距。 */
     fun top(center: Float, height: Float): Float {
         val margin = Margin * unit
         return (center - height / 2).coerceIn(margin, max(margin, screenHeight - height - margin))

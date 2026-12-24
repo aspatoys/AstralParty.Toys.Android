@@ -24,7 +24,9 @@ class OverlayGeometryTest {
         assertEquals(723f, g.railHeight, .01f)
         assertEquals(600f, g.panelWidth, .01f)
         assertEquals(723f, g.panelHeight, .01f)
-        assertEquals(178.5f, g.openTop, .01f)
+        // 默认大小时面板和长条等高，上下都对齐。
+        assertEquals(178.5f, g.railTop, .01f)
+        assertEquals(178.5f, g.panelTop, .01f)
         assertEquals(1080 * .18f, g.restY, .01f)
         assertFalse(g.onRight)
     }
@@ -42,6 +44,17 @@ class OverlayGeometryTest {
         assertEquals(1044f, big.panelHeight, .01f)
         assertEquals(phone().blob, big.blob, .001f)
         assertEquals(phone().railHeight, big.railHeight, .001f)
+    }
+
+    @Test
+    fun panelSharesTheCentreOfTheRail() {
+        for (height in listOf(.65f, 1f, 1.25f, 1.6f)) {
+            val g = phone(options.copy(height = height))
+            assertEquals(g.railTop + g.railHeight / 2, g.panelTop + g.panelHeight / 2, .01f)
+            // 再大也不会伸出屏幕，上下至少留 12 个设计单位。
+            assertTrue(g.panelTop >= 18f - .01f)
+            assertTrue(g.panelTop + g.panelHeight <= g.screenHeight - 18f + .01f)
+        }
     }
 
     @Test

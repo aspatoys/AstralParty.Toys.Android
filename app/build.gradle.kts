@@ -206,7 +206,7 @@ val syncLoaderAssets = tasks.register("syncLoaderAssets") {
         }
         // 清单里的版本号是 build.py 写死的常量，只看它会把任意旧二进制放行，
         // 所以再读一遍 DLL，确认它确实出自当前源码。
-        val overlayVersion = "1.2.0"
+        val overlayVersion = "1.2.1"
         val overlayManifest = File(assetsCesium, "mods/CesiumOverlayMod/CesiumOverlayMod.json")
         val declaredVersion = Regex("\"version\"\\s*:\\s*\"([^\"]+)\"")
             .find(overlayManifest.takeIf { it.isFile }?.readText().orEmpty())?.groupValues?.get(1)
