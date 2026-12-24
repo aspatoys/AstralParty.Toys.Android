@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -21,6 +20,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.hiynet.aspatoys.ui.theme.ToysShape
 
 /**
  * "现在正在改哪个包"的标记：挂在页面标题下面。
@@ -44,7 +44,7 @@ fun TargetChip(
     val scheme = MaterialTheme.colorScheme
     val container = if (knownChannel) scheme.surfaceContainerHigh else scheme.errorContainer
     val content = if (knownChannel) scheme.onSurfaceVariant else scheme.onErrorContainer
-    val shape = RoundedCornerShape(18.dp)
+    val shape = ToysShape.Medium
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = shape,

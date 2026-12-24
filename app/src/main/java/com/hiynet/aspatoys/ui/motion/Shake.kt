@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -34,6 +33,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import com.hiynet.aspatoys.ui.theme.AstralPartyToysTheme
+import com.hiynet.aspatoys.ui.theme.ToysShape
 import kotlinx.coroutines.delay
 
 /*
@@ -162,8 +162,8 @@ private fun ShakeCascadePreview() {
                         Modifier
                             .cascadePop(i, verified)
                             .size(40.dp)
-                            .background(bg, RoundedCornerShape(10.dp))
-                            .border(1.dp, if (errors > 0 && !verified) MaterialTheme.colorScheme.error else Color.Transparent, RoundedCornerShape(10.dp)),
+                            .background(bg, ToysShape.Small)
+                            .border(1.dp, if (errors > 0 && !verified) MaterialTheme.colorScheme.error else Color.Transparent, ToysShape.Small),
                         contentAlignment = Alignment.Center,
                     ) { Text(c.toString(), style = MaterialTheme.typography.titleMedium) }
                 }

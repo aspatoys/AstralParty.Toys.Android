@@ -23,7 +23,6 @@ import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -68,6 +67,7 @@ import com.hiynet.aspatoys.ui.components.Pill
 import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
 import com.hiynet.aspatoys.ui.motion.ValidatedField
+import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.toysPanel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -641,14 +641,14 @@ private fun CardPatchTile(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     Column(
-        modifier = Modifier.toysPanel(14).padding(8.dp),
+        modifier = Modifier.toysPanel(ToysShape.Medium).padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(124.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(ToysShape.Small)
                 .clickable(enabled = !busy, onClick = onPickImage),
         ) {
             if (card.isVideo) {
@@ -823,7 +823,7 @@ private fun AudioEditorTab(
     ) {
         item {
             Column(
-                modifier = Modifier.fillMaxWidth().toysPanel(14).padding(12.dp),
+                modifier = Modifier.fillMaxWidth().toysPanel(ToysShape.Medium).padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 HintText("支持 wav / mp3 / ogg / m4a / flac 等格式，自动转 WAV。批量替换按编号前缀（如 10101_xxx.mp3）或事件名匹配。")
@@ -1043,7 +1043,7 @@ private fun AudioPatchRow(
         else -> "音效"
     }
     Row(
-        modifier = Modifier.fillMaxWidth().toysPanel(14).padding(horizontal = 12.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().toysPanel(ToysShape.Medium).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1205,7 +1205,7 @@ private fun RulesEditorTab(
         }
         itemsIndexed(doc.changes) { index, rule ->
             Row(
-                modifier = Modifier.fillMaxWidth().toysPanel(12).padding(10.dp),
+                modifier = Modifier.fillMaxWidth().toysPanel(ToysShape.Medium).padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {

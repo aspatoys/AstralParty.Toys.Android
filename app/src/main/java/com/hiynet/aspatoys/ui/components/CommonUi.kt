@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,6 +31,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.hiynet.aspatoys.ui.theme.ToysShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -84,7 +84,7 @@ fun CoverThumb(
         }
     }
 
-    val shape = RoundedCornerShape(12.dp)
+    val shape = ToysShape.Small
     Box(
         modifier = modifier.clip(shape).background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
@@ -125,7 +125,7 @@ fun Pill(
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
-            .clip(RoundedCornerShape(50))
+            .clip(ToysShape.Full)
             .background(container)
             .padding(horizontal = 8.dp, vertical = 2.dp),
     )
@@ -187,7 +187,7 @@ fun MessageBanner(
         color = content,
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(ToysShape.Small)
             .background(container)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     )

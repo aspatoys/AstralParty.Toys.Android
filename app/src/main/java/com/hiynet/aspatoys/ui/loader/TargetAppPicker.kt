@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -62,6 +61,7 @@ import com.hiynet.aspatoys.data.apps.TargetApp
 import com.hiynet.aspatoys.data.apps.TargetApps
 import com.hiynet.aspatoys.ui.motion.shake
 import com.hiynet.aspatoys.ui.motion.ErrorCapsule
+import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.cesiumloader.core.AndroidPaths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -222,13 +222,10 @@ private fun TargetAppRow(
     val scheme = MaterialTheme.colorScheme
     val icon = rememberAppIcon(repository, app.packageName)
     Surface(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onSelect(app.packageName) },
-        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth().clip(ToysShape.Small).clickable { onSelect(app.packageName) },
+        shape = ToysShape.Small,
         color = if (selected) scheme.secondaryContainer else scheme.surfaceContainerLow,
-        border = BorderStroke(
-            1.dp,
-            if (selected) scheme.primary.copy(alpha = 0.55f) else scheme.outlineVariant.copy(alpha = 0.5f),
-        ),
+        border = if (selected) BorderStroke(1.dp, scheme.primary.copy(alpha = 0.55f)) else null,
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -236,7 +233,7 @@ private fun TargetAppRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = ToysShape.Small,
                 color = scheme.surfaceContainerHighest,
                 modifier = Modifier.size(38.dp),
             ) {
@@ -300,7 +297,7 @@ private fun TargetAppRow(
 private fun TargetBadge(text: String, warn: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
     Surface(
-        shape = RoundedCornerShape(999.dp),
+        shape = ToysShape.Full,
         color = if (warn) scheme.errorContainer else scheme.surfaceContainerHighest,
     ) {
         Text(

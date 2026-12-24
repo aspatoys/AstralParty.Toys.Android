@@ -13,40 +13,28 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
-import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.settings.AppSettings
 import com.hiynet.aspatoys.data.settings.BackgroundImages
 
@@ -102,36 +90,6 @@ fun ToysBackdrop(settings: AppSettings, modifier: Modifier = Modifier) {
     }
 }
 
-@Composable
-fun ToysBrandHeader(page: String, modifier: Modifier = Modifier) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(scheme.background.copy(alpha = 0.86f))
-            .borderBottom(scheme.outlineVariant.copy(alpha = 0.46f))
-            .padding(horizontal = 18.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Image(
-            painterResource(R.drawable.toys_brand_mark),
-            contentDescription = null,
-            modifier = Modifier.size(26.dp).clip(RoundedCornerShape(7.dp)),
-        )
-        Text(
-            "ASTRAL PARTY TOYS",
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.5.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        Text(page, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant, maxLines = 1)
-    }
-}
-
 /** Cosmetic only: leaves click handling, hit targets and accessibility semantics with the caller. */
 @Composable
 fun Modifier.toysPressFeedback(interactionSource: MutableInteractionSource): Modifier {
@@ -145,47 +103,48 @@ fun Modifier.toysPressFeedback(interactionSource: MutableInteractionSource): Mod
     return graphicsLayer { scaleX = scale; scaleY = scale }
 }
 
-fun Modifier.borderBottom(color: Color): Modifier = drawWithCache {
-    onDrawWithContent {
-        drawContent()
-        drawLine(color, androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
-    }
-}
-
-/** Same outlined, translucent panels used by the desktop version, without clipping control hit areas. */
+/** 分组面板：没有描边，靠 [layered] 换过的底色和页面分开。单独成块的列表项传 [ToysShape.Medium]。 */
 @Composable
-fun Modifier.toysPanel(corner: Int = 20): Modifier = this
-    .clip(RoundedCornerShape(corner.dp))
+fun Modifier.toysPanel(shape: Shape = ToysShape.Large): Modifier = this
+    .clip(shape)
     .background(MaterialTheme.colorScheme.surfaceContainerLow)
-    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.52f), RoundedCornerShape(corner.dp))
 
-/**
- * Shared page hierarchy and spacing, following the reference installer's grouped layout.
- *
- * [target] 是给"会往加载器目录写东西"的页面挂"现在在改哪个包"用的（模组页、加载器页），
- * 不传就是原来的两行标题，其它页面不受影响。
- */
+/** 面板里再分一层时用的浅灰底；面板里不要再套一个 [toysPanel]，两层同色会糊在一起。 */
+@Composable
+fun Modifier.toysInset(shape: Shape = ToysShape.Medium): Modifier = this
+    .clip(shape)
+    .background(MaterialTheme.colorScheme.rowHighlight)
+
+/** 选中项的主题色描边。没选中时什么都不画，和 [toysPanel] 的形状保持一致。 */
+@Composable
+fun Modifier.toysSelected(selected: Boolean, shape: Shape = ToysShape.Large): Modifier =
+    if (selected) border(2.dp, MaterialTheme.colorScheme.primary, shape) else this
+
+/** 一级页面标题。[subtitle] 只写这一页必须先知道的事，没有就不传。 */
 @Composable
 fun ToysPageHeading(
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     modifier: Modifier = Modifier,
     target: (@Composable () -> Unit)? = null,
 ) {
-    Column(modifier.padding(top = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, style = MaterialTheme.typography.headlineMedium)
+        if (!subtitle.isNullOrBlank()) {
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         target?.invoke()
     }
 }
 
+/** 带标题的内容面板，放表单、说明这类不成行的内容；成行的内容用 `ToysGroup`。 */
 @Composable
 fun ToysSection(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(
-        Modifier.fillMaxWidth().toysPanel().padding(18.dp),
+        Modifier.fillMaxWidth().toysPanel().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(title, style = MaterialTheme.typography.titleMedium)
         content()
     }
 }

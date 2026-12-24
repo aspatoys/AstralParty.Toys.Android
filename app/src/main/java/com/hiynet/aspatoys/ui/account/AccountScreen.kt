@@ -37,7 +37,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -66,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
@@ -106,6 +106,7 @@ import com.hiynet.aspatoys.ui.motion.shake
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import com.hiynet.aspatoys.ui.theme.ToysPageHeading
 import com.hiynet.aspatoys.ui.theme.ToysSection
+import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.toysPanel
 import com.hiynet.aspatoys.ui.theme.toysPressFeedback
 import kotlinx.coroutines.Dispatchers
@@ -692,7 +693,7 @@ private fun CredentialControlCard(
         MotionExpandable(expanded = guideVisible) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
+                shape = ToysShape.Small,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.65f),
             ) {
                 Column(
@@ -719,9 +720,8 @@ private fun AccountOverviewCard(
     val scheme = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = ToysShape.Large,
         color = scheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.55f)),
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
@@ -795,7 +795,7 @@ private fun AccountOverviewCard(
                     }
                     LinearProgressIndicator(
                         progress = { animatedFraction },
-                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(ToysShape.Full),
                     )
                 }
             }
@@ -827,7 +827,7 @@ private fun AccountStatsCard(
         // 时间与较长字段单独占全宽展示，避免在 3 列网格里被截断。
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
+            shape = ToysShape.Small,
             color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
         ) {
             Column(
@@ -876,9 +876,8 @@ private fun AccountStatsCard(
                         row.forEach { wm ->
                             Surface(
                                 modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = ToysShape.Small,
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                             ) {
                                 Row(
                                     modifier = Modifier.padding(8.dp),
@@ -945,7 +944,7 @@ private fun MetricGrid(items: List<Pair<String, String>>) {
                 row.forEach { (label, value) ->
                     Surface(
                         modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = ToysShape.Small,
                         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
                     ) {
                         Column(
@@ -1013,7 +1012,7 @@ private fun RoleCompactCard(
 ) {
     Column(
         modifier = modifier
-            .toysPanel(12)
+            .toysPanel(ToysShape.Medium)
             .padding(horizontal = 6.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1083,7 +1082,7 @@ private fun FriendRowCard(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .toysPanel(14)
+            .toysPanel(ToysShape.Medium)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1148,14 +1147,14 @@ private fun MatchRowCard(
     val scheme = MaterialTheme.colorScheme
     val interactions = remember { MutableInteractionSource() }
     val borderColor by animateColorAsState(
-        targetValue = if (expanded) scheme.primary.copy(alpha = 0.55f) else scheme.outlineVariant.copy(alpha = 0.45f),
+        targetValue = if (expanded) scheme.primary.copy(alpha = 0.55f) else Color.Transparent,
         animationSpec = if (reducedMotion) snap() else tween(ToysMotion.Enter),
         label = "match-border",
     )
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(ToysShape.Small)
             .toysPressFeedback(interactions)
             .clickable(
                 interactionSource = interactions,
@@ -1163,7 +1162,7 @@ private fun MatchRowCard(
                 role = Role.Button,
                 onClick = onToggle,
             ),
-        shape = RoundedCornerShape(14.dp),
+        shape = ToysShape.Small,
         color = scheme.surfaceContainerLow,
         border = BorderStroke(1.dp, borderColor),
     ) {
@@ -1285,7 +1284,7 @@ private fun MatchRowCard(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(ToysShape.Small)
                                         .background(
                                             if (p.uid == selfUid) scheme.primaryContainer.copy(alpha = 0.25f)
                                             else scheme.surfaceContainerHigh.copy(alpha = 0.5f),
@@ -1515,7 +1514,7 @@ private fun HeroAvatarBox(heroId: Int, catalog: AccountGameCatalog, size: Dp) {
     Box(
         modifier = Modifier
             .size(size)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(ToysShape.Small)
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
@@ -1573,7 +1572,7 @@ private fun MapThumbBox(mapId: Int, catalog: AccountGameCatalog, width: Dp, heig
     Box(
         modifier = Modifier
             .size(width = width, height = height)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(ToysShape.Small)
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,6 +32,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import com.hiynet.aspatoys.ui.theme.AstralPartyToysTheme
+import com.hiynet.aspatoys.ui.theme.ToysShape
 
 /** 三关键帧（0 / 0.5 / 1）插值，每段套 [MotionEasing.Standard]，对应 framer 多值 keyframes + 单一 ease。 */
 private fun keyframes3(progress: Float, a: Float, b: Float, c: Float): Float =
@@ -98,7 +98,7 @@ fun Modifier.shimmerSweep(
 private fun ShimmerSweepPreview() {
     AstralPartyToysTheme(dynamicColor = false) {
         var copies by remember { mutableIntStateOf(0) }
-        val shape = RoundedCornerShape(12.dp)
+        val shape = ToysShape.Small
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 "[12:00:01] 安装加载器…\n[12:00:03] 校验通过\n[12:00:04] 完成",

@@ -9,11 +9,8 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -28,17 +25,17 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
+import com.hiynet.aspatoys.ui.components.ToysGroup
+import com.hiynet.aspatoys.ui.components.ToysRow
+import com.hiynet.aspatoys.ui.components.ToysTopBar
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.ErrorCapsule
 import com.hiynet.aspatoys.ui.motion.RollingReel
-import com.hiynet.aspatoys.ui.motion.SlidingHighlightBox
 import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
 import com.hiynet.aspatoys.ui.motion.shake
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.Stroke
+import com.hiynet.aspatoys.ui.theme.ToysShape
+import com.hiynet.aspatoys.ui.theme.rowHighlight
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -48,13 +45,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -68,7 +63,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -118,25 +112,24 @@ import com.hiynet.aspatoys.ui.components.Pill
 import com.hiynet.aspatoys.ui.components.Snackbars
 import com.hiynet.aspatoys.ui.components.rememberStoragePermissionRequest
 import com.hiynet.aspatoys.ui.theme.ToysMotion
-import com.hiynet.aspatoys.ui.theme.ToysPageHeading
 import com.hiynet.aspatoys.ui.theme.ToysSection
 import com.hiynet.aspatoys.ui.theme.rememberThemeMode
 import com.hiynet.aspatoys.ui.theme.toysPressFeedback
 
-/** 设置分区定义。 */
+/** 设置分区。列表按 [group] 分成几块面板，顺序就是声明顺序。 */
 enum class SettingsSection(
     val title: String,
-    val subtitle: String,
     val iconRes: Int,
+    internal val group: Int,
 ) {
-    APPEARANCE("外观", "主题模式与显示效果", R.drawable.ic_settings_theme),
-    OVERLAY("悬浮窗", "分组与正方形窗口大小", R.drawable.ic_nav_mods),
-    BACKGROUND("背景", "自定义应用背景图", R.drawable.ic_settings_wallpaper),
-    MARKET("市场", "模组市场地址与免责声明", R.drawable.ic_nav_market),
-    LANGUAGE("语言", "界面与市场展示语言", R.drawable.ic_settings_language),
-    STORAGE("目录与存储", "加载器目录与下载存储位置", R.drawable.ic_settings_storage),
-    UPDATES("软件更新", "检查、下载和安装软件更新", R.drawable.ic_settings_info),
-    ABOUT("关于", "版本信息、作者与联系方式", R.drawable.ic_settings_info),
+    APPEARANCE("主题", R.drawable.ic_settings_theme, 0),
+    BACKGROUND("应用背景", R.drawable.ic_settings_wallpaper, 0),
+    OVERLAY("游戏内悬浮窗", R.drawable.ic_nav_mods, 0),
+    UPDATES("软件更新", R.drawable.ic_settings_info, 1),
+    MARKET("市场", R.drawable.ic_nav_market, 1),
+    LANGUAGE("内容语言", R.drawable.ic_settings_language, 1),
+    STORAGE("目录与存储", R.drawable.ic_settings_storage, 1),
+    ABOUT("关于", R.drawable.ic_settings_info, 2),
 }
 
 /**
@@ -216,12 +209,7 @@ fun SettingsScreen(
     }
 }
 
-/**
- * 分区列表页。
- *
- * 列表身后有一块游走高亮底板（demo-09，共用 [SlidingHighlightBox]）：按下哪一项，底板就带弹簧滑到哪一项；
- * 松手后回到 [lastSection]（刚从哪个分区回来）。
- */
+/** 分区列表页。底板平时停在 [lastSection]，告诉用户刚从哪个分区回来。 */
 @Composable
 private fun SettingsCategoryList(
     settings: AppSettings,
@@ -231,238 +219,60 @@ private fun SettingsCategoryList(
     onSelectSection: (SettingsSection) -> Unit,
     onOpenAccount: (() -> Unit)? = null,
 ) {
-    var pressedSection by remember { mutableStateOf<SettingsSection?>(null) }
-    val highlighted = pressedSection ?: lastSection
-
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        ToysPageHeading("设置", "选择分类以调整相关配置与选项。")
+        ToysTopBar("设置")
 
         if (onOpenAccount != null) {
-            val accountInteractions = remember { MutableInteractionSource() }
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .toysPressFeedback(accountInteractions)
-                    .clickable(
-                        role = Role.Button,
-                        interactionSource = accountInteractions,
-                        indication = androidx.compose.foundation.LocalIndication.current,
-                        onClick = onOpenAccount,
-                    ),
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_account_box),
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "我的账号",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "连接游戏服务器查看生涯、角色、好友、战绩与查玩家",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Icon(
-                        painter = painterResource(R.drawable.ic_chevron_right),
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.primary,
+            ToysGroup {
+                ToysRow(
+                    title = "我的账号",
+                    subtitle = "战绩、角色和好友",
+                    icon = R.drawable.ic_account_box,
+                    onClick = onOpenAccount,
+                )
+            }
+        }
+
+        SettingsSection.entries.groupBy { it.group }.values.forEach { sections ->
+            ToysGroup(restingKey = lastSection?.takeIf { it in sections }) {
+                sections.forEach { section ->
+                    ToysRow(
+                        title = section.title,
+                        key = section,
+                        icon = section.iconRes,
+                        value = currentValue(section, settings, selectedTheme, accessGranted),
+                        onClick = { onSelectSection(section) },
                     )
                 }
             }
         }
-
-        SlidingHighlightBox(
-            selectedKey = highlighted,
-            modifier = Modifier.fillMaxWidth(),
-            highlight = {
-                SectionHalo()
-            },
-            spring = MotionSprings.Surface,
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                SettingsSection.entries.forEach { section ->
-                    val interactions = remember { MutableInteractionSource() }
-                    val pressed by interactions.collectIsPressedAsState()
-                    LaunchedEffect(pressed) {
-                        if (pressed) pressedSection = section
-                        else if (pressedSection == section) pressedSection = null
-                    }
-                    val summary = getSectionSummary(section, settings, selectedTheme, accessGranted)
-                    val isHighlighted = highlighted == section
-
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .highlightAnchor(section)
-                            .clip(RoundedCornerShape(18.dp))
-                            .toysPressFeedback(interactions)
-                            .clickable(
-                                interactionSource = interactions,
-                                indication = androidx.compose.foundation.LocalIndication.current,
-                                onClick = { onSelectSection(section) },
-                            ),
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(
-                            alpha = if (isHighlighted) 0.78f else 0.96f,
-                        ),
-                        border = BorderStroke(
-                            1.dp,
-                            if (isHighlighted) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.52f)
-                            },
-                        ),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    painter = painterResource(section.iconRes),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(22.dp),
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = section.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                Text(
-                                    text = summary,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-
-                            Icon(
-                                painter = painterResource(R.drawable.ic_chevron_right),
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
     }
 }
 
-/**
- * 游走底板的样子：分区卡片本身几乎不透明，底板画成卡片外沿一圈主题色光晕，
- * 从卡片四周露出来，滑移时一眼能看到。
- */
-@Composable
-private fun SectionHalo() {
-    val tint = MaterialTheme.colorScheme.primary
-    Box(
-        Modifier
-            .fillMaxSize()
-            .drawBehind {
-                val spread = 4.dp.toPx()
-                val radius = CornerRadius(18.dp.toPx() + spread)
-                drawRoundRect(
-                    color = tint.copy(alpha = 0.24f),
-                    topLeft = Offset(-spread, -spread),
-                    size = Size(size.width + spread * 2, size.height + spread * 2),
-                    cornerRadius = radius,
-                )
-                drawRoundRect(
-                    color = tint.copy(alpha = 0.72f),
-                    topLeft = Offset(-spread, -spread),
-                    size = Size(size.width + spread * 2, size.height + spread * 2),
-                    cornerRadius = radius,
-                    style = Stroke(width = 2.dp.toPx()),
-                )
-            },
-    )
-}
-
-/** 分区摘要说明。 */
-private fun getSectionSummary(
+/** 行尾显示的当前值；没有值得一眼看到的状态就不写。 */
+private fun currentValue(
     section: SettingsSection,
     settings: AppSettings,
     selectedTheme: ThemeMode,
     accessGranted: Boolean,
-): String = when (section) {
+): String? = when (section) {
     SettingsSection.APPEARANCE -> when (selectedTheme) {
         ThemeMode.SYSTEM -> "跟随系统"
-        ThemeMode.LIGHT -> "明亮模式"
-        ThemeMode.DARK -> "暗黑模式"
+        ThemeMode.LIGHT -> "明亮"
+        ThemeMode.DARK -> "暗黑"
     }
-    SettingsSection.OVERLAY -> "自定义侧栏分组与显示大小"
-    SettingsSection.BACKGROUND -> if (settings.backgroundImage.isEmpty()) "默认背景" else "自选背景"
-    SettingsSection.MARKET -> {
-        val host = settings.marketBaseUrl.removePrefix("https://").removePrefix("http://")
-        val consent = if (settings.marketConsentGranted) "已同意" else "未同意"
-        "$host · $consent"
-    }
-    SettingsSection.LANGUAGE -> when (settings.languageOverride) {
-        "zh-Hans" -> "简体中文"
-        "zh-Hant" -> "繁體中文"
-        "en" -> "English"
-        "ja" -> "日本語"
-        else -> "跟随系统"
-    }
-    SettingsSection.STORAGE -> {
-        val perm = if (accessGranted) "已授权" else "未授权"
-        "${settings.loaderRoot.path} · $perm"
-    }
-    SettingsSection.UPDATES -> "自动检查与下载更新"
-    SettingsSection.ABOUT -> "v${BuildConfig.VERSION_NAME} · 联系方式与致谢"
+    SettingsSection.BACKGROUND -> if (settings.backgroundImage.isEmpty()) "默认" else "自选图片"
+    SettingsSection.UPDATES -> BuildConfig.VERSION_NAME
+    SettingsSection.MARKET -> if (settings.marketConsentGranted) null else "未同意声明"
+    SettingsSection.LANGUAGE -> LanguageOptions.firstOrNull { it.first == settings.languageOverride }?.second ?: "跟随系统"
+    SettingsSection.STORAGE -> if (accessGranted) null else "未授权"
+    SettingsSection.OVERLAY, SettingsSection.ABOUT -> null
 }
 
 /** 详细设置视图。 */
@@ -501,54 +311,7 @@ private fun SettingsDetailView(
             .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // 顶部返回栏
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            val backInteractions = remember { MutableInteractionSource() }
-            Surface(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .toysPressFeedback(backInteractions)
-                    .clickable(
-                        role = Role.Button,
-                        interactionSource = backInteractions,
-                        indication = androidx.compose.foundation.LocalIndication.current,
-                        onClick = onBack,
-                    ),
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_arrow_back),
-                        contentDescription = "返回",
-                        modifier = Modifier.size(20.dp),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-
-            Column(modifier = Modifier.weight(1f)) {
-                SettingsBreadcrumb(section = section, onBack = onBack)
-                Text(
-                    text = section.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    text = section.subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        ToysTopBar(title = section.title, onBack = onBack)
 
         // 分区内容
         when (section) {
@@ -731,10 +494,10 @@ private fun SettingsDetailView(
             }
 
             SettingsSection.LANGUAGE -> {
-                ToysSection("展示语言") {
+                ToysSection("名称和说明的语言") {
                     var language by remember { mutableStateOf(settings.languageOverride) }
                     Text(
-                        "市场会按所选语言返回模组名称与说明；「跟随系统」由设备当前语言决定。",
+                        "决定市场里的模组名称和说明、「我的账号」里的角色名用哪种语言。应用界面目前只有简体中文。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1015,51 +778,6 @@ private fun SettingsDetailView(
 }
 
 /**
- * 详情页顶部的面包屑「设置 › 分区」（demo-12）。
- *
- * 「设置」可点，等同返回；当前分区段进入时从左侧轻推入位，提示层级是往下钻了一层。
- */
-@Composable
-private fun SettingsBreadcrumb(section: SettingsSection, onBack: () -> Unit) {
-    val reducedMotion = rememberReducedMotion()
-    val entered = remember { MutableTransitionState(reducedMotion) }
-    entered.targetState = true
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(
-            text = "设置",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .clickable(onClickLabel = "返回设置", onClick = onBack)
-                .padding(horizontal = 2.dp, vertical = 1.dp),
-        )
-        AnimatedVisibility(
-            visibleState = entered,
-            enter = if (reducedMotion) fadeIn(tween(ToysMotion.Fast))
-            else fadeIn(tween(ToysMotion.Enter)) + slideInHorizontally(ShuttleSpring) { -it / 3 },
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_chevron_right),
-                    contentDescription = null,
-                    modifier = Modifier.size(14.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                )
-                Text(
-                    text = section.title,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-/**
  * 关于页卡片的指针 / 触摸全息高光（demo-06）。
  *
  * 触点下方叠一层随手指移动的主题色径向高光与镜面亮点，卡片向触点方向轻微 3D 倾斜，松手弹回。
@@ -1189,10 +907,9 @@ private fun ContributorCard(
     onOpenUrl: (String) -> Unit,
 ) {
     Surface(
-        modifier = Modifier.fillMaxWidth().holographicSheen(RoundedCornerShape(16.dp)),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth().holographicSheen(ToysShape.Medium),
+        shape = ToysShape.Medium,
+        color = MaterialTheme.colorScheme.rowHighlight,
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -1219,8 +936,8 @@ private fun ContributorCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    .clip(ToysShape.Small)
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
                     .toysPressFeedback(githubInteractions)
                     .clickable(
                         interactionSource = githubInteractions,
@@ -1254,8 +971,8 @@ private fun ContributorCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    .clip(ToysShape.Small)
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
                     .toysPressFeedback(biliInteractions)
                     .clickable(
                         interactionSource = biliInteractions,
@@ -1299,8 +1016,8 @@ private fun RepositoryItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            .clip(ToysShape.Small)
+            .background(MaterialTheme.colorScheme.rowHighlight)
             .toysPressFeedback(interactions)
             .clickable(
                 interactionSource = interactions,

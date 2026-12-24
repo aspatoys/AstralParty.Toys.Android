@@ -3,7 +3,6 @@ package com.hiynet.aspatoys.ui.customize
 import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -55,7 +53,9 @@ import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.data.audio.AudioCatalog
 import com.hiynet.aspatoys.data.audio.AudioSchemes
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
+import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.toysPanel
+import com.hiynet.aspatoys.ui.theme.toysSelected
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -251,8 +251,8 @@ private fun ModPanel(controller: AudioController, settings: AudioSchemes.Setting
 
 @Composable
 private fun SchemeChip(profile: AudioSchemes.Profile, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    Column(Modifier.widthIn(min = 132.dp, max = 200.dp).toysPanel(16)
-        .border(if (selected) 2.dp else 0.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+    Column(Modifier.widthIn(min = 132.dp, max = 200.dp).toysPanel(ToysShape.Medium)
+        .toysSelected(selected, ToysShape.Medium)
         .clickable(enabled = enabled, onClick = onClick).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(profile.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -299,7 +299,7 @@ private fun SelectedScheme(controller: AudioController, profile: AudioSchemes.Pr
 private fun AudioRow(controller: AudioController, row: AudioController.Row, onReplace: () -> Unit, onVolume: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val rule = row.rule
-    Row(Modifier.fillMaxWidth().toysPanel(14).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().toysPanel(ToysShape.Medium).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(row.item.label, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {

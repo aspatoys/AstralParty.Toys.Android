@@ -10,7 +10,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,9 +24,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.motion.filmReveal
+import com.hiynet.aspatoys.ui.theme.ToysShape
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -178,7 +177,7 @@ fun AsyncPreview(key: String?, modifier: Modifier, fallback: String, contentScal
     }
     val bitmap = loaded?.second?.takeIf { key != null }
     val film = rememberReplaceReveal(key, loaded?.takeIf { it.second != null && reveal }?.first)
-    Box(modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+    Box(modifier.clip(ToysShape.Small).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
         val image = bitmap
         if (image != null) Image(image, contentDescription = fallback, contentScale = contentScale,
             modifier = Modifier.fillMaxSize().filmReveal({ film.progress }, MaterialTheme.colorScheme.primary))

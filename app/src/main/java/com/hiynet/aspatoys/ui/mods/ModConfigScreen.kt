@@ -12,7 +12,6 @@ import com.hiynet.aspatoys.ui.motion.ErrorCapsule
 import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.rotateOnExpand
 import com.hiynet.aspatoys.ui.motion.shake
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,7 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -66,6 +64,7 @@ import com.hiynet.aspatoys.ui.components.ConfirmDialog
 import com.hiynet.aspatoys.ui.components.MessageBanner
 import com.hiynet.aspatoys.ui.components.Pill
 import com.hiynet.aspatoys.ui.components.SkeletonDetail
+import com.hiynet.aspatoys.ui.theme.ToysShape
 
 /**
  * 模组配置独立页面：表单改值 + 文本兜底。
@@ -171,9 +170,8 @@ fun ModConfigScreen(
         if (state.rawMode) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
+                shape = ToysShape.Medium,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(
@@ -195,7 +193,7 @@ fun ModConfigScreen(
                             .fillMaxWidth()
                             .heightIn(min = 280.dp, max = 500.dp),
                         textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = ToysShape.Small,
                         label = { Text(configRelativePath) },
                     )
                 }
@@ -204,9 +202,8 @@ fun ModConfigScreen(
             if (state.fields.isEmpty()) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = ToysShape.Medium,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                 ) {
                     Column(
                         modifier = Modifier.padding(24.dp),
@@ -230,7 +227,7 @@ fun ModConfigScreen(
             if (state.uneditable.isNotEmpty()) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = ToysShape.Small,
                     color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f),
                 ) {
                     Text(
@@ -246,9 +243,8 @@ fun ModConfigScreen(
         // 提示说明
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
+            shape = ToysShape.Small,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         ) {
             Row(
                 modifier = Modifier.padding(12.dp),
@@ -271,14 +267,14 @@ fun ModConfigScreen(
             Button(
                 onClick = controller::saveConfig,
                 enabled = state.dirty && !state.saving,
-                shape = RoundedCornerShape(12.dp),
+                shape = ToysShape.Small,
             ) {
                 Text(if (state.saving) "保存中…" else "保存并生效")
             }
             OutlinedButton(
                 onClick = controller::requestReloadConfig,
                 enabled = !state.saving,
-                shape = RoundedCornerShape(12.dp),
+                shape = ToysShape.Small,
             ) {
                 Text("重新读取")
             }
@@ -371,9 +367,8 @@ private fun ConfigFieldAccordion(
     }
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = ToysShape.Medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
     ) {
         GlidingSurfaceColumn(
             selectedKey = openKey,
@@ -427,7 +422,7 @@ private fun ConfigFieldRow(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(ToysShape.Medium)
             .clickable(onClick = onToggle)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -468,7 +463,7 @@ private fun ConfigFieldRow(
                         .width(140.dp)
                         .shake(shakes)
                         .onFocusChanged { if (it.isFocused) onFocused() },
-                    shape = RoundedCornerShape(10.dp),
+                    shape = ToysShape.Small,
                     keyboardOptions = KeyboardOptions(
                         keyboardType = if (field.kind == ConfigKind.NUMBER) KeyboardType.Number else KeyboardType.Text,
                     ),

@@ -12,57 +12,27 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.R
+import com.hiynet.aspatoys.ui.components.ToysGroup
+import com.hiynet.aspatoys.ui.components.ToysRow
+import com.hiynet.aspatoys.ui.components.ToysTopBar
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
-import com.hiynet.aspatoys.ui.motion.MotionSprings
-import com.hiynet.aspatoys.ui.motion.SlidingHighlightBox
 import com.hiynet.aspatoys.ui.theme.ToysMotion
-import com.hiynet.aspatoys.ui.theme.ToysPageHeading
-import com.hiynet.aspatoys.ui.theme.toysPressFeedback
 
 /** 游戏自定义分类：先显示带图标的大卡片目录，点进去再进入二级操作菜单。 */
 enum class CustomizeTab(
@@ -194,175 +164,38 @@ private fun CustomizeCategoryList(
     lastTab: CustomizeTab?,
     onSelect: (CustomizeTab) -> Unit,
 ) {
-    var pressedTab by remember { mutableStateOf<CustomizeTab?>(null) }
-    val highlighted = pressedTab ?: lastTab
-    val modernTabs = remember { CustomizeTab.entries.filterNot { it.legacy } }
-    val legacyTabs = remember { CustomizeTab.entries.filter { it.legacy } }
-
+    val (legacyTabs, modernTabs) = remember { CustomizeTab.entries.partition { it.legacy } }
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scroll)
             .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        ToysPageHeading("自定义", "选择自定义模块，点击卡片进入对应设置与资源管理。")
-
-        SlidingHighlightBox(
-            selectedKey = highlighted,
-            modifier = Modifier.fillMaxWidth(),
-            highlight = { CustomizeCardHalo() },
-            spring = MotionSprings.Surface,
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                modernTabs.forEach { tab ->
-                    CustomizeHubCard(
-                        tab = tab,
-                        isHighlighted = highlighted == tab,
-                        onPressedChange = { pressed ->
-                            if (pressed) pressedTab = tab
-                            else if (pressedTab == tab) pressedTab = null
-                        },
-                        onClick = { onSelect(tab) },
-                        modifier = Modifier.highlightAnchor(tab),
-                    )
-                }
-
-                Text(
-                    text = "旧版独立皮肤包（建议使用 Content Patcher）",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp, start = 4.dp),
-                )
-
-                legacyTabs.forEach { tab ->
-                    CustomizeHubCard(
-                        tab = tab,
-                        isHighlighted = highlighted == tab,
-                        onPressedChange = { pressed ->
-                            if (pressed) pressedTab = tab
-                            else if (pressedTab == tab) pressedTab = null
-                        },
-                        onClick = { onSelect(tab) },
-                        modifier = Modifier.highlightAnchor(tab),
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
+        ToysTopBar("自定义")
+        CustomizeGroup(modernTabs, lastTab, onSelect)
+        CustomizeGroup(legacyTabs, lastTab, onSelect, title = "旧版独立皮肤包，建议改用 Content Patcher")
     }
 }
 
 @Composable
-private fun CustomizeHubCard(
-    tab: CustomizeTab,
-    isHighlighted: Boolean,
-    onPressedChange: (Boolean) -> Unit,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
+private fun CustomizeGroup(
+    tabs: List<CustomizeTab>,
+    lastTab: CustomizeTab?,
+    onSelect: (CustomizeTab) -> Unit,
+    title: String? = null,
 ) {
-    val scheme = MaterialTheme.colorScheme
-    val interactions = remember { MutableInteractionSource() }
-    val pressed by interactions.collectIsPressedAsState()
-    LaunchedEffect(pressed) { onPressedChange(pressed) }
-
-    val iconContainer = if (tab.legacy) {
-        scheme.secondaryContainer.copy(alpha = 0.65f)
-    } else {
-        scheme.primary.copy(alpha = 0.12f)
-    }
-    val iconTint = if (tab.legacy) scheme.onSecondaryContainer else scheme.primary
-
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("customize.card.${tab.name.lowercase()}")
-            .clip(RoundedCornerShape(18.dp))
-            .toysPressFeedback(interactions)
-            .clickable(
-                role = Role.Button,
-                interactionSource = interactions,
-                indication = LocalIndication.current,
-                onClick = onClick,
-            ),
-        shape = RoundedCornerShape(18.dp),
-        color = scheme.surfaceContainerLow.copy(alpha = if (isHighlighted) 0.78f else 0.96f),
-        border = BorderStroke(
-            1.dp,
-            if (isHighlighted) scheme.primary.copy(alpha = 0.45f)
-            else scheme.outlineVariant.copy(alpha = 0.52f),
-        ),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(iconContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter = painterResource(tab.iconRes),
-                    contentDescription = null,
-                    modifier = Modifier.size(24.dp),
-                    tint = iconTint,
-                )
-            }
-
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = tab.label,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = tab.subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            Icon(
-                painter = painterResource(R.drawable.ic_chevron_right),
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                tint = scheme.onSurfaceVariant.copy(alpha = 0.65f),
+    // 从二级页回来时，底板停在刚才那一项上。
+    ToysGroup(title = title, restingKey = lastTab?.takeIf { it in tabs }) {
+        tabs.forEach { tab ->
+            ToysRow(
+                title = tab.label,
+                key = tab,
+                subtitle = tab.subtitle,
+                icon = tab.iconRes,
+                onClick = { onSelect(tab) },
+                modifier = Modifier.testTag("customize.card.${tab.name.lowercase()}"),
             )
         }
     }
-}
-
-@Composable
-private fun CustomizeCardHalo() {
-    val tint = MaterialTheme.colorScheme.primary
-    Box(
-        Modifier
-            .fillMaxSize()
-            .drawBehind {
-                val spread = 4.dp.toPx()
-                val radius = CornerRadius(18.dp.toPx() + spread)
-                drawRoundRect(
-                    color = tint.copy(alpha = 0.24f),
-                    topLeft = Offset(-spread, -spread),
-                    size = Size(size.width + spread * 2, size.height + spread * 2),
-                    cornerRadius = radius,
-                )
-                drawRoundRect(
-                    color = tint.copy(alpha = 0.72f),
-                    topLeft = Offset(-spread, -spread),
-                    size = Size(size.width + spread * 2, size.height + spread * 2),
-                    cornerRadius = radius,
-                    style = Stroke(width = 2.dp.toPx()),
-                )
-            },
-    )
 }

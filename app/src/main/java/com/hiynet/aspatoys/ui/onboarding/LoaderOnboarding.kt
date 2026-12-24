@@ -22,7 +22,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -42,7 +41,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -92,6 +90,7 @@ import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.loader.TargetAppList
 import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.RollingReel
+import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.cesiumloader.core.AndroidPaths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -529,11 +528,11 @@ private fun ChecklistRow(
     val scheme = MaterialTheme.colorScheme
     val highlighted = expanded || (done && !settledStyle)
     val container by animateColorAsState(
-        targetValue = if (highlighted) scheme.surfaceContainerHigh else Color.Transparent,
+        targetValue = if (highlighted) scheme.surfaceContainerLow else Color.Transparent,
         animationSpec = tween(200),
         label = "row-container",
     )
-    val shape = RoundedCornerShape(16.dp)
+    val shape = ToysShape.Medium
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -547,7 +546,7 @@ private fun ChecklistRow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(ToysShape.Small)
                     .clickable(onClick = onToggle),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.Top,
@@ -706,7 +705,7 @@ private fun CompletedHeader(
     )
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(ToysShape.Small)
             .clickable(onClick = onToggle)
             .padding(horizontal = 4.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),

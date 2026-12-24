@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -53,6 +52,7 @@ import com.hiynet.aspatoys.ui.components.ConfirmDialog
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.format.Formats
 import com.hiynet.aspatoys.ui.motion.RollingReel
+import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.toysPanel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -464,7 +464,7 @@ private fun PreviewImage(file: File?, revealArmed: Boolean, onRevealUsed: () -> 
         Modifier
             .fillMaxWidth()
             .aspectRatio(16f / 9f)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(ToysShape.Small)
             .background(MaterialTheme.colorScheme.secondaryContainer),
     ) {
         Image(

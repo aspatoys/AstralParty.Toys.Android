@@ -1,5 +1,6 @@
 package com.hiynet.aspatoys.ui
 
+import androidx.compose.ui.unit.sp
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.data.settings.AppSettings
 import androidx.activity.compose.BackHandler
@@ -75,7 +76,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import com.hiynet.aspatoys.R
@@ -83,6 +83,11 @@ import com.hiynet.aspatoys.core.AspatoysLink
 import com.hiynet.aspatoys.data.AppContainer
 import com.hiynet.aspatoys.installer.LoaderInstaller
 import com.hiynet.aspatoys.installer.ShizukuShell
+import com.hiynet.aspatoys.ui.motion.MotionSprings
+import com.hiynet.aspatoys.ui.motion.SlidingHighlightBox
+import com.hiynet.aspatoys.ui.motion.SlidingHighlightDefaults
+import com.hiynet.aspatoys.ui.theme.ToysShape
+import com.hiynet.aspatoys.ui.theme.dock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.hiynet.aspatoys.ui.account.AccountController
@@ -627,7 +632,7 @@ private fun DestinationContent(
 }
 
 
-/** 具有半透明与 Material 3 原生胶囊指示器风格的底部悬浮导航栏。 */
+/** 底部悬浮导航栏。选中底板只有一块，换页时用弹簧滑到新图标身后（demo-05）。 */
 @Composable
 internal fun ToysDock(
     destination: Destination,
@@ -646,65 +651,69 @@ internal fun ToysDock(
         Surface(
             modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(),
             shape = RoundedCornerShape(32.dp),
-            color = scheme.surfaceContainer.copy(alpha = 0.55f),
+            // 列表会从底栏下面滚过去，所以只留一点点透明，免得文字透上来。
+            color = scheme.dock.copy(alpha = 0.94f),
             border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.35f)),
             shadowElevation = 0.dp,
         ) {
-            Row(
-                Modifier
-                    .selectableGroup()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            SlidingHighlightBox(
+                // 「我的账号」这类不在底栏里的页面没有选中项，底板淡出。
+                selectedKey = destination.takeIf { it in DockDestinations },
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                highlight = { SlidingHighlightDefaults.Pill(color = scheme.secondaryContainer, shadowElevation = 0.dp) },
+                spring = MotionSprings.Snappy,
             ) {
-                DockDestinations.forEach { item ->
-                    val selected = item == destination
-                    val interactions = remember { MutableInteractionSource() }
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("navigation.${item.name.lowercase()}")
-                            .clip(RoundedCornerShape(20.dp))
-                            .toysPressFeedback(interactions)
-                            .selectable(
-                                selected = selected,
-                                role = Role.Tab,
-                                interactionSource = interactions,
-                                indication = androidx.compose.foundation.LocalIndication.current,
-                                onClick = { if (!selected) onSelect(item) },
-                            )
-                            .heightIn(min = 54.dp)
-                            .padding(vertical = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
-                    ) {
-                        Box(
+                Row(
+                    Modifier.selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    DockDestinations.forEach { item ->
+                        val selected = item == destination
+                        val interactions = remember { MutableInteractionSource() }
+                        Column(
                             modifier = Modifier
-                                .then(if (flights != null) Modifier.dockFlightTarget(flights, item) else Modifier)
-                                .height(30.dp)
-                                .clip(RoundedCornerShape(15.dp))
-                                .background(
-                                    if (selected) scheme.secondaryContainer.copy(alpha = 0.85f)
-                                    else Color.Transparent
+                                .weight(1f)
+                                .testTag("navigation.${item.name.lowercase()}")
+                                .clip(ToysShape.Large)
+                                .toysPressFeedback(interactions)
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.Tab,
+                                    interactionSource = interactions,
+                                    indication = androidx.compose.foundation.LocalIndication.current,
+                                    onClick = { if (!selected) onSelect(item) },
                                 )
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
-                            contentAlignment = Alignment.Center,
+                                .heightIn(min = 54.dp)
+                                .padding(vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                         ) {
-                            Icon(
-                                painter = painterResource(item.icon),
-                                contentDescription = null,
-                                tint = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
+                            Box(
+                                modifier = Modifier
+                                    .highlightAnchor(item)
+                                    .then(if (flights != null) Modifier.dockFlightTarget(flights, item) else Modifier)
+                                    .height(30.dp)
+                                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = painterResource(item.icon),
+                                    contentDescription = null,
+                                    tint = if (selected) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Text(
+                                text = item.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        Text(
-                            text = item.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
                     }
                 }
             }
@@ -868,7 +877,7 @@ private fun FlyingCover(
                 scaleY = s
                 alpha = if (t > 0.85f) (1f - (t - 0.85f) / 0.15f).coerceIn(0f, 1f) else 1f
                 shadowElevation = 10.dp.toPx() * u
-                shape = RoundedCornerShape(12.dp)
+                shape = ToysShape.Small
                 clip = true
             }
             .background(scheme.surfaceVariant),

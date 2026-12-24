@@ -43,6 +43,7 @@ import com.hiynet.aspatoys.data.skinchance.SkinChanceRepository
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
 import com.hiynet.aspatoys.ui.motion.RollingNumber
 import com.hiynet.aspatoys.ui.motion.RollingReel
+import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.toysPanel
 
 @Composable
@@ -189,7 +190,7 @@ private fun StatusPanel(controller: SkinChanceController, state: SkinChanceRepos
 
 @Composable
 private fun SkinRow(skin: SkinChanceRepository.Skin, enabled: Boolean, onOpen: () -> Unit) {
-    Row(Modifier.fillMaxWidth().toysPanel(14).clickable(enabled = enabled, onClick = onOpen).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().toysPanel(ToysShape.Medium).clickable(enabled = enabled, onClick = onOpen).padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(skin.name.ifBlank { skin.folder }, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             HintText(listOfNotNull(skin.heroName.ifBlank { null } ?: "未知角色", skin.itemId.takeIf { it > 0 }?.toString(), if (!skin.folderExists) "未创建" else null).joinToString(" · "))

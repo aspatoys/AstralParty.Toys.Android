@@ -53,6 +53,7 @@ import com.hiynet.aspatoys.ui.motion.RollingNumber
 import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
 import com.hiynet.aspatoys.ui.theme.ToysMotion
+import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.toysPressFeedback
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -70,7 +71,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
@@ -461,12 +461,9 @@ private fun ManagedPackageCard(
         modifier = Modifier
             .fillMaxWidth()
             .toysPressFeedback(interactions),
-        shape = RoundedCornerShape(20.dp),
+        shape = ToysShape.Large,
         color = scheme.surfaceContainerLow,
-        border = BorderStroke(
-            1.dp,
-            if (knownChannel) scheme.outlineVariant.copy(alpha = 0.55f) else scheme.error.copy(alpha = 0.5f),
-        ),
+        border = if (knownChannel) null else BorderStroke(1.dp, scheme.error.copy(alpha = 0.5f)),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -483,7 +480,7 @@ private fun ManagedPackageCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(48.dp)
-                        .clip(RoundedCornerShape(12.dp)),
+                        .clip(ToysShape.Small),
                 )
                 Column(
                     modifier = Modifier.weight(1f),
@@ -580,10 +577,9 @@ private fun ManagedPackageCard(
                     onClick = onOpenUpdates,
                     enabled = enabled && updateCount > 0,
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = ToysShape.Small,
                     color = scheme.primaryContainer.copy(alpha = 0.65f),
                     contentColor = scheme.onPrimaryContainer,
-                    border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.32f)),
                 ) {
                     Row(
                         Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -831,7 +827,7 @@ private fun FolderListPage(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(ToysShape.Small)
                             .background(
                                 if (selected) MaterialTheme.colorScheme.secondaryContainer
                                 else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -929,7 +925,7 @@ private fun FolderBreadcrumb(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(ToysShape.Small)
                                     .clickable {
                                         popoverOpen = false
                                         onNavigate(entry.path)
@@ -980,7 +976,7 @@ private fun CrumbChip(text: String, enabled: Boolean, emphasized: Boolean = fals
         color = if (enabled) scheme.primary else scheme.onSurfaceVariant,
         maxLines = 1,
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(ToysShape.Small)
             .background(if (emphasized) scheme.primary.copy(alpha = 0.12f) else Color.Transparent)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 3.dp),
@@ -1020,11 +1016,10 @@ private fun AnchoredPopover(
                 scaleOut(tween(ToysMotion.Exit), targetScale = 0.94f, transformOrigin = origin),
         ) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = ToysShape.Small,
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
                 tonalElevation = 3.dp,
                 shadowElevation = 6.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                 modifier = Modifier.widthIn(min = 140.dp, max = 260.dp),
             ) {
                 Column(Modifier.padding(6.dp), content = content)
@@ -1116,7 +1111,7 @@ private fun WorkspaceCard(mods: ModsController, onOpenSettings: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .toysPanel(20)
+            .toysPanel()
             .padding(14.dp),
     ) {
         Text("加载器目录", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)

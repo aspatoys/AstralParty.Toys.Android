@@ -6,7 +6,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -22,7 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -55,7 +53,9 @@ import com.hiynet.aspatoys.data.characters.CharacterManifest
 import com.hiynet.aspatoys.data.characters.CharacterSkinFormat
 import com.hiynet.aspatoys.data.characters.CharacterSkins
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
+import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.toysPanel
+import com.hiynet.aspatoys.ui.theme.toysSelected
 
 private val ZipTypes = arrayOf("application/zip", "application/octet-stream", "*/*")
 
@@ -195,7 +195,7 @@ private fun SchemeCard(controller: CharacterController, profile: CharacterSkins.
     var menu by remember { mutableStateOf(false) }
     val scheme = profile.scheme
     Column(Modifier.fillMaxWidth().toysPanel()
-        .border(if (active) 2.dp else 0.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+        .toysSelected(active)
         .clickable(enabled = !controller.busy && scheme != null, onClick = onOpen).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(scheme?.name?.ifBlank { null } ?: "未命名方案", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -466,7 +466,7 @@ private fun PackageEditor(controller: CharacterController, manifest: CharacterMa
 private fun ImageSlotRow(controller: CharacterController, manifest: CharacterManifest, slot: String, onPick: () -> Unit) {
     val path = manifest.images[slot]
     val size = controller.catalog.slotSize(manifest.heroId, manifest.skinItemId, slot)
-    Row(Modifier.fillMaxWidth().toysPanel(16).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().toysPanel(ToysShape.Medium).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         AsyncPreview(path?.let { "${manifest.id}|$it" }, Modifier.size(72.dp), "原版", reveal = true) { path?.let { controller.packageImage(manifest.id, it) } }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -486,7 +486,7 @@ private fun ImageSlotRow(controller: CharacterController, manifest: CharacterMan
 @Composable
 private fun ActionRow(controller: CharacterController, manifest: CharacterManifest, action: String, onImport: () -> Unit) {
     val animation = manifest.animations[action]
-    Row(Modifier.fillMaxWidth().toysPanel(16).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().toysPanel(ToysShape.Medium).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         val first = animation?.frames?.firstOrNull()
         AsyncPreview(first?.let { "${manifest.id}|$it" }, Modifier.size(56.dp), "原版") { first?.let { controller.packageImage(manifest.id, it) } }
         Column(Modifier.weight(1f)) {

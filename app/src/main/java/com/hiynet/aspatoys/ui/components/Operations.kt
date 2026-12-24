@@ -10,7 +10,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -44,7 +43,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -52,7 +50,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -105,6 +102,7 @@ import com.hiynet.aspatoys.ui.motion.RollingPercent
 import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.motion.shimmerSweep
 import com.hiynet.aspatoys.ui.theme.ToysMotion
+import com.hiynet.aspatoys.ui.theme.ToysShape
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
@@ -409,7 +407,7 @@ private fun OperationPill(operation: Operations.Operation, onClick: () -> Unit) 
     Surface(
         onClick = onClick,
         modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = ToysShape.Large,
         // 和悬浮导航栏同一种材质：半透明表面 + 细描边，看起来是一家的。
         color = scheme.surfaceContainerHigh.copy(alpha = 0.96f),
         border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
@@ -859,10 +857,10 @@ private fun LogSection(lines: List<String>, open: Boolean, sweepKey: Int, reduce
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(ToysShape.Small)
             .background(scheme.surfaceContainerHigh)
             // 减弱动画时 shimmerSweep 自己不扫。
-            .shimmerSweep(sweepKey, shape = RoundedCornerShape(14.dp)),
+            .shimmerSweep(sweepKey, shape = ToysShape.Small),
     ) {
         Row(
             modifier = Modifier

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -42,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.ui.theme.AstralPartyToysTheme
+import com.hiynet.aspatoys.ui.theme.ToysShape
 
 /**
  * 动效画廊：把 `ui/motion` 里的基础件集中摆在一页，方便在 Android Studio 的 Preview（交互模式）里逐个审阅。
@@ -85,7 +85,7 @@ private fun GallerySection(title: String, source: String, content: @Composable C
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(ToysShape.Medium)
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -133,7 +133,7 @@ private fun SegmentedSection() = GallerySection("滑动胶囊分段器 / 指示�
                     l,
                     Modifier
                         .highlightAnchor(l)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(ToysShape.Small)
                         .clickable { lang = l }
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     color = if (l == lang) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -174,7 +174,7 @@ private fun GlidingSection() = GallerySection("游走高亮底板 + 手风琴", 
                 Modifier
                     .fillMaxWidth()
                     .highlightAnchor(title)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(ToysShape.Medium)
                     .clickable { open = if (isOpen) null else title }
                     .padding(14.dp),
             ) {
@@ -201,8 +201,8 @@ private fun ShakeSection() = GallerySection("抖动 + 逐格级联着色", "demo
                 Modifier
                     .cascadePop(i, verified)
                     .size(40.dp)
-                    .background(bg, RoundedCornerShape(10.dp))
-                    .border(1.dp, if (errors > 0 && !verified) MaterialTheme.colorScheme.error else Color.Transparent, RoundedCornerShape(10.dp)),
+                    .background(bg, ToysShape.Small)
+                    .border(1.dp, if (errors > 0 && !verified) MaterialTheme.colorScheme.error else Color.Transparent, ToysShape.Small),
                 contentAlignment = Alignment.Center,
             ) { Text(c.toString(), style = MaterialTheme.typography.titleMedium) }
         }
@@ -216,7 +216,7 @@ private fun ShakeSection() = GallerySection("抖动 + 逐格级联着色", "demo
 @Composable
 private fun SweepSection() = GallerySection("复制扫光", "demo-03") {
     var copies by remember { mutableIntStateOf(0) }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = ToysShape.Small
     BlurSwap(copies > 0, Modifier.fillMaxWidth()) { copied ->
         Text(
             if (copied) "[12:00:01] 安装加载器…\n[12:00:03] 校验通过\n[12:00:04] 完成（已复制）" else "[12:00:01] 安装加载器…\n[12:00:03] 校验通过\n[12:00:04] 完成",
@@ -241,7 +241,7 @@ private fun FilmSection() = GallerySection("灰度 → 彩色显影", "demo-07")
         Modifier
             .fillMaxWidth()
             .height(150.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(ToysShape.Medium)
             .filmReveal({ reveal.progress }, colors.primary)
             .background(Brush.linearGradient(listOf(colors.primary, colors.tertiary, colors.secondary))),
     )

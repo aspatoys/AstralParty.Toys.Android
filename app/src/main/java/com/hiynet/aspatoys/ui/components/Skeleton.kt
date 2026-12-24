@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.toysPanel
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -78,7 +79,7 @@ fun SkeletonModCard() {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .toysPanel(14)
+            .toysPanel(ToysShape.Medium)
             .padding(14.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -97,7 +98,7 @@ fun SkeletonMarketRow() {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .toysPanel(14)
+            .toysPanel(ToysShape.Medium)
             .padding(14.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -142,7 +143,7 @@ fun SkeletonDetail() {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .toysPanel(12)
+                    .toysPanel(ToysShape.Medium)
                     .padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {

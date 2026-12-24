@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -39,6 +38,7 @@ import com.hiynet.aspatoys.data.market.CheckIssue
 import com.hiynet.aspatoys.data.market.PackageCheckReport
 import com.hiynet.aspatoys.data.mods.InspectedMod
 import com.hiynet.aspatoys.ui.format.Formats
+import com.hiynet.aspatoys.ui.theme.ToysShape
 
 /** 模组包检查报告：结论、问题清单、每个模组的版本/覆盖情况。 */
 @Composable
@@ -165,7 +165,7 @@ private fun IssueAccordion(issues: List<CheckIssue>) {
     GlidingSurfaceColumn(
         selectedKey = openIndex,
         verticalArrangement = Arrangement.spacedBy(2.dp),
-        shape = RoundedCornerShape(12.dp),
+        shape = ToysShape.Small,
         color = plate,
     ) {
         issues.forEachIndexed { index, issue ->
@@ -214,7 +214,7 @@ private fun IssueRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(ToysShape.Small)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .animateContentSize(MotionSprings.Surface.specOrSnap(reduced, IntSize(1, 1))),
@@ -243,7 +243,7 @@ private fun ModEntryCard(mod: InspectedMod) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(scheme.surfaceVariant.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+            .background(scheme.surfaceVariant.copy(alpha = 0.5f), ToysShape.Small)
             .padding(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

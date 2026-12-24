@@ -164,7 +164,7 @@ fun ContentPatcherScreen(
         if (controller.assetHooksInstalled == false) {
             item {
                 Column(
-                    modifier = Modifier.fillMaxWidth().toysPanel(14).padding(14.dp),
+                    modifier = Modifier.fillMaxWidth().toysPanel().padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -202,7 +202,7 @@ fun ContentPatcherScreen(
         if (controller.activeLegacyMods.isNotEmpty()) {
             item {
                 Column(
-                    modifier = Modifier.fillMaxWidth().toysPanel(14).padding(14.dp),
+                    modifier = Modifier.fillMaxWidth().toysPanel().padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
@@ -244,7 +244,7 @@ fun ContentPatcherScreen(
         item {
             val cfg = controller.settings
             Column(
-                modifier = Modifier.fillMaxWidth().toysPanel(14),
+                modifier = Modifier.fillMaxWidth().toysPanel(),
             ) {
                 Row(
                     modifier = Modifier
@@ -317,7 +317,7 @@ fun ContentPatcherScreen(
         if (controller.packs.isEmpty()) {
             item {
                 Column(
-                    modifier = Modifier.fillMaxWidth().toysPanel(14).padding(18.dp),
+                    modifier = Modifier.fillMaxWidth().toysPanel().padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text("还没有安装任何 Content Patcher 内容包。", style = MaterialTheme.typography.bodyMedium)
@@ -439,7 +439,7 @@ private fun ContentPackCard(
     onSetOption: (String, String) -> Unit,
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth().toysPanel(14).padding(14.dp),
+        modifier = Modifier.fillMaxWidth().toysPanel().padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -539,7 +539,7 @@ private fun LegacyCandidateRow(
     onConvert: () -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().toysPanel(12).padding(12.dp),
+        modifier = Modifier.fillMaxWidth().toysPanel().padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {

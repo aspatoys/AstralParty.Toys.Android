@@ -10,10 +10,8 @@ import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -40,6 +38,7 @@ import com.hiynet.aspatoys.ui.motion.MotionExpandable
 import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.rotateOnExpand
 import com.hiynet.aspatoys.ui.theme.ToysMotion
+import com.hiynet.aspatoys.ui.theme.ToysShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -209,7 +208,7 @@ private fun OverlayPreview(options: OverlayOptions) {
     val idle = options.idleSeconds > 0f
     val opacity = if (idle) options.idleOpacity else 1f
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+        Modifier.fillMaxWidth().clip(ToysShape.Medium)
             .background(scheme.surfaceContainerHigh).padding(12.dp),
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -219,7 +218,7 @@ private fun OverlayPreview(options: OverlayOptions) {
         Box(Modifier.fillMaxWidth().height(108.dp), contentAlignment = Alignment.Center) {
             Surface(
                 modifier = Modifier.width(168.dp * options.width).height(60.dp * options.height).alpha(opacity),
-                shape = RoundedCornerShape(14.dp),
+                shape = ToysShape.Small,
                 color = scheme.primaryContainer,
                 contentColor = scheme.onPrimaryContainer,
             ) {
@@ -264,12 +263,11 @@ private fun OverlayGroupCard(
         animationSpec = tween(ToysMotion.Enter),
         label = "group-container",
     )
-    val shape = RoundedCornerShape(16.dp)
+    val shape = ToysShape.Medium
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
         color = container,
-        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = if (expanded) 0.8f else 0.5f)),
     ) {
         Column {
             Row(

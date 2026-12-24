@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -43,6 +42,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.ui.theme.AstralPartyToysTheme
+import com.hiynet.aspatoys.ui.theme.ToysShape
 
 /*
  * demo-07 胶片显影：灰度底层 + 彩色顶层，彩色区域自下而上推进，交界处一条显影扫光线。
@@ -221,7 +221,7 @@ private fun FilmRevealPreview() {
                 Modifier
                     .fillMaxWidth()
                     .height(160.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(ToysShape.Medium)
                     .filmReveal({ reveal.progress }, colors.primary)
                     .background(Brush.linearGradient(listOf(colors.primary, colors.tertiary, colors.secondary))),
             )

@@ -1,5 +1,6 @@
 package com.hiynet.aspatoys.ui.components
 
+import com.hiynet.aspatoys.ui.theme.ToysShape
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.Mutex
@@ -34,7 +35,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.SnackbarDuration
@@ -209,7 +209,7 @@ private fun AnimatedVisibilityScope.UndoBar(data: SnackbarData, reducedMotion: B
     Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.BottomCenter) {
         Surface(
             modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
+            shape = ToysShape.Medium,
             color = colors.container,
             contentColor = colors.content,
             border = colors.border,
@@ -245,7 +245,7 @@ private fun AnimatedVisibilityScope.UndoBar(data: SnackbarData, reducedMotion: B
                         modifier = staggered(index = 1, reducedMotion = reducedMotion)
                             .graphicsLayer { scaleX = pressScale; scaleY = pressScale },
                         interactionSource = interaction,
-                        shape = RoundedCornerShape(50),
+                        shape = ToysShape.Full,
                         // 实心主色胶囊：条上最醒目的那一个点。
                         color = colors.action,
                         contentColor = colors.onAction,

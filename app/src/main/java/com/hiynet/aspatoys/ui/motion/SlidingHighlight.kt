@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.LocalContentColor
@@ -56,6 +55,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.ui.theme.AstralPartyToysTheme
+import com.hiynet.aspatoys.ui.theme.ToysShape
+import com.hiynet.aspatoys.ui.theme.segmentPill
+import com.hiynet.aspatoys.ui.theme.segmentTrack
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -334,12 +336,13 @@ fun <T : Any> SlidingPillSegmentedRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     equalWidth: Boolean = true,
-    trackColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
-    pillColor: Color = MaterialTheme.colorScheme.surface,
+    trackColor: Color = MaterialTheme.colorScheme.segmentTrack,
+    pillColor: Color = MaterialTheme.colorScheme.segmentPill,
     label: @Composable (option: T, selected: Boolean) -> Unit,
 ) {
-    val trackShape = RoundedCornerShape(14.dp)
-    val pillShape = RoundedCornerShape(10.dp)
+    // 轨道内边距 4dp，内外圆角正好差 4dp，两条弧线同心。
+    val trackShape = ToysShape.Medium
+    val pillShape = ToysShape.Small
     val reduced = rememberMotionReduced()
     SlidingHighlightBox(
         selectedKey = selected,

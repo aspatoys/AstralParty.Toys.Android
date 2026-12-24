@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,6 +47,7 @@ import com.hiynet.aspatoys.ui.motion.MotionDurations
 import com.hiynet.aspatoys.ui.motion.MotionEasing
 import com.hiynet.aspatoys.ui.motion.RollingNumber
 import androidx.compose.ui.unit.IntOffset
+import com.hiynet.aspatoys.ui.theme.ToysShape
 
 /**
  * 多选勾选圈：未选是描边空心圆，选中后填主色，并像笔画一样把对勾从左到右「画」出来
@@ -112,7 +112,7 @@ internal fun SelectionTopBar(
         if (selecting) scheme.secondaryContainer else scheme.surfaceContainerLow, label = "selection-bar",
     )
     val content = if (selecting) scheme.onSecondaryContainer else scheme.onSurface
-    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(background).heightIn(min = 48.dp)
+    Box(modifier.fillMaxWidth().clip(ToysShape.Medium).background(background).heightIn(min = 48.dp)
         .padding(horizontal = 12.dp, vertical = 4.dp), contentAlignment = Alignment.CenterStart) {
         AnimatedContent(
             targetState = selecting,

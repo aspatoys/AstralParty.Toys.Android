@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,6 +34,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.hiynet.aspatoys.ui.theme.ToysShape
 
 /**
  * 输入校验失败时的错误态胶囊（demo-02 态变胶囊）。
@@ -66,7 +66,7 @@ fun ErrorCapsule(message: String?, modifier: Modifier = Modifier) {
         Row(
             Modifier
                 .padding(top = 6.dp, start = 4.dp)
-                .clip(RoundedCornerShape(50))
+                .clip(ToysShape.Full)
                 .background(scheme.errorContainer)
                 .padding(start = 4.dp, end = 10.dp, top = 3.dp, bottom = 3.dp),
             verticalAlignment = Alignment.CenterVertically,

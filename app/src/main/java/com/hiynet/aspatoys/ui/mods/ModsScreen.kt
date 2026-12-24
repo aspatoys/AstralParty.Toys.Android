@@ -55,7 +55,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -76,6 +75,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import com.hiynet.aspatoys.ui.theme.ToysShape
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
@@ -277,7 +277,7 @@ fun ModsScreen(
                         if (onOpenAccount != null) {
                             OutlinedButton(
                                 onClick = onOpenAccount,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = ToysShape.Small,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                 modifier = Modifier.padding(top = 8.dp),
                             ) {
@@ -298,9 +298,8 @@ fun ModsScreen(
                 item {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
+                        shape = ToysShape.Medium,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                     ) {
                         Row(
                             modifier = Modifier
@@ -351,7 +350,7 @@ fun ModsScreen(
                             OutlinedButton(
                                 onClick = ::refreshAll,
                                 enabled = !controller.scanning,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = ToysShape.Small,
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             ) {
                                 RollingReel(controller.scanning, modifier = Modifier.width(56.dp), contentAlignment = Alignment.Center) { scanning ->
@@ -435,7 +434,7 @@ fun ModsScreen(
                     EmphasisButton(
                         primary = ready,
                         modifier = Modifier.fillMaxWidth().height(48.dp),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = ToysShape.Small,
                         onClick = { pickZip.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
                     ) {
                         Icon(
@@ -606,9 +605,8 @@ private fun ReadinessCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(ToysShape.Medium)
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)), RoundedCornerShape(18.dp))
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -711,7 +709,7 @@ private fun StorageAccessCard(requestAccess: () -> Unit, refreshAccess: () -> Un
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(ToysShape.Small)
             .background(MaterialTheme.colorScheme.errorContainer)
             .padding(14.dp),
     ) {
@@ -743,7 +741,7 @@ private fun EmptyHint(text: String) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(ToysShape.Small)
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
             .padding(12.dp),
     )
@@ -760,7 +758,7 @@ private fun IssueCard(issue: ModIssue) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(ToysShape.Small)
             .background(container)
             .padding(12.dp),
     ) {
@@ -789,7 +787,7 @@ private fun InstalledModCard(
         targetValue = when {
             restoredHighlight -> scheme.primary
             update != null -> scheme.primary.copy(alpha = 0.42f)
-            else -> scheme.outlineVariant.copy(alpha = 0.5f)
+            else -> Color.Transparent
         },
         animationSpec = if (reducedMotion) snap() else tween(ToysMotion.Enter),
         label = "mod-card-border",
@@ -805,7 +803,7 @@ private fun InstalledModCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
+            .clip(ToysShape.Medium)
             .toysPressFeedback(interactions)
             .clickable(
                 interactionSource = interactions,
@@ -813,7 +811,7 @@ private fun InstalledModCard(
                 enabled = interactive && !busy,
                 onClick = onConfig,
             ),
-        shape = RoundedCornerShape(18.dp),
+        shape = ToysShape.Medium,
         color = scheme.surfaceContainerLow,
         border = BorderStroke(if (restoredHighlight) 1.5.dp else 1.dp, borderColor),
     ) {
@@ -874,7 +872,7 @@ private fun InstalledModCard(
                 Surface(
                     onClick = { onOpenUpdate(update.summary.id) },
                     enabled = interactive && !busy,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = ToysShape.Small,
                     color = scheme.primaryContainer,
                     contentColor = scheme.onPrimaryContainer,
                 ) {
@@ -928,7 +926,7 @@ private fun InstalledModCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(ToysShape.Small)
                         .background(scheme.surfaceVariant.copy(alpha = 0.35f))
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 )
@@ -960,7 +958,7 @@ private fun InstalledModCard(
                 OutlinedButton(
                     enabled = interactive && !busy,
                     onClick = onConfig,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = ToysShape.Small,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 ) {
                     Icon(
@@ -999,7 +997,7 @@ private fun ModsSearchAndSortBar(
             value = query,
             onValueChange = onQueryChange,
             singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+            shape = ToysShape.Small,
             placeholder = { Text("搜索模组名称、ID、作者或说明") },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = {
@@ -1103,7 +1101,7 @@ private fun ModStateBadge(state: ModRunState, reducedMotion: Boolean) {
         contentAlignment = Alignment.CenterStart,
         label = "mod-badge",
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
+            .clip(ToysShape.Full)
             .background(containerColor),
     ) { shown ->
         Row(

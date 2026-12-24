@@ -6,7 +6,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import com.hiynet.aspatoys.ui.motion.filmReveal
@@ -17,7 +16,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -38,7 +36,9 @@ import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.data.cards.CardPackageStore
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
 import com.hiynet.aspatoys.ui.components.Operations
+import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.toysPanel
+import com.hiynet.aspatoys.ui.theme.toysSelected
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -207,7 +207,7 @@ fun CardCustomizationScreen(
 
 @Composable
 private fun DefaultProfile(selected: Boolean, enabled: Boolean, onApply: () -> Unit) {
-    Row(Modifier.fillMaxWidth().toysPanel().border(if (selected) 2.dp else 0.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp)).padding(16.dp),
+    Row(Modifier.fillMaxWidth().toysPanel().toysSelected(selected).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f)) {
             Text("游戏默认", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -221,10 +221,10 @@ private fun DefaultProfile(selected: Boolean, enabled: Boolean, onApply: () -> U
 private fun ProfileTile(profile: CardPackageStore.Profile, cover: File?, selected: Boolean, pending: Boolean, enabled: Boolean, modifier: Modifier,
                         onOpen: () -> Unit, onApply: () -> Unit, onExport: () -> Unit, onDelete: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    Column(modifier.toysPanel().border(if (selected) 2.dp else 0.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))) {
+    Column(modifier.toysPanel().toysSelected(selected)) {
         Box(Modifier.fillMaxWidth().height(120.dp).clickable(enabled = enabled, onClick = onOpen), contentAlignment = Alignment.Center) {
             CardPicture(cover, Modifier.fillMaxSize(), profile.name.take(1))
-            if (selected || pending) Surface(Modifier.align(Alignment.TopStart).padding(8.dp), shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+            if (selected || pending) Surface(Modifier.align(Alignment.TopStart).padding(8.dp), shape = ToysShape.Small, color = MaterialTheme.colorScheme.primaryContainer) {
                 Text(if (pending) "待应用" else "已选择", Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall)
             }
         }
@@ -314,7 +314,7 @@ private fun CardPicture(file: File?, modifier: Modifier, fallback: String) {
     }
     val bitmap = loaded?.second?.takeIf { file != null }
     val film = rememberReplaceReveal(key, loaded?.takeIf { it.second != null }?.first)
-    Box(modifier.clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+    Box(modifier.clip(ToysShape.Small).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
         val image = bitmap
         if (image != null) Image(image, contentDescription = "卡面预览", contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxSize().filmReveal({ film.progress }, MaterialTheme.colorScheme.primary))

@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Velocity
+import com.hiynet.aspatoys.ui.theme.ToysShape
 import kotlinx.coroutines.Job
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
@@ -510,7 +511,7 @@ fun MarketScreen(
                         .fillMaxWidth(0.9f)
                         .fillMaxHeight(0.85f)
                         .widthIn(max = 720.dp),
-                    shape = RoundedCornerShape(20.dp),
+                    shape = ToysShape.Large,
                     tonalElevation = 6.dp,
                 ) {
                     Column(
@@ -759,7 +760,7 @@ private fun MarketRow(
             .shake(failureTrigger("mod:${summary.id}"))
             .fillMaxWidth()
             .toysPressFeedback(interactions)
-            .toysPanel(14)
+            .toysPanel(ToysShape.Medium)
             .clickable(interactionSource = interactions, indication = LocalIndication.current, onClick = onOpen)
             .padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1010,7 +1011,7 @@ private fun VersionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .toysPanel(10)
+            .toysPanel(ToysShape.Medium)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1236,7 +1237,7 @@ private fun ResourceRow(
             .shake(failureTrigger("res:${s.id}"))
             .fillMaxWidth()
             .toysPressFeedback(interactions)
-            .toysPanel(14)
+            .toysPanel(ToysShape.Medium)
             .clickable(interactionSource = interactions, indication = LocalIndication.current, onClick = onOpen)
             .padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1464,7 +1465,7 @@ private fun ResourceVersionRow(
     onDownload: () -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().toysPanel(10).padding(12.dp),
+        modifier = Modifier.fillMaxWidth().toysPanel(ToysShape.Medium).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -1509,7 +1510,7 @@ private fun isHttpUrl(url: String): Boolean =
 private fun ExternalLinkButton(url: String, label: String, outlined: Boolean = true) {
     val context = LocalContext.current
     var copied by remember(url) { mutableIntStateOf(0) }
-    val modifier = Modifier.shimmerSweep(copied, shape = RoundedCornerShape(50))
+    val modifier = Modifier.shimmerSweep(copied, shape = ToysShape.Full)
     val open = { openExternalLink(context, url) { copied++ } }
     if (outlined) OutlinedButton(onClick = open, modifier = modifier) { Text(label) }
     else TextButton(onClick = open, modifier = modifier) { Text(label) }
@@ -1677,7 +1678,7 @@ private fun DetailLayer(
                             .widthIn(max = 760.dp)
                             .fillMaxWidth()
                             .fillMaxHeight(0.9f),
-                        shape = RoundedCornerShape(20.dp),
+                        shape = ToysShape.Large,
                         tonalElevation = 6.dp,
                     ) {
                         Column {

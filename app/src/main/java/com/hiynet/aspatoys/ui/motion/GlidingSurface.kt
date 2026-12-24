@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,6 +44,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.ui.theme.AstralPartyToysTheme
+import com.hiynet.aspatoys.ui.theme.ToysShape
 
 /** [GlidingSurfaceColumn] 的作用域：既是 Column，又能给行挂 [highlightAnchor]。 */
 interface GlidingSurfaceScope : SlidingHighlightScope, ColumnScope
@@ -72,7 +72,7 @@ fun GlidingSurfaceColumn(
     modifier: Modifier = Modifier,
     verticalArrangement: Arrangement.Vertical = Arrangement.Top,
     horizontalAlignment: Alignment.Horizontal = Alignment.Start,
-    shape: Shape = RoundedCornerShape(16.dp),
+    shape: Shape = ToysShape.Medium,
     color: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
     spring: MotionSpring = MotionSprings.Surface,
     content: @Composable GlidingSurfaceScope.() -> Unit,
@@ -149,7 +149,7 @@ private fun GlidingSurfacePreview() {
                     Modifier
                         .fillMaxWidth()
                         .highlightAnchor(title)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(ToysShape.Medium)
                         .clickable { open = if (isOpen) null else title }
                         .padding(14.dp),
                 ) {

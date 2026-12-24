@@ -12,7 +12,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
@@ -49,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.data.resources.GameResourceMods
 import com.hiynet.aspatoys.data.resources.ResourcePack
 import com.hiynet.aspatoys.installer.ShizukuShell
+import com.hiynet.aspatoys.ui.theme.ToysShape
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 
@@ -251,7 +251,7 @@ private fun ResourceModRow(
     val outline by animateColorAsState(
         if (picked) MaterialTheme.colorScheme.primary else Color.Transparent, label = "resource-row-outline",
     )
-    CustomizePanel(Modifier.clip(RoundedCornerShape(20.dp)).border(2.dp, outline, RoundedCornerShape(20.dp))
+    CustomizePanel(Modifier.clip(ToysShape.Large).border(2.dp, outline, ToysShape.Large)
         .semantics { selected = picked }
         .combinedClickable(enabled = !controller.busy, onLongClick = onPick, onClick = { if (selecting) onPick() })) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
