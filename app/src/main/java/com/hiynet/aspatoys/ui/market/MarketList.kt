@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -31,12 +32,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.market.MarketListItem
 import com.hiynet.aspatoys.data.market.ResourceListItem
 import com.hiynet.aspatoys.data.market.StickerKind
@@ -101,34 +104,55 @@ private val DefaultResourceTypes = listOf("content_pack", "card_skin", "characte
 @Composable
 private fun MarketFilters(controller: MarketController) {
     val resources = controller.mode == MarketController.Mode.RESOURCES
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) { FilterButtons(controller, resources) }
+        // 固定在最右边，不跟着筛选按钮滚走。
+        SlidingPillSegmentedRow(
+            options = MarketController.Layout.entries,
+            selected = controller.layout,
+            onSelect = controller::switchLayout,
+            equalWidth = false,
+        ) { layout, _ ->
+            Icon(
+                painterResource(if (layout == MarketController.Layout.CARDS) R.drawable.ic_view_cards else R.drawable.ic_view_list),
+                contentDescription = layout.label,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun FilterButtons(controller: MarketController, resources: Boolean) {
+    ToysFilterButton(
+        label = SortOptions.firstOrNull { it.first == controller.sort }?.second ?: "排序",
+        description = "排序",
+        active = false,
+        items = SortOptions.map { (key, label) -> ToysMenuItem(label, selected = controller.sort == key) { controller.updateSort(key) } },
+    )
+    if (resources) {
+        val types = controller.resourceTypes.map { it.type to it.displayName.ifBlank { resourceTypeLabel(it.type) } }
+            .ifEmpty { DefaultResourceTypes.map { it to resourceTypeLabel(it) } }
         ToysFilterButton(
-            label = SortOptions.firstOrNull { it.first == controller.sort }?.second ?: "排序",
-            description = "排序",
-            active = false,
-            items = SortOptions.map { (key, label) -> ToysMenuItem(label, selected = controller.sort == key) { controller.updateSort(key) } },
+            label = types.firstOrNull { it.first == controller.resourceType }?.second ?: "全部类型",
+            description = "类型",
+            active = controller.resourceType.isNotEmpty(),
+            items = listOf(ToysMenuItem("全部类型", controller.resourceType.isEmpty()) { controller.updateResourceType("") }) +
+                types.map { (key, label) -> ToysMenuItem(label, controller.resourceType == key) { controller.updateResourceType(key) } },
         )
-        if (resources) {
-            val types = controller.resourceTypes.map { it.type to it.displayName.ifBlank { resourceTypeLabel(it.type) } }
-                .ifEmpty { DefaultResourceTypes.map { it to resourceTypeLabel(it) } }
-            ToysFilterButton(
-                label = types.firstOrNull { it.first == controller.resourceType }?.second ?: "全部类型",
-                description = "类型",
-                active = controller.resourceType.isNotEmpty(),
-                items = listOf(ToysMenuItem("全部类型", controller.resourceType.isEmpty()) { controller.updateResourceType("") }) +
-                    types.map { (key, label) -> ToysMenuItem(label, controller.resourceType == key) { controller.updateResourceType(key) } },
-            )
-        }
-        val tags = if (resources) controller.resourceTags else controller.tags
-        if (tags.isNotEmpty() || controller.tag.isNotEmpty()) {
-            ToysFilterButton(
-                label = controller.tag.ifEmpty { "全部标签" },
-                description = "标签",
-                active = controller.tag.isNotEmpty(),
-                items = listOf(ToysMenuItem("全部标签", controller.tag.isEmpty()) { controller.updateTag("") }) +
-                    tags.map { tag -> ToysMenuItem(tag, controller.tag == tag) { controller.updateTag(tag) } },
-            )
-        }
+    }
+    val tags = if (resources) controller.resourceTags else controller.tags
+    if (tags.isNotEmpty() || controller.tag.isNotEmpty()) {
+        ToysFilterButton(
+            label = controller.tag.ifEmpty { "全部标签" },
+            description = "标签",
+            active = controller.tag.isNotEmpty(),
+            items = listOf(ToysMenuItem("全部标签", controller.tag.isEmpty()) { controller.updateTag("") }) +
+                tags.map { tag -> ToysMenuItem(tag, controller.tag == tag) { controller.updateTag(tag) } },
+        )
     }
 }
 
@@ -305,14 +329,14 @@ internal fun windowsTagPlace(width: Float, fontScale: Float): TagPlace = when {
 
 /** 按钮左边的「仅 Windows」。只是说明，不能点。 */
 @Composable
-internal fun WindowsOnlyTag(modifier: Modifier = Modifier) {
+internal fun WindowsOnlyTag(modifier: Modifier = Modifier, sidePadding: Dp = 6.dp) {
     Text(
         "仅 Windows",
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = 1,
         softWrap = false,
-        modifier = modifier.background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), ToysShape.Full).padding(horizontal = 6.dp, vertical = 2.dp),
+        modifier = modifier.background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), ToysShape.Full).padding(horizontal = sidePadding, vertical = 2.dp),
     )
 }
 
@@ -324,6 +348,7 @@ internal fun RowActionButton(
     busy: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    sidePadding: Dp = 12.dp,
 ) {
     val scheme = MaterialTheme.colorScheme
     val interactions = remember { MutableInteractionSource() }
@@ -345,7 +370,7 @@ internal fun RowActionButton(
             disabledContainerColor = if (progress != null) scheme.primaryContainer else scheme.rowHighlight,
             disabledContentColor = if (progress != null) scheme.onPrimaryContainer else scheme.onSurfaceVariant.copy(alpha = 0.6f),
         ),
-        contentPadding = PaddingValues(horizontal = 12.dp),
+        contentPadding = PaddingValues(horizontal = sidePadding),
         interactionSource = interactions,
         modifier = modifier
             .toysPressFeedback(interactions)

@@ -30,3 +30,9 @@ internal fun stickersInLines(widths: List<Int>, gap: Int, available: Int, maxLin
     }
     return widths.size
 }
+
+/** 自动换行时实际占几行，超过 [maxLines] 按 [maxLines] 算；一枚都没有时是 0。 */
+internal fun stickerLineCount(widths: List<Int>, gap: Int, available: Int, maxLines: Int): Int {
+    if (widths.isEmpty()) return 0
+    return (1..maxLines).firstOrNull { stickersInLines(widths, gap, available, it) == widths.size } ?: maxLines
+}

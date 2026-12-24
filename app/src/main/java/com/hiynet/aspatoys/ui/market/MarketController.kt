@@ -70,7 +70,16 @@ class MarketController(
         RESOURCES("资源"),
     }
 
+    enum class Layout(val label: String) {
+        LIST("列表"),
+        CARDS("卡片"),
+    }
+
     var mode by mutableStateOf(Mode.MODS)
+        private set
+
+    /** 列表还是卡片，两个分栏共用，下次打开还是它。 */
+    var layout by mutableStateOf(if (settings.marketCards) Layout.CARDS else Layout.LIST)
         private set
 
     var consentGranted by mutableStateOf(settings.marketConsentGranted)
@@ -418,6 +427,11 @@ class MarketController(
         mode = next
         tag = ""
         ensureLoaded()
+    }
+
+    fun switchLayout(next: Layout) {
+        layout = next
+        settings.marketCards = next == Layout.CARDS
     }
 
     fun updateResourceType(value: String) {

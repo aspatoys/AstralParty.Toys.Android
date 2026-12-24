@@ -12,6 +12,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -32,10 +33,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -68,6 +71,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.market.StickerCount
@@ -79,6 +83,7 @@ import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.RollingNumber
 import com.hiynet.aspatoys.ui.motion.rememberMotionReduced
 import com.hiynet.aspatoys.ui.motion.rotateOnExpand
+import com.hiynet.aspatoys.ui.motion.specOrSnap
 import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.rowHighlight
 import com.hiynet.aspatoys.ui.theme.toysPressFeedback
@@ -95,9 +100,13 @@ import kotlin.math.ceil
 private val PillHeight = 34.dp
 private val IconSize = 22.dp
 private val Gap = 6.dp
+private val LineGap = 8.dp
 private val PillStart = 8.dp
 private val PillEnd = 11.dp
 private val IconGap = 5.dp
+
+/** 卡片里的一枚左右收紧这么多，手机上两列时一行才放得下两枚。 */
+private val CompactTrim = 2.dp
 private val AddWidth = 40.dp
 private const val CollapsedLines = 3
 
@@ -132,15 +141,52 @@ internal fun StickerStrip(stickers: StickerController, target: StickerTarget, on
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                PillSurface(Color.Transparent, "添加贴纸", "选一张贴纸", { stickers.openPicker(target) }) {
-                    Icon(
-                        painterResource(R.drawable.ic_sticker_add),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.width(AddWidth).padding(start = 9.dp, end = 9.dp).size(IconSize),
-                    )
-                }
+                AddIcon(stickers, target)
             }
+        }
+    }
+}
+
+/**
+ * 这几张并排的卡片里，贴纸最多的那张要占几行（不超过 [maxLines]，都没有时是 0）。
+ * 同一行的卡片都按它留高度，下面才对得齐。
+ */
+@Composable
+internal fun rememberStickerLines(stickers: StickerController, targets: List<StickerTarget>, width: Dp, maxLines: Int): Int {
+    val gap = with(LocalDensity.current) { Gap.roundToPx() }
+    val available = with(LocalDensity.current) { width.roundToPx() } + gap
+    return targets.maxOfOrNull { target ->
+        stickerLineCount(rememberPillWidths(stickers.state(target)?.stickers.orEmpty(), compact = true), gap, available, maxLines)
+    } ?: 0
+}
+
+/** 卡片最下面的回应：[lines] 行贴纸，放不下的在详情里看；再下面是总次数和添加按钮。图片只显示静态的一帧。 */
+@Composable
+internal fun StickerCardSection(stickers: StickerController, target: StickerTarget, lines: Int, width: Dp, modifier: Modifier = Modifier) {
+    val state = stickers.state(target)
+    val items = state?.stickers.orEmpty()
+    val height by animateDpAsState(
+        (PillHeight + LineGap) * lines,
+        MotionSprings.Smooth.specOrSnap(rememberMotionReduced(), Dp.VisibilityThreshold),
+        label = "sticker-lines",
+    )
+    Column(modifier.fillMaxWidth()) {
+        Box(Modifier.height(height)) {
+            if (lines > 0) {
+                val gap = with(LocalDensity.current) { Gap.roundToPx() }
+                val available = with(LocalDensity.current) { width.roundToPx() } + gap
+                val fits = stickersInLines(rememberPillWidths(items, compact = true), gap, available, lines)
+                // 每一枚后面都带着间距，行尾那份允许伸到卡片的边距里。
+                FlowRow(
+                    Modifier.wrapContentWidth(Alignment.Start, unbounded = true).width(width + Gap),
+                    verticalArrangement = Arrangement.spacedBy(LineGap),
+                    maxLines = lines,
+                ) { Pills(items.take(fits)) { StickerPill(stickers, target, it, animate = false, compact = true) } }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { Total(state?.total ?: 0, start = 0.dp) }
+            AddIcon(stickers, target)
         }
     }
 }
@@ -208,6 +254,19 @@ private fun StickerFlow(modifier: Modifier = Modifier, content: @Composable () -
     ) { content() }
 }
 
+/** 只有图标的添加按钮，列表行和卡片用。 */
+@Composable
+private fun AddIcon(stickers: StickerController, target: StickerTarget) {
+    PillSurface(Color.Transparent, "添加贴纸", "选一张贴纸", { stickers.openPicker(target) }) {
+        Icon(
+            painterResource(R.drawable.ic_sticker_add),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(AddWidth).padding(start = 9.dp, end = 9.dp).size(IconSize),
+        )
+    }
+}
+
 @Composable
 private fun AddPill(stickers: StickerController, target: StickerTarget) {
     PillSurface(MaterialTheme.colorScheme.rowHighlight, "添加贴纸", "选一张贴纸", { stickers.openPicker(target) }) {
@@ -224,11 +283,11 @@ private fun AddPill(stickers: StickerController, target: StickerTarget) {
 }
 
 @Composable
-private fun Total(total: Int) {
+private fun Total(total: Int, start: Dp = 4.dp) {
     if (total <= 0) return
     RollingNumber(
         "共 $total 次回应",
-        Modifier.padding(start = 4.dp),
+        Modifier.padding(start = start),
         MaterialTheme.typography.bodySmall,
         MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -236,7 +295,7 @@ private fun Total(total: Int) {
 
 /** 一枚回应：贴纸和次数。我回应过的用主题色填充。点一下贴上或取消。 */
 @Composable
-private fun StickerPill(stickers: StickerController, target: StickerTarget, item: StickerCount, animate: Boolean) {
+private fun StickerPill(stickers: StickerController, target: StickerTarget, item: StickerCount, animate: Boolean, compact: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
     val container by animateColorAsState(
         if (item.mine) scheme.primaryContainer else scheme.rowHighlight,
@@ -252,7 +311,7 @@ private fun StickerPill(stickers: StickerController, target: StickerTarget, item
         onClick = { stickers.press(target, item.stickerId, item.imageUrl) },
     ) {
         Row(
-            Modifier.padding(start = PillStart, end = PillEnd),
+            if (compact) Modifier.padding(start = PillStart - CompactTrim, end = PillEnd - CompactTrim) else Modifier.padding(start = PillStart, end = PillEnd),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(IconGap),
         ) {
@@ -312,11 +371,11 @@ private fun rememberCountMeasure(): (String) -> Int {
 
 /** 每一枚的宽度。先算好才知道哪些放得下，放不下的不必组合，也就不会去下载图片。 */
 @Composable
-private fun rememberPillWidths(items: List<StickerCount>): List<Int> {
+private fun rememberPillWidths(items: List<StickerCount>, compact: Boolean = false): List<Int> {
     val measure = rememberCountMeasure()
     val density = LocalDensity.current
-    return remember(items, measure, density) {
-        val fixed = with(density) { ceil((PillStart + IconSize + IconGap + PillEnd).toPx()).toInt() }
+    return remember(items, measure, density, compact) {
+        val fixed = with(density) { ceil((PillStart + IconSize + IconGap + PillEnd - if (compact) CompactTrim * 2 else 0.dp).toPx()).toInt() }
         items.map { fixed + measure(it.count.toString()) }
     }
 }

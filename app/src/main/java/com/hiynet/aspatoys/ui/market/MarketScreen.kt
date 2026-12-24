@@ -15,6 +15,7 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animate
@@ -51,7 +52,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -71,6 +72,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -78,6 +80,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -90,6 +94,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -113,9 +118,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.hiynet.aspatoys.core.AspatoysProtocol
 import com.hiynet.aspatoys.data.market.MarketClient
+import com.hiynet.aspatoys.data.market.MarketListItem
 import com.hiynet.aspatoys.data.market.MarketModDetail
 import com.hiynet.aspatoys.data.market.MarketModVersion
 import com.hiynet.aspatoys.data.market.ResourceDetail
+import com.hiynet.aspatoys.data.market.ResourceListItem
 import com.hiynet.aspatoys.data.market.ResourceVersion
 import com.hiynet.aspatoys.data.market.StickerKind
 import com.hiynet.aspatoys.data.market.StickerTarget
@@ -136,6 +143,8 @@ import com.hiynet.aspatoys.ui.components.Snackbars
 import com.hiynet.aspatoys.ui.components.lazyRowsPanel
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.format.Formats
+import com.hiynet.aspatoys.ui.motion.MotionDurations
+import com.hiynet.aspatoys.ui.motion.MotionEasing
 import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.RollingNumber
 import com.hiynet.aspatoys.ui.motion.RollingReel
@@ -259,11 +268,27 @@ fun MarketScreen(
         val rowKeys = if (resources) resourceRows.map { "res:${it.summary.id}" } else modRows.map { "mod:${it.summary.id}" }
         val listState = rememberLazyListState()
         val rowWidth = minOf(maxWidth, 980.dp) - 48.dp
+        val grid = cardGrid(minOf(maxWidth, 980.dp) - 40.dp, LocalDensity.current.fontScale)
+
+        // 列表 / 卡片：旧的淡出后再换，新的淡入。减少动画时直接换。
+        var layout by remember { mutableStateOf(controller.layout) }
+        val reveal = remember { Animatable(1f) }
+        LaunchedEffect(controller.layout, reducedMotion) {
+            if (reducedMotion) reveal.snapTo(1f)
+            else if (layout != controller.layout) reveal.animateTo(0f, tween(ToysMotion.Fast))
+            layout = controller.layout
+            if (!reducedMotion) reveal.animateTo(1f, tween(MotionDurations.Enter, easing = MotionEasing.Standard))
+        }
+        val cards = layout == MarketController.Layout.CARDS
+        /** 列表里一个条目放几项。 */
+        val perRow = if (cards) grid.columns else 1
+        val itemCount = (rowKeys.size + perRow - 1) / perRow
         // 离底部还有几行时就去拿下一页；失败后停下，等用户点重试。
+        val loadAhead by rememberUpdatedState((LoadAheadRows / perRow).coerceAtLeast(2))
         LaunchedEffect(listState, controller) {
             snapshotFlow {
-                val layout = listState.layoutInfo
-                val nearEnd = (layout.visibleItemsInfo.lastOrNull()?.index ?: 0) >= layout.totalItemsCount - LoadAheadRows
+                val info = listState.layoutInfo
+                val nearEnd = (info.visibleItemsInfo.lastOrNull()?.index ?: 0) >= info.totalItemsCount - loadAhead
                 Triple(controller.mode, controller.listPage, nearEnd && controller.canLoadMore)
             }.collect { (_, _, wanted) -> if (wanted) controller.loadMore() }
         }
@@ -278,11 +303,22 @@ fun MarketScreen(
             controller.message?.let { text -> add { MarketNotice(text, "知道了", controller::clearMessage) } }
             controller.error?.takeIf { controller.errorAtTop }?.let { text -> add { MarketNotice(text, "重试", controller::retry) } }
             if (controller.listEmpty) {
-                if (controller.loading) add { SkeletonList(count = 5, market = true) }
+                if (controller.loading) add { if (cards) SkeletonCards(grid) else SkeletonList(count = 5, market = true) }
                 else if (controller.error == null && controller.listPage > 0) add {
                     EmptyBox(if (resources) "没有找到符合条件的资源。" else "没有找到符合条件的模组。")
                 }
             }
+        }
+
+        KeepPlaceOnRelayout(listState, headers.size, if (cards) grid.columns else 0)
+        val openMod = { item: MarketListItem ->
+            pendingModHeader = CardHeader("mod:${item.summary.id}", item.summary.name.ifBlank { item.summary.id }, item.summary.id)
+            controller.openDetail(item.summary.id)
+        }
+        val openResource = { item: ResourceListItem ->
+            val key = "res:${item.summary.id}"
+            pendingResHeader = CardHeader(key, item.summary.name.ifBlank { item.summary.id }, key)
+            controller.openResourceDetail(item.summary.id)
         }
 
         PullToRefreshBox(
@@ -299,12 +335,12 @@ fun MarketScreen(
             /** 按住的行。 */
             var active by remember { mutableStateOf<String?>(null) }
             SlidingHighlightBox(
-                selectedKey = active?.takeIf { it in rowKeys },
+                selectedKey = active?.takeIf { !cards && it in rowKeys },
                 modifier = Modifier
                     .widthIn(max = 980.dp)
                     .fillMaxSize()
                     .clipToBounds()
-                    .lazyRowsPanel(listState, headers.size, if (controller.consentGranted) rowKeys.size else 0),
+                    .lazyRowsPanel(listState, headers.size, if (controller.consentGranted && !cards) rowKeys.size else 0) { reveal.value },
                 highlight = { Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.rowHighlight, ToysShape.Medium)) },
                 spring = MotionSprings.Surface,
             ) {
@@ -322,25 +358,42 @@ fun MarketScreen(
                         }
                     }
                     if (!controller.consentGranted || rowKeys.isEmpty()) return@LazyColumn
-                    itemsIndexed(rowKeys, key = { _, key -> key }, contentType = { _, _ -> "row" }) { index, key ->
-                        val rowModifier = Modifier
+                    items(
+                        count = itemCount,
+                        // 卡片行按里面的第一张认，和列表行的 key 区分开。
+                        key = { if (cards) "cards:${rowKeys[it * perRow]}" else rowKeys[it] },
+                        contentType = { if (cards) "cards" else "row" },
+                    ) { index ->
+                        val itemModifier = Modifier
                             .then(
                                 if (reducedMotion) Modifier else Modifier.animateItem(
                                     placementSpec = MotionSprings.Spec360x30.spec(IntOffset.VisibilityThreshold),
                                 ),
                             )
-                            .padding(horizontal = 24.dp)
-                            .highlightAnchor(key)
+                            // 换下去的条目还在退场时不能跟着新的一起淡回来。
+                            .graphicsLayer { alpha = if ((layout == MarketController.Layout.CARDS) == cards) reveal.value else 0f }
+                        if (cards) {
+                            val range = index * perRow until minOf((index + 1) * perRow, rowKeys.size)
+                            MarketCardRow(
+                                controller = controller,
+                                grid = grid,
+                                cards = range.map { at ->
+                                    if (resources) resourceRows[at].let { marketCard(controller, it) { openResource(it) } }
+                                    else modRows[at].let { marketCard(controller, it) { openMod(it) } }
+                                },
+                                modifier = itemModifier.padding(horizontal = 20.dp).padding(bottom = 10.dp),
+                            )
+                            return@items
+                        }
+                        val key = rowKeys[index]
+                        val rowModifier = itemModifier.padding(horizontal = 24.dp).highlightAnchor(key)
                         val onActive = { pressed: Boolean -> if (pressed) active = key else if (active == key) active = null }
                         if (resources) {
                             val item = resourceRows[index]
                             ResourceMarketRow(
                                 controller = controller,
                                 item = item,
-                                onOpen = {
-                                    pendingResHeader = CardHeader(key, item.summary.name.ifBlank { item.summary.id }, key)
-                                    controller.openResourceDetail(item.summary.id)
-                                },
+                                onOpen = { openResource(item) },
                                 onActive = onActive,
                                 width = rowWidth,
                                 modifier = rowModifier,
@@ -350,10 +403,7 @@ fun MarketScreen(
                             ModMarketRow(
                                 controller = controller,
                                 item = item,
-                                onOpen = {
-                                    pendingModHeader = CardHeader(key, item.summary.name.ifBlank { item.summary.id }, item.summary.id)
-                                    controller.openDetail(item.summary.id)
-                                },
+                                onOpen = { openMod(item) },
                                 onActive = onActive,
                                 width = rowWidth,
                                 modifier = rowModifier,
@@ -458,6 +508,33 @@ fun MarketScreen(
 
 /** 剩下这么多行时开始加载下一页。 */
 private const val LoadAheadRows = 8
+
+/**
+ * 每行放几项变了（切换列表和卡片、转屏）时，让原来最上面的那一项留在最上面。
+ * [columns] 是卡片的列数，0 表示列表。换完没滚动又换回去，回到原来那一项，不会越换越偏。
+ */
+@Composable
+private fun KeepPlaceOnRelayout(state: LazyListState, headers: Int, columns: Int) {
+    var last by rememberSaveable { mutableIntStateOf(columns) }
+    /** 上次换排布：第几项被放到了哪个条目上。 */
+    val kept = remember { intArrayOf(-1, -1) }
+    // 在这次布局之前改位置，中间不会闪一帧别的内容。
+    SideEffect {
+        if (last == columns) return@SideEffect
+        val from = last.coerceAtLeast(1)
+        last = columns
+        val first = state.firstVisibleItemIndex
+        // 还看得见搜索和筛选时，位置本来就接得上。
+        if (first < headers) return@SideEffect
+        val size = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == first }?.size ?: 0
+        val item = if (first == kept[1] && state.firstVisibleItemScrollOffset == 0) kept[0]
+        else (first - headers + if (state.firstVisibleItemScrollOffset * 2 > size) 1 else 0) * from
+        val target = headers + item / columns.coerceAtLeast(1)
+        kept[0] = item
+        kept[1] = target
+        state.requestScrollToItem(target)
+    }
+}
 
 @Composable
 private fun MarketDetailSheet(

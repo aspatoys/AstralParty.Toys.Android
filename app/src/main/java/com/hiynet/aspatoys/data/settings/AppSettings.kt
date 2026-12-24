@@ -103,6 +103,11 @@ class AppSettings(context: Context) {
         get() = readLines(KeyFavoriteStickers)
         set(value) { prefs.edit().putString(KeyFavoriteStickers, value.take(MaxFavoriteStickers).joinToString("\n")).apply() }
 
+    /** 市场用卡片排布；默认是列表。 */
+    var marketCards: Boolean
+        get() = prefs.getBoolean(KeyMarketCards, false)
+        set(value) { prefs.edit().putBoolean(KeyMarketCards, value).apply() }
+
     /** 「长按看大图」的提示是否已经看过。 */
     var stickerHintSeen: Boolean
         get() = prefs.getBoolean(KeyStickerHintSeen, false)
@@ -261,6 +266,7 @@ class AppSettings(context: Context) {
         private const val KeyVoterId = "market.voterId"
         private const val KeyRecentStickers = "market.recentStickers"
         private const val KeyFavoriteStickers = "market.favoriteStickers"
+        private const val KeyMarketCards = "market.cards"
         private const val KeyStickerHintSeen = "market.stickerHintSeen"
         private const val KeyLanguage = "ui.language"
         private const val KeyThemeMode = "ui.theme"

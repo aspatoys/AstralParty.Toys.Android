@@ -48,10 +48,10 @@ import com.hiynet.aspatoys.ui.theme.rowHighlight
 
 /**
  * 把一段懒加载的行画成一整块面板：背景在绘制阶段按可见行的位置画，滚动时不触发重组。
- * 首行、末行滚出屏幕后，对应的圆角也跟着移出去。面板左右各留 20dp。
+ * 首行、末行滚出屏幕后，对应的圆角也跟着移出去。面板左右各留 20dp。[alpha] 在绘制时读，淡入淡出用。
  */
 @Composable
-fun Modifier.lazyRowsPanel(state: LazyListState, firstRow: Int, rowCount: Int): Modifier {
+fun Modifier.lazyRowsPanel(state: LazyListState, firstRow: Int, rowCount: Int, alpha: () -> Float = { 1f }): Modifier {
     val color = MaterialTheme.colorScheme.surfaceContainerLow
     if (rowCount == 0) return this
     return drawBehind {
@@ -65,7 +65,7 @@ fun Modifier.lazyRowsPanel(state: LazyListState, firstRow: Int, rowCount: Int): 
         val top = origin + first.offset - if (first.index == firstRow) inset else radius * 2
         val bottom = origin + last.offset + last.size + if (last.index == firstRow + rowCount - 1) inset else radius * 2
         val side = 20.dp.toPx()
-        drawRoundRect(color, Offset(side, top), Size(size.width - side * 2, bottom - top), CornerRadius(radius))
+        drawRoundRect(color, Offset(side, top), Size(size.width - side * 2, bottom - top), CornerRadius(radius), alpha = alpha())
     }
 }
 
