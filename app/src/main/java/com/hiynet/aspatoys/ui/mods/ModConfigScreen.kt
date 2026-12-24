@@ -28,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -275,7 +276,7 @@ fun ModConfigScreen(
                 Text(if (state.saving) "保存中…" else "保存并生效")
             }
             OutlinedButton(
-                onClick = { controller.openConfig(state.entry) },
+                onClick = controller::requestReloadConfig,
                 enabled = !state.saving,
                 shape = RoundedCornerShape(12.dp),
             ) {
@@ -294,6 +295,25 @@ fun ModConfigScreen(
         Spacer(Modifier.height(16.dp))
     }
 
+    // 切走时旧页面还在播离场动画，只让当前这份配置弹确认。
+    if (controller.configEditor?.modId == state.modId) {
+        when (controller.configPrompt) {
+            ConfigPrompt.CLOSE -> UnsavedConfigDialog(
+                onSave = controller::saveAndCloseConfig,
+                onDiscard = controller::discardConfigChanges,
+                onKeepEditing = controller::dismissConfigPrompt,
+            )
+            ConfigPrompt.RELOAD -> ConfirmDialog(
+                title = "放弃刚才的更改？",
+                lines = listOf("会重新读取文件里的配置，这次改动会丢掉。"),
+                confirmLabel = "重新读取",
+                onConfirm = controller::discardConfigChanges,
+                onDismiss = controller::dismissConfigPrompt,
+            )
+            null -> Unit
+        }
+    }
+
     if (showDeleteConfirm) {
         ConfirmDialog(
             title = "删除模组「${state.title}」？",
@@ -310,6 +330,18 @@ fun ModConfigScreen(
             onDismiss = { showDeleteConfirm = false },
         )
     }
+}
+
+/** 有未保存改动时返回：保存 / 不保存；点外面或再按返回就是继续编辑。 */
+@Composable
+private fun UnsavedConfigDialog(onSave: () -> Unit, onDiscard: () -> Unit, onKeepEditing: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onKeepEditing,
+        title = { Text("保存刚才的更改？") },
+        text = { Text("不保存的话，这次改动会丢掉。") },
+        confirmButton = { Button(onClick = onSave) { Text("保存") } },
+        dismissButton = { TextButton(onClick = onDiscard) { Text("不保存") } },
+    )
 }
 
 @Deprecated("Use ModConfigScreen instead", ReplaceWith("ModConfigScreen(controller, state, onDismiss)"))

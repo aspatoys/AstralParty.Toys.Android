@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.hiynet.aspatoys.data.AppContainer
+import com.hiynet.aspatoys.data.loader.LoaderRepo
 import com.hiynet.aspatoys.data.market.PackageCheckReport
 import com.hiynet.aspatoys.data.mods.ConfigField
 import com.hiynet.aspatoys.data.mods.ModConfigText
@@ -38,6 +39,9 @@ data class DownloadedPackage(
     val sizeBytes: Long,
     val modifiedEpochMs: Long,
 )
+
+/** 会丢掉未保存配置的动作。 */
+enum class ConfigPrompt { CLOSE, RELOAD }
 
 /** 模组配置编辑器的状态。 */
 data class ConfigEditorState(
@@ -72,9 +76,9 @@ class ModsController(
     private val container: AppContainer,
     private val scope: CoroutineScope,
     private val context: Context,
+    private val repo: LoaderRepo = container.loader,
 ) {
     private val settings = container.settings
-    private val repo = container.loader
 
     val loaderRootPath = container.workspace.loaderRootPath
     val gamePackage = container.workspace.gamePackage
@@ -536,7 +540,49 @@ class ModsController(
         }
     }
 
+    /** 有未保存的改动时，正在等用户确认的动作；null = 没有弹确认。 */
+    var configPrompt by mutableStateOf<ConfigPrompt?>(null)
+        private set
+
+    /** 返回：没改动直接关，有改动先问。保存途中不响应，等结果出来再说。 */
+    fun requestCloseConfig() = guardConfig(ConfigPrompt.CLOSE) { closeConfig() }
+
+    /** 重新读取会用文件内容盖掉编辑中的文字，同样先问。 */
+    fun requestReloadConfig() = guardConfig(ConfigPrompt.RELOAD) { openConfig(it.entry) }
+
+    private fun guardConfig(prompt: ConfigPrompt, action: (ConfigEditorState) -> Unit) {
+        val current = configEditor ?: return
+        when {
+            current.saving -> Unit
+            current.dirty -> configPrompt = prompt
+            else -> action(current)
+        }
+    }
+
+    fun dismissConfigPrompt() {
+        configPrompt = null
+    }
+
+    /** 确认丢掉改动，继续刚才的动作。 */
+    fun discardConfigChanges() {
+        val prompt = configPrompt ?: return
+        configPrompt = null
+        val current = configEditor ?: return
+        if (current.saving) return
+        when (prompt) {
+            ConfigPrompt.CLOSE -> closeConfig()
+            ConfigPrompt.RELOAD -> openConfig(current.entry)
+        }
+    }
+
+    /** 确认里选「保存」：写成功才关闭，失败留在原页。 */
+    fun saveAndCloseConfig() {
+        configPrompt = null
+        saveConfig(closeWhenSaved = true)
+    }
+
     fun closeConfig() {
+        configPrompt = null
         configTextJob?.cancel()
         configEditor = null
     }
@@ -648,13 +694,21 @@ class ModsController(
     }
 
     /** 保存到模组目录里的 `config.json`（停用模组写它当前所在的 `disabled_mods`）；加载器会热重载。 */
-    fun saveConfig() {
+    fun saveConfig() = saveConfig(closeWhenSaved = false)
+
+    private fun saveConfig(closeWhenSaved: Boolean) {
         val current = configEditor ?: return
-        if (current.saving || current.modId in busyModIds || current.modId in pendingDeleteIds) return
+        if (current.saving) return
+        if (current.modId in busyModIds || current.modId in pendingDeleteIds) {
+            Snackbars.show("请等待模组操作完成")
+            return
+        }
         // 保存时自己会校验，别让防抖任务稍后再把旧结论盖回来。
         configTextJob?.cancel()
         if (ModConfigText.parse(current.text, settings.language()) == null) {
             configEditor = current.copy(error = "不是合法 JSON，没保存。")
+            // 从返回确认里保存时，页面可能正滚在下面，看不到顶部的错误条。
+            if (closeWhenSaved) Snackbars.show("不是合法 JSON，没保存。")
             return
         }
         val saving = current.copy(saving = true)
@@ -662,14 +716,25 @@ class ModsController(
         scope.launch {
             try {
                 withContext(Dispatchers.IO) { repo.writeConfig(current.modId, current.text, current.disabled) }
-                if (configEditor === saving) configEditor = saving.copy(saving = false, dirty = false, error = null)
+                if (configEditor === saving) {
+                    if (closeWhenSaved) closeConfig()
+                    else configEditor = saving.copy(saving = false, dirty = false, error = null)
+                } else {
+                    releaseSaving(current.modId)
+                }
                 Snackbars.show("${current.title} 配置已保存")
             } catch (failure: Exception) {
                 val text = "保存失败：${failure.message ?: failure::class.java.simpleName}"
                 if (configEditor === saving) configEditor = saving.copy(saving = false, error = text)
+                else releaseSaving(current.modId)
                 Snackbars.show(text)
             }
         }
+    }
+
+    /** 保存途中又改了字：新文字仍算未保存，只解除「保存中」，否则再也存不了、也退不出去。 */
+    private fun releaseSaving(modId: String) {
+        configEditor = configEditor?.let { if (it.modId == modId && it.saving) it.copy(saving = false) else it }
     }
 
     private fun listPackages(): List<DownloadedPackage> {

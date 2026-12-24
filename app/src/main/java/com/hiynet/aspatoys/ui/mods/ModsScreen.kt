@@ -177,7 +177,7 @@ fun ModsScreen(
             ModConfigScreen(
                 controller = controller,
                 state = currentConfig,
-                onDismiss = controller::closeConfig,
+                onDismiss = controller::requestCloseConfig,
             )
         } else {
             // 离场只保留绘制层，离屏项目无需等回调清理，也不会再接收点击。
