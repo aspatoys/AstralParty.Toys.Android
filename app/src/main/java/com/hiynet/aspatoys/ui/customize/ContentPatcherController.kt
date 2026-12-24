@@ -217,7 +217,7 @@ class ContentPatcherController(
                 candidates = emptyList(),
                 activeLegacyMods = emptyList(),
                 assetHooksInstalled = null,
-                problem = "当前目录未安装加载器，请先在「模组」页安装 CesiumLoader。",
+                problem = "当前目录未安装加载器，请先到「概览 → 加载器」安装。",
                 notice = null,
             )
             // 首次进入页面时，与 Windows Toys 一致：若已装 ContentPatcherMod 且检测到旧皮肤模组仍启用，自动切到 Content Patcher。

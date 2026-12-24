@@ -54,7 +54,7 @@ class AudioController(private val container: AppContainer, scope: CoroutineScope
         lastRoot = root
         if (catalog.isEmpty()) catalog = io { AudioCatalog.parse(app.assets.open("audio/catalog.json").bufferedReader().use { it.readText() }) }
         if (!io { fs.isAvailable() }) { problem = "连接 Shizuku 或 Root 后可读取和修改游戏音效。"; settings = null; profiles = emptyList(); rows = emptyList(); return }
-        if (!io { ModLocation.loaderInstalled(fs, root) }) { problem = "当前目录未安装加载器，请先到「模组」页安装 CesiumLoader。"; settings = null; profiles = emptyList(); rows = emptyList(); return }
+        if (!io { ModLocation.loaderInstalled(fs, root) }) { problem = "当前目录未安装加载器，请先到「概览 → 加载器」安装。"; settings = null; profiles = emptyList(); rows = emptyList(); return }
         problem = null
         val current = io { repo.settings(root) }
         settings = current

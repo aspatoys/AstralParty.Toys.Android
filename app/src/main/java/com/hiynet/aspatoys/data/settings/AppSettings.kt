@@ -93,7 +93,7 @@ class AppSettings(context: Context) {
     /**
      * 提权方式：`shizuku`（默认，兼容旧行为）或 `root`。
      *
-     * 有 Root 的用户在加载器页切到 Root 模式后，所有设备操作直接走 `su`，
+     * 有 Root 的用户在「概览」切到 Root 模式后，所有设备操作直接走 `su`，
      * 不再要求 Shizuku 服务/授权。
      */
     var privilegeMode: String

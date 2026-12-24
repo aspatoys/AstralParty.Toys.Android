@@ -9,7 +9,6 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -45,6 +44,7 @@ import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.ui.motion.GlidingSurfaceColumn
 import com.hiynet.aspatoys.ui.motion.GlidingSurfaceScope
 import com.hiynet.aspatoys.ui.motion.MotionExpandable
+import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.motion.rotateOnExpand
 import com.hiynet.aspatoys.ui.theme.AstralPartyToysTheme
 import com.hiynet.aspatoys.ui.theme.ToysShape
@@ -115,6 +115,8 @@ private fun ToysGroupScope.TrackActive(key: Any, interactions: InteractionSource
  * - [danger] 用于卸载、删除，标题变成错误色。
  *
  * @param key 游走底板用的标识，同一个 [ToysGroup] 里要唯一，默认取标题。
+ * @param rollingSubtitle 说明会随状态变化时传 true，换字时上下滚动（demo-10）。
+ * @param leadingTitle 接在标题前面的内容，例如会滚动的数字。
  */
 @Composable
 fun ToysGroupScope.ToysRow(
@@ -126,7 +128,10 @@ fun ToysGroupScope.ToysRow(
     value: String? = null,
     enabled: Boolean = true,
     danger: Boolean = false,
+    titleMaxLines: Int = 1,
     subtitleMaxLines: Int = 2,
+    rollingSubtitle: Boolean = false,
+    leadingTitle: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
@@ -139,7 +144,10 @@ fun ToysGroupScope.ToysRow(
         value = value,
         enabled = enabled,
         danger = danger,
+        titleMaxLines = titleMaxLines,
         subtitleMaxLines = subtitleMaxLines,
+        rollingSubtitle = rollingSubtitle,
+        leadingTitle = leadingTitle,
         trailing = trailing ?: if (onClick != null && !danger) ({ RowChevron() }) else null,
         modifier = Modifier
             .highlightAnchor(key)
@@ -207,7 +215,8 @@ fun ToysGroupScope.ToysExpandableRow(
     key: Any = title,
     subtitle: String? = null,
     icon: Int? = null,
-    content: @Composable ColumnScope.() -> Unit,
+    value: String? = null,
+    content: @Composable ToysGroupScope.() -> Unit,
 ) {
     val interactions = remember { MutableInteractionSource() }
     TrackActive(key, interactions)
@@ -216,6 +225,7 @@ fun ToysGroupScope.ToysExpandableRow(
             title = title,
             subtitle = subtitle,
             icon = icon,
+            value = value,
             trailing = {
                 Icon(
                     painter = painterResource(R.drawable.ic_chevron_right),
@@ -235,7 +245,8 @@ fun ToysGroupScope.ToysExpandableRow(
                 )
                 .semantics { stateDescription = if (expanded) "已展开" else "已收起" },
         )
-        MotionExpandable(expanded = expanded) { content() }
+        val group = this@ToysExpandableRow
+        MotionExpandable(expanded = expanded) { group.content() }
     }
 }
 
@@ -248,7 +259,10 @@ private fun RowLayout(
     value: String? = null,
     enabled: Boolean = true,
     danger: Boolean = false,
+    titleMaxLines: Int = 1,
     subtitleMaxLines: Int = 2,
+    rollingSubtitle: Boolean = false,
+    leadingTitle: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -270,21 +284,27 @@ private fun RowLayout(
             )
         }
         Column(Modifier.weight(1f)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleSmall,
-                color = if (danger) scheme.error else scheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!subtitle.isNullOrBlank()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                leadingTitle?.invoke()
                 Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = subtitleMaxLines,
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (danger) scheme.error else scheme.onSurface,
+                    maxLines = titleMaxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (!subtitle.isNullOrBlank()) {
+                val text: @Composable (String) -> Unit = {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = subtitleMaxLines,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (rollingSubtitle) RollingReel(subtitle, label = "row-subtitle") { text(it) } else text(subtitle)
             }
         }
         if (!value.isNullOrBlank()) {

@@ -52,7 +52,7 @@ class LoaderRepo(
 
     /** 不可用时给界面看的原因。 */
     fun unavailableReason(): String = when {
-        !ShizukuShell.isServiceAlive() -> "Shizuku 服务没在运行：先启动 Shizuku，再回到这里点「刷新」。"
+        !ShizukuShell.isServiceAlive() -> "Shizuku 服务没在运行：先启动 Shizuku，再回来下拉刷新。"
         !ShizukuShell.hasPermission() -> "还没拿到 Shizuku 授权：点「授权」允许后重试。"
         else -> "Shizuku 通道暂时不可用。"
     }

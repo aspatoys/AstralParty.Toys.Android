@@ -133,7 +133,7 @@ fun PackageReportContent(report: PackageCheckReport, modifier: Modifier = Modifi
             Spacer(Modifier.height(16.dp))
             Text(
                 if (report.success) {
-                    "包已保存在下载目录，可以直接写进加载器；写入后模组页会显示它，并可在那里启用或停用。"
+                    "包已保存在下载目录，可以直接写进加载器；写入后「模组」页会显示它，并可在那里启用或停用。"
                 } else {
                     "包已保存在下载目录，但检查没通过，不会写进加载器。"
                 },

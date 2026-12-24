@@ -58,7 +58,7 @@ class CharacterController(private val container: AppContainer, scope: CoroutineS
         val root = container.workspace.loaderRootPath
         lastRoot = root
         if (!io { fs.isAvailable() }) { problem = "连接 Shizuku 或 Root 后可读取和修改角色皮肤。"; settings = null; schemes = emptyList(); packages = emptyMap(); return }
-        if (!io { ModLocation.loaderInstalled(fs, root) }) { problem = "当前目录未安装加载器，请先到「模组」页安装 CesiumLoader。"; settings = null; schemes = emptyList(); packages = emptyMap(); return }
+        if (!io { ModLocation.loaderInstalled(fs, root) }) { problem = "当前目录未安装加载器，请先到「概览 → 加载器」安装。"; settings = null; schemes = emptyList(); packages = emptyMap(); return }
         problem = null
         settings = io { repo.settings(root) }
         schemes = io { repo.schemes(root) }

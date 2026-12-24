@@ -1,5 +1,6 @@
 package com.hiynet.aspatoys.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import com.hiynet.aspatoys.ui.theme.ToysShape
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.withLock
@@ -257,6 +258,55 @@ private fun AnimatedVisibilityScope.UndoBar(data: SnackbarData, reducedMotion: B
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 停在底栏上方的操作条，和撤销条同一套配色与弹簧（demo-04）；用于「有未保存的更改」这类要一直挂着的提示。
+ */
+@Composable
+fun ToysFloatingBar(
+    visible: Boolean,
+    text: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val reducedMotion = rememberReducedMotion()
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = if (reducedMotion) fadeIn() else
+            slideInVertically(UndoBarSpring<IntOffset>()) { it / 2 } + scaleIn(UndoBarSpring(), initialScale = 0.96f) + fadeIn(tween(ToysMotion.Fast)),
+        exit = if (reducedMotion) fadeOut() else
+            slideOutVertically(tween(ToysMotion.Exit)) { it / 3 } + scaleOut(tween(ToysMotion.Exit), targetScale = 0.97f) + fadeOut(tween(ToysMotion.Exit)),
+    ) {
+        val colors = undoBarColors()
+        Surface(
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp).widthIn(max = 560.dp).fillMaxWidth(),
+            shape = ToysShape.Medium,
+            color = colors.container,
+            contentColor = colors.content,
+            border = colors.border,
+            shadowElevation = 8.dp,
+        ) {
+            Row(
+                Modifier.heightIn(min = 54.dp).padding(start = 18.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Surface(onClick = onAction, enabled = enabled, shape = ToysShape.Full, color = colors.action, contentColor = colors.onAction) {
+                    Text(
+                        actionLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                    )
                 }
             }
         }

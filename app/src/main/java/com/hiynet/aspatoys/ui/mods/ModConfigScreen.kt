@@ -3,10 +3,26 @@ package com.hiynet.aspatoys.ui.mods
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import com.hiynet.aspatoys.data.market.marketVersion
+import com.hiynet.aspatoys.data.mods.ModEntry
+import com.hiynet.aspatoys.ui.components.InfoLine
+import com.hiynet.aspatoys.ui.components.ToysExpandableRow
+import com.hiynet.aspatoys.ui.components.ToysFloatingBar
+import com.hiynet.aspatoys.ui.components.ToysGroup
+import com.hiynet.aspatoys.ui.components.ToysIconButton
+import com.hiynet.aspatoys.ui.components.ToysMenu
+import com.hiynet.aspatoys.ui.components.ToysMenuItem
+import com.hiynet.aspatoys.ui.components.ToysRow
+import com.hiynet.aspatoys.ui.components.ToysTopBar
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
+import com.hiynet.aspatoys.ui.format.Formats
 import com.hiynet.aspatoys.ui.motion.GlidingSurfaceColumn
 import com.hiynet.aspatoys.ui.motion.ErrorCapsule
 import com.hiynet.aspatoys.ui.motion.MotionSprings
@@ -28,12 +44,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -62,7 +74,6 @@ import com.hiynet.aspatoys.data.mods.ConfigKind
 import com.hiynet.aspatoys.data.mods.ModConfigText
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
 import com.hiynet.aspatoys.ui.components.MessageBanner
-import com.hiynet.aspatoys.ui.components.Pill
 import com.hiynet.aspatoys.ui.components.SkeletonDetail
 import com.hiynet.aspatoys.ui.theme.ToysShape
 
@@ -78,60 +89,26 @@ fun ModConfigScreen(
     state: ConfigEditorState,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    bottomInset: Dp = 0.dp,
+    onOpenMarket: (String) -> Unit = {},
 ) {
     BackHandler(enabled = controller.configEditor?.modId == state.modId) { onDismiss() }
     var showDeleteConfirm by remember { mutableStateOf(false) }
     val configRelativePath =
         (if (state.disabled) "disabled_mods" else "mods") + "/${state.modId}/config.json"
 
+    Box(modifier.fillMaxSize()) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp)
+            // 有保存条时多留一段，最后一项不会被它盖住。
+            .padding(top = 12.dp, bottom = bottomInset + if (state.dirty) 84.dp else 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // 顶部导航栏：返回按钮 + 模组标题 + 路径
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            IconButton(
-                onClick = onDismiss,
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_arrow_back),
-                    contentDescription = "返回",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = state.title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = state.path,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            if (state.dirty) {
-                Pill(
-                    text = "未保存",
-                    container = MaterialTheme.colorScheme.tertiaryContainer,
-                    content = MaterialTheme.colorScheme.onTertiaryContainer,
-                )
-            }
+        ToysTopBar(state.title, onBack = onDismiss, subtitle = state.entry.description) {
+            ConfigMenu(controller, state, onDelete = { showDeleteConfirm = true })
         }
 
         if (state.loading) {
@@ -139,32 +116,7 @@ fun ModConfigScreen(
             return@Column
         }
 
-        state.error?.let {
-            MessageBanner(
-                text = it,
-                container = MaterialTheme.colorScheme.errorContainer,
-                content = MaterialTheme.colorScheme.onErrorContainer,
-            )
-        }
-
-        // 切换模式：表单 / 原始文本
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FilterChip(
-                selected = !state.rawMode,
-                onClick = { controller.setConfigRawMode(false) },
-                label = { Text("表单模式") },
-                enabled = state.fields.isNotEmpty(),
-            )
-            FilterChip(
-                selected = state.rawMode,
-                onClick = { controller.setConfigRawMode(true) },
-                label = { Text("原始 JSON") },
-            )
-        }
+        state.error?.let { MessageBanner(it) }
 
         // 详细内容区域
         if (state.rawMode) {
@@ -240,55 +192,23 @@ fun ModConfigScreen(
             }
         }
 
-        // 提示说明
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = ToysShape.Small,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-        ) {
-            Row(
-                modifier = Modifier.padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "保存后加载器会重新读这份配置，支持热重载的模组立即生效；其余模组下一局或下次启动生效。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        Text(
+            "保存后马上写进配置文件。支持热重载的模组立即生效，其余的下一局或下次启动生效。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
 
-        // 底部操作按钮栏
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Button(
-                onClick = controller::saveConfig,
-                enabled = state.dirty && !state.saving,
-                shape = ToysShape.Small,
-            ) {
-                Text(if (state.saving) "保存中…" else "保存并生效")
-            }
-            OutlinedButton(
-                onClick = controller::requestReloadConfig,
-                enabled = !state.saving,
-                shape = ToysShape.Small,
-            ) {
-                Text("重新读取")
-            }
-            Spacer(Modifier.weight(1f))
-            TextButton(
-                onClick = { showDeleteConfirm = true },
-                enabled = !state.saving && controller.deletingModId == null,
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) {
-                Text("删除模组")
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
+        ModInfo(state.entry, configRelativePath, onOpenMarket.takeUnless { controller.isBuiltIn(state.entry) })
+    }
+    ToysFloatingBar(
+        visible = state.dirty,
+        text = "有未保存的更改",
+        actionLabel = if (state.saving) "保存中…" else "保存",
+        enabled = !state.saving,
+        onAction = controller::saveConfig,
+        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset),
+    )
     }
 
     // 切走时旧页面还在播离场动画，只让当前这份配置弹确认。
@@ -328,6 +248,60 @@ fun ModConfigScreen(
     }
 }
 
+/** 右上角菜单：不常用的操作都在这里，页面底部只留保存。 */
+@Composable
+private fun ConfigMenu(controller: ModsController, state: ConfigEditorState, onDelete: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        ToysIconButton(R.drawable.ic_more, "更多操作", { open = true }, Modifier.offset(x = 12.dp))
+        ToysMenu(
+            open = open,
+            onDismiss = { open = false },
+            alignEnd = true,
+            items = listOf(
+                ToysMenuItem(
+                    if (state.rawMode) "用表单编辑" else "编辑 JSON",
+                    enabled = !state.loading && (!state.rawMode || state.fields.isNotEmpty()),
+                    onClick = { controller.setConfigRawMode(!state.rawMode) },
+                ),
+                ToysMenuItem("重新读取", enabled = !state.saving, onClick = controller::requestReloadConfig),
+                ToysMenuItem(
+                    "删除模组", danger = true,
+                    enabled = !state.saving && controller.deletingModId == null,
+                    onClick = onDelete,
+                ),
+            ),
+        )
+    }
+}
+
+/** 版本、作者、依赖这些平时用不到的信息，默认收起。 */
+@Composable
+private fun ModInfo(entry: ModEntry, configPath: String, onOpenMarket: ((String) -> Unit)?) {
+    var open by rememberSaveable(entry.name) { mutableStateOf(false) }
+    ToysGroup {
+        ToysExpandableRow("模组信息", open, { open = it }, value = entry.version.takeIf { it.isNotBlank() }?.let(::marketVersion)) {
+            Column(
+                Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                InfoLine("ID", entry.id.ifBlank { entry.name })
+                if (entry.author.isNotBlank()) InfoLine("作者", entry.author)
+                InfoLine("大小", Formats.bytes(entry.sizeBytes))
+                if (entry.modifiedEpochMs > 0L) InfoLine("安装时间", Formats.dateTime(entry.modifiedEpochMs))
+                if (entry.sdkVersion.isNotBlank()) InfoLine("需要 SDK", entry.sdkVersion)
+                entry.platformBadge?.let { InfoLine("平台", it) }
+                if (entry.dependencies.isNotEmpty()) InfoLine(
+                    "依赖",
+                    entry.dependencies.joinToString("、") { if (it.minVersion.isBlank()) it.id else "${it.id} ${it.minVersion} 以上" },
+                )
+                InfoLine("配置文件", configPath)
+            }
+        }
+        if (onOpenMarket != null) ToysRow("在市场查看", onClick = { onOpenMarket(entry.id.ifBlank { entry.name }) })
+    }
+}
+
 /** 有未保存改动时返回：保存 / 不保存；点外面或再按返回就是继续编辑。 */
 @Composable
 private fun UnsavedConfigDialog(onSave: () -> Unit, onDiscard: () -> Unit, onKeepEditing: () -> Unit) {
@@ -339,14 +313,6 @@ private fun UnsavedConfigDialog(onSave: () -> Unit, onDiscard: () -> Unit, onKee
         dismissButton = { TextButton(onClick = onDiscard) { Text("不保存") } },
     )
 }
-
-@Deprecated("Use ModConfigScreen instead", ReplaceWith("ModConfigScreen(controller, state, onDismiss)"))
-@Composable
-fun ModConfigSheet(
-    controller: ModsController,
-    state: ConfigEditorState,
-    onDismiss: () -> Unit,
-) = ModConfigScreen(controller = controller, state = state, onDismiss = onDismiss)
 
 /**
  * 表单字段手风琴（demo-09）：所有字段放在一张卡里，当前展开的那一行身后有一块游走高亮底板，

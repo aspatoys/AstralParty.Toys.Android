@@ -23,7 +23,7 @@ class BundledModInstaller(
 
     fun install(root: String, assetDir: String, modId: String, progress: (String) -> Unit = {}): String {
         require(available(assetDir, modId)) { "安装包缺少 $modId，请更新应用。" }
-        check(ModLocation.loaderInstalled(fs, root)) { "请先在「模组」页安装 CesiumLoader。" }
+        check(ModLocation.loaderInstalled(fs, root)) { "请先到「概览 → 加载器」安装。" }
         val active = "$root/mods/$modId"
         val disabled = "$root/disabled_mods/$modId"
         require(!fs.exists(active) || !fs.exists(disabled)) { "启用和停用目录中同时存在 $modId，请先在模组页整理。" }

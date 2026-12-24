@@ -1,5 +1,7 @@
 package com.hiynet.aspatoys.ui
 
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.data.settings.AppSettings
@@ -83,9 +85,11 @@ import com.hiynet.aspatoys.core.AspatoysLink
 import com.hiynet.aspatoys.data.AppContainer
 import com.hiynet.aspatoys.installer.LoaderInstaller
 import com.hiynet.aspatoys.installer.ShizukuShell
+import com.hiynet.aspatoys.ui.loader.LoaderPage
 import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.SlidingHighlightBox
 import com.hiynet.aspatoys.ui.motion.SlidingHighlightDefaults
+import com.hiynet.aspatoys.ui.motion.toysShuttle
 import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.dock
 import kotlinx.coroutines.Dispatchers
@@ -140,7 +144,7 @@ import com.hiynet.aspatoys.ui.components.LocalSystemReducedMotion
 import com.hiynet.aspatoys.ui.components.observeSystemReducedMotion
 import kotlin.math.sqrt
 
-/** 顶层目的地：窄屏悬浮 Dock 保留 5 项（遵循 Material 3 3–5 项规范），宽屏 NavigationRail 全部展示。 */
+/** 顶层目的地：窄屏悬浮 Dock 保留 5 项（遵循 Material 3 3–5 项规范），宽屏 NavigationRail 另外放「我的账号」。 */
 enum class Destination(val label: String, val icon: Int) {
     OVERVIEW("概览", R.drawable.ic_home),
     MODS("模组", R.drawable.ic_nav_mods),
@@ -148,7 +152,13 @@ enum class Destination(val label: String, val icon: Int) {
     CUSTOMIZE("自定义", R.drawable.ic_nav_customize),
     ACCOUNT("我的账号", R.drawable.ic_account_box),
     SETTINGS("设置", R.drawable.ic_nav_settings),
+
+    /** 从概览（或提示去装加载器的页面）进入，不在底栏和侧栏里。 */
+    LOADER("加载器", R.drawable.ic_customize_patcher),
 }
+
+/** 从别的页面进入、按返回会回去的页面。 */
+private val Destination.isSubPage: Boolean get() = this == Destination.LOADER || this == Destination.ACCOUNT
 
 private val DockDestinations = listOf(
     Destination.OVERVIEW,
@@ -279,6 +289,7 @@ private fun WorkspaceApp(
     val select: (Destination) -> Unit = { target -> navigate { it.select(target) } }
     val goBack: () -> Unit = { navigate { it.back() } }
     val openAccount: () -> Unit = { navigate { it.openAccount() } }
+    val openLoader: () -> Unit = { navigate { it.openLoader() } }
     // 先打开详情再记来处：打开详情本身会被当成「在市场里导航」，把旧的来处清掉。
     val openMarketMod: (String) -> Unit = { modId ->
         market.openDetail(modId)
@@ -374,11 +385,11 @@ private fun WorkspaceApp(
                             containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
                         ) {
                             Spacer(Modifier.height(12.dp))
-                            Destination.entries.forEach { item ->
+                            Destination.entries.filter { it != Destination.LOADER }.forEach { item ->
                                 val interactions = remember { MutableInteractionSource() }
                                 NavigationRailItem(
-                                    selected = item == destination,
-                                    onClick = { if (destination != item) select(item) },
+                                    selected = item == if (destination == Destination.LOADER) navigation.tab else destination,
+                                    onClick = { select(item) },
                                     icon = {
                                         Icon(
                                             painterResource(item.icon),
@@ -425,7 +436,8 @@ private fun WorkspaceApp(
                             container = container,
                             onOpenSettings = { select(Destination.SETTINGS) },
                             onOpenOverview = { select(Destination.OVERVIEW) },
-                            onOpenLoader = { select(Destination.MODS) },
+                            onOpenMods = { select(Destination.MODS) },
+                            onOpenLoader = openLoader,
                             onOpenAccount = openAccount,
                             onBack = goBack,
                             pages = pages,
@@ -443,6 +455,7 @@ private fun WorkspaceApp(
                 Box(modifier = Modifier.fillMaxSize()) {
                     DestinationContent(
                         navigation = navigation,
+                        bottomInset = contentBottomPadding,
                         wide = false,
                         market = market,
                         mods = mods,
@@ -456,7 +469,8 @@ private fun WorkspaceApp(
                         container = container,
                         onOpenSettings = { select(Destination.SETTINGS) },
                         onOpenOverview = { select(Destination.OVERVIEW) },
-                        onOpenLoader = { select(Destination.MODS) },
+                        onOpenMods = { select(Destination.MODS) },
+                        onOpenLoader = openLoader,
                         onOpenAccount = openAccount,
                         onBack = goBack,
                         pages = pages,
@@ -466,8 +480,21 @@ private fun WorkspaceApp(
                             .windowInsetsPadding(
                                 WindowInsets.systemBars.union(WindowInsets.displayCutout)
                                     .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
-                            )
-                            .padding(bottom = contentBottomPadding),
+                            ),
+                    )
+                    // 列表从底栏下面滚过去：越靠近屏幕底边越淡，底栏四周不会露出半截文字。
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(navBottomDp + 96.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to MaterialTheme.colorScheme.background.copy(alpha = 0f),
+                                    0.7f to MaterialTheme.colorScheme.background.copy(alpha = 0.9f),
+                                    1f to MaterialTheme.colorScheme.background,
+                                ),
+                            ),
                     )
                     Box(
                         modifier = Modifier
@@ -479,7 +506,7 @@ private fun WorkspaceApp(
                     ) {
                         MarketNavigation(modal, market::dismissDetails) {
                             ToysDock(
-                                destination = destination,
+                                destination = navigation.tab,
                                 onSelect = select,
                                 flights = dockFlights,
                             )
@@ -535,7 +562,9 @@ private fun DestinationContent(
     container: AppContainer,
     onOpenSettings: () -> Unit,
     modifier: Modifier,
+    bottomInset: Dp = 0.dp,
     onOpenOverview: () -> Unit = {},
+    onOpenMods: () -> Unit = {},
     onOpenLoader: () -> Unit = {},
     onOpenAccount: () -> Unit = {},
     onBack: () -> Unit = {},
@@ -549,7 +578,9 @@ private fun DestinationContent(
         AnimatedContent(
             targetState = navigation.destination,
             transitionSpec = {
-                if (reducedMotion) {
+                if (targetState.isSubPage != initialState.isSubPage) {
+                    toysShuttle(forward = targetState.isSubPage, reduced = reducedMotion)
+                } else if (reducedMotion) {
                     fadeIn(snap()) togetherWith fadeOut(snap())
                 } else {
                     val forward = targetState.ordinal > initialState.ordinal
@@ -566,30 +597,48 @@ private fun DestinationContent(
             },
             label = "destination",
         ) { target ->
+            // 这几页自己把 bottomInset 加进滚动内容，列表能从底栏下面滚过去；其余页面整体停在底栏上方。
+            val scrollsUnderDock = target == Destination.OVERVIEW || target == Destination.MODS || target == Destination.LOADER
+            Box(if (scrollsUnderDock) Modifier else Modifier.padding(bottom = bottomInset)) {
             pages.SaveableStateProvider(target) {
                 when (target) {
                     Destination.OVERVIEW -> OverviewScreen(
                         mods = mods,
                         settings = container.settings,
+                        bottomInset = bottomInset,
                         updateCount = availableUpdates.size,
                         onOpenUpdates = {
                             mods.requestUpdates()
-                            onOpenLoader()
+                            onOpenMods()
                         },
+                        onUpdateAll = { market.updateMods(availableUpdates.values.toList(), mods::refresh) },
                         onModeChanged = { mode ->
                             container.settings.privilegeMode = mode
                             ShizukuShell.setMode(mode)
                         },
+                        onOpenLoader = onOpenLoader,
+                        onOpenAccount = onOpenAccount,
+                    )
+
+                    Destination.LOADER -> LoaderPage(
+                        mods = mods,
+                        settings = container.settings,
+                        bottomInset = bottomInset,
+                        onBack = onBack,
+                        onAuthorize = onOpenOverview,
                         onOpenSettings = onOpenSettings,
                     )
 
                     Destination.MODS -> ModsScreen(
                         controller = mods,
+                        bottomInset = bottomInset,
                         updates = availableUpdates,
-                        onOpenUpdate = onOpenMarketMod,
+                        updatingId = market.download?.modId,
+                        onUpdate = { market.updateMods(listOf(it), mods::refresh) },
+                        onOpenMarket = onOpenMarketMod,
                         onCheckUpdates = { market.checkModUpdates(force = true) },
                         onOpenOverview = onOpenOverview,
-                        onOpenAccount = onOpenAccount,
+                        onOpenLoader = onOpenLoader,
                     )
 
                     Destination.MARKET -> MarketScreen(controller = market)
@@ -611,7 +660,7 @@ private fun DestinationContent(
                     Destination.ACCOUNT -> AccountScreen(
                         controller = account,
                         onOpenMarketMod = onOpenMarketMod,
-                        onOpenLoader = onOpenOverview,
+                        onOpenLoader = onOpenLoader,
                         // 宽屏侧栏里有「我的账号」，直接点进来时没有来处，不需要返回按钮。
                         onBack = onBack.takeIf { !wide || navigation.accountOrigin != null },
                     )
@@ -626,6 +675,7 @@ private fun DestinationContent(
                         onOpenAccount = onOpenAccount,
                     )
                 }
+            }
             }
         }
     }
@@ -657,7 +707,6 @@ internal fun ToysDock(
             shadowElevation = 0.dp,
         ) {
             SlidingHighlightBox(
-                // 「我的账号」这类不在底栏里的页面没有选中项，底板淡出。
                 selectedKey = destination.takeIf { it in DockDestinations },
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                 highlight = { SlidingHighlightDefaults.Pill(color = scheme.secondaryContainer, shadowElevation = 0.dp) },
@@ -682,7 +731,8 @@ internal fun ToysDock(
                                     role = Role.Tab,
                                     interactionSource = interactions,
                                     indication = androidx.compose.foundation.LocalIndication.current,
-                                    onClick = { if (!selected) onSelect(item) },
+                                    // 停在加载器、账号这类子页时，点已高亮的那一项就是回到它本身。
+                                    onClick = { onSelect(item) },
                                 )
                                 .heightIn(min = 54.dp)
                                 .padding(vertical = 4.dp),

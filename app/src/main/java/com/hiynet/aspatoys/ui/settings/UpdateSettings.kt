@@ -37,8 +37,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hiynet.aspatoys.BuildConfig
 import com.hiynet.aspatoys.data.updates.GitHubUpdates
 import com.hiynet.aspatoys.data.updates.Updates
-import com.hiynet.aspatoys.ui.components.ConfirmDialog
-import com.hiynet.aspatoys.ui.components.EmphasisButton
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.theme.ToysMotion
@@ -163,64 +161,6 @@ private fun UpdateToggle(title: String, detail: String, value: Boolean, onChange
     ) {
         Column(Modifier.weight(1f)) { Text(title); Text(detail, style = MaterialTheme.typography.bodySmall) }
         Switch(checked = value, onCheckedChange = null)
-    }
-}
-
-@Composable
-fun LoaderUpdateCard(onUpdated: () -> Unit, enabled: Boolean = true, actions: @Composable ColumnScope.() -> Unit = {}) {
-    val context = LocalContext.current
-    val updates = remember { Updates.get(context) }
-    val uri = LocalUriHandler.current
-    var confirm by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { updates.refreshInstalled() }
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("CesiumLoader", style = MaterialTheme.typography.titleMedium)
-            Text("已装 ${updates.installedLoader.ifBlank { "版本未知" }} · ${updates.loaderRelease?.let { "GitHub 最新 ${it.version}" } ?: "尚未检查"}")
-            StatusCrossfade(updates.loaderStatus, MaterialTheme.typography.bodySmall)
-            if (updates.loaderBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = enabled && !updates.loaderBusy, onClick = { updates.checkLoader() }) { Text("检查 GitHub 最新版") }
-                // 每页一个主按钮：GitHub 上确实有比已装版本新的才算主按钮，否则和别的按钮一样是线框。
-                val newer = updates.loaderRelease?.let { release ->
-                    updates.installedLoader.isNotBlank() && GitHubUpdates.newer(release.version, updates.installedLoader)
-                } == true
-                EmphasisButton(primary = newer, enabled = enabled && !updates.loaderBusy && updates.loaderRelease != null, onClick = { confirm = true }) {
-                    Text(updates.loaderRelease?.let { "更新到 ${it.version}" } ?: "从 GitHub 更新")
-                }
-                TextButton(onClick = {
-                    val url = if (updates.mirrorType == "cnb")
-                        "https://cnb.cool/${GitHubUpdates.CNB_ORG}/${GitHubUpdates.LOADER_REPO.substringAfter('/')}/-/releases/latest"
-                    else
-                        "https://github.com/${GitHubUpdates.LOADER_REPO}/releases/latest"
-                    uri.openUri(url)
-                }) { Text(if (updates.mirrorType == "cnb") "CNB" else "GitHub") }
-                if (updates.loaderBusy) TextButton(onClick = { updates.cancelLoader() }) { Text("取消下载") }
-            }
-            Text("更新时自动同步安卓悬浮窗、变速和自由相机；官方包中的同名模组不会覆盖它们。", style = MaterialTheme.typography.bodySmall)
-            actions()
-        }
-    }
-    if (confirm) {
-        val version = updates.loaderRelease?.version.orEmpty()
-        ConfirmDialog(
-            title = "更新加载器到 $version？",
-            lines = listOf(
-                "从 GitHub 下载并更新官方 SDK 和模组。",
-                "保留 Android 引导、游戏注入和现有配置。",
-                "下载并校验后会先自动关闭游戏，完成后重启游戏生效。",
-            ),
-            confirmLabel = "更新",
-            onConfirm = {
-                confirm = false
-                if (enabled) {
-                    Operations.runUpdateTask("更新加载器到 $version", onCancel = updates::cancelLoader) { listener ->
-                        updates.updateLoader(listener, onUpdated)
-                    }
-                }
-            },
-            onDismiss = { confirm = false },
-        )
     }
 }
 

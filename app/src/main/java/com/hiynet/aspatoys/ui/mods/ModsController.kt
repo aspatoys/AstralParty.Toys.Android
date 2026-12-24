@@ -234,7 +234,6 @@ class ModsController(
         private set
     var loaderBusy by mutableStateOf(false)
         private set
-    var loaderExpanded by mutableStateOf<Boolean?>(null)
     private var statusJob: Job? = null
 
     private fun refreshStatus() {
@@ -275,7 +274,7 @@ class ModsController(
         }
     }
 
-    /** 概览页与「模组」页共用的注入流程；只重写缓存入口，不动 SDK、模组和配置。 */
+    /** 概览页与加载器页共用的注入流程；只重写缓存入口，不动 SDK、模组和配置。 */
     fun injectGame(targetLabel: String) = runLoader("注入游戏 → $targetLabel") { log ->
         LoaderInstaller(context, gamePackage).injectGame(log)
     }
@@ -471,6 +470,9 @@ class ModsController(
         }
         toggleQueue.enqueue(current, enabled)
     }
+
+    /** 随应用附带的官方模组：由加载器更新，不在市场里。 */
+    fun isBuiltIn(entry: ModEntry): Boolean = entry.name.lowercase() in container.builtInModIds
 
     fun clearMessage() {
         message = null

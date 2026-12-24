@@ -76,9 +76,35 @@ class ToysNavigationTest {
     }
 
     @Test
+    fun loaderReturnsToThePageThatOpenedIt() {
+        for (origin in listOf(OVERVIEW, MODS, CUSTOMIZE)) {
+            assertEquals(at(origin), at(origin).openLoader().back())
+        }
+        assertEquals("重复打开不丢来处", CUSTOMIZE, at(CUSTOMIZE).openLoader().openLoader().loaderOrigin)
+    }
+
+    @Test
+    fun loaderOpenedFromAccountKeepsTheWayBackToSettings() {
+        val account = at(SETTINGS).openAccount()
+        val loader = account.openLoader()
+        assertEquals(account, loader.back())
+        assertEquals(at(SETTINGS), loader.back().back())
+        assertEquals("来处的来处也要留着状态", setOf(ACCOUNT, SETTINGS), loader.origins)
+    }
+
+    @Test
+    fun dockHighlightsTheTabASubPageBelongsTo() {
+        assertEquals(OVERVIEW, at(OVERVIEW).openLoader().tab)
+        assertEquals(CUSTOMIZE, at(CUSTOMIZE).openLoader().tab)
+        assertEquals(SETTINGS, at(SETTINGS).openAccount().openLoader().tab)
+        assertEquals(OVERVIEW, at(ACCOUNT).tab)
+        assertEquals(MARKET, at(MARKET).tab)
+    }
+
+    @Test
     fun originsSurviveSavingAndRestoring() {
         val scope = SaverScope { true }
-        for (state in listOf(ToysNavigation(), at(SETTINGS).openAccount().openMarketDetail("FontMod"))) {
+        for (state in listOf(ToysNavigation(), at(SETTINGS).openAccount().openMarketDetail("FontMod"), at(SETTINGS).openAccount().openLoader())) {
             val saved = with(ToysNavigation.Saver) { scope.save(state) }!!
             assertEquals(state, ToysNavigation.Saver.restore(saved))
         }

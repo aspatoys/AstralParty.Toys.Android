@@ -139,7 +139,7 @@ fun HomeBackgroundScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = scheme.onSurfaceVariant,
                         )
-                        Button(onClick = onOpenLoader) { Text("前往模组页") }
+                        Button(onClick = onOpenLoader) { Text("去加载器页") }
                     }
                 }
             } else if (!status.modInstalled) {

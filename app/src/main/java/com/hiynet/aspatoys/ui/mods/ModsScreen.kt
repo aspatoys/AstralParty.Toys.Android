@@ -1,47 +1,50 @@
 package com.hiynet.aspatoys.ui.mods
 
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import com.hiynet.aspatoys.data.market.marketVersion
 import com.hiynet.aspatoys.data.market.MarketListItem
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
+import com.hiynet.aspatoys.ui.components.ToysExpandableRow
+import com.hiynet.aspatoys.ui.components.ToysGroup
+import com.hiynet.aspatoys.ui.components.ToysIconButton
+import com.hiynet.aspatoys.ui.components.ToysMenu
+import com.hiynet.aspatoys.ui.components.ToysMenuItem
+import com.hiynet.aspatoys.ui.components.ToysPillButton
+import com.hiynet.aspatoys.ui.components.ToysRow
+import com.hiynet.aspatoys.ui.components.ToysTopBar
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
+import com.hiynet.aspatoys.ui.motion.MotionExpandable
 import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.RollingNumber
 import com.hiynet.aspatoys.ui.motion.RollingReel
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -62,8 +65,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -71,105 +72,95 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import com.hiynet.aspatoys.ui.motion.SlidingHighlightBox
+import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
+import com.hiynet.aspatoys.ui.motion.toysShuttle
 import com.hiynet.aspatoys.ui.theme.ToysShape
-import kotlinx.coroutines.delay
+import com.hiynet.aspatoys.ui.theme.rowHighlight
+import com.hiynet.aspatoys.ui.theme.toysPanel
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.mods.ModEntry
 import com.hiynet.aspatoys.data.mods.ModIssue
 import com.hiynet.aspatoys.data.mods.ModListFilter
 import com.hiynet.aspatoys.data.mods.ModSort
 import com.hiynet.aspatoys.data.settings.StorageAccess
-import com.hiynet.aspatoys.ui.components.EmphasisButton
 import com.hiynet.aspatoys.ui.components.FastScroller
 import com.hiynet.aspatoys.ui.components.MessageBanner
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.components.PackageReportContent
 import com.hiynet.aspatoys.ui.components.Pill
-import com.hiynet.aspatoys.ui.components.SegmentedProgressRing
 import com.hiynet.aspatoys.ui.components.SkeletonList
 import com.hiynet.aspatoys.ui.components.rememberStoragePermissionRequest
-import com.hiynet.aspatoys.ui.format.Formats
-import com.hiynet.aspatoys.ui.loader.CesiumLoaderSection
-import com.hiynet.aspatoys.ui.theme.ToysMotion
-import com.hiynet.aspatoys.ui.theme.ToysPageHeading
-import com.hiynet.aspatoys.ui.theme.toysPressFeedback
+
+/** 列表上方的筛选（demo-05 滑动胶囊）。 */
+private enum class ModFilter(val label: String) { ALL("全部"), UPDATES("可更新"), DISABLED("已停用") }
 
 /**
- * 模组页：已装模组（启用/停用、配置）、下载目录里的模组包、本地包检查与安装。
+ * 模组页：打开就是已装模组的列表，更新和启停都在行里做，点行进入配置。
  *
- * 管理栏显示安装与启停状态，概览显示包体、权限和目录。
+ * 加载器的安装和管理在 `LoaderPage`；没授权或没装加载器时，这里只给一条去处理的提示。
+ *
+ * @param bottomInset 底栏或键盘占掉的高度，列表从它们下面滚过去。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModsScreen(
     controller: ModsController,
     modifier: Modifier = Modifier,
-    onOpenOverview: () -> Unit = {},
-    onOpenAccount: (() -> Unit)? = null,
+    bottomInset: Dp = 0.dp,
     updates: Map<String, MarketListItem> = emptyMap(),
-    onOpenUpdate: (String) -> Unit = {},
+    updatingId: String? = null,
+    onUpdate: (MarketListItem) -> Unit = {},
+    onOpenMarket: (String) -> Unit = {},
     onCheckUpdates: () -> Unit = {},
+    onOpenOverview: () -> Unit = {},
+    onOpenLoader: () -> Unit = {},
 ) {
     var showReport by remember { mutableStateOf(false) }
     LaunchedEffect(controller.report) { showReport = controller.report != null }
-    val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
-    fun refreshAll() {
-        controller.refresh()
-        onCheckUpdates()
-    }
+    var filter by rememberSaveable { mutableStateOf(ModFilter.ALL) }
     val pickZip = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) controller.checkContentUri(uri)
     }
-    val requestStoragePermission = rememberStoragePermissionRequest(controller::refreshAccess)
 
     // 进页面时按需扫一次：数据没变（比如只是切了个 tab）就不重扫，
     // 市场刚装完模组则因为数据版本变了而自动重扫。
     LaunchedEffect(Unit) { controller.onEnter() }
 
-    // 首次加载（还没有任何数据）用骨架屏，避免一片空白让人以为没有模组。
-    val showSkeleton = controller.scanning && controller.installed.isEmpty()
+    // 从概览点「可更新」进来：切到对应筛选并回到顶部。
+    LaunchedEffect(controller.focusUpdates) {
+        if (!controller.focusUpdates) return@LaunchedEffect
+        if (updates.isNotEmpty()) filter = ModFilter.UPDATES
+        listState.scrollToItem(0)
+        controller.consumeUpdatesFocus()
+    }
+
     val configEditor = controller.configEditor
     val reducedMotion = rememberReducedMotion()
-
     AnimatedContent(
         targetState = configEditor,
         // 编辑器的全部状态都在 targetState 里（text / fields / dirty…），不指定 contentKey 时
         // 每敲一个字都会被当成一次页面切换：播放转场、重建内容、丢掉焦点与滚动位置。
         // 这里只把「切换模组」算作导航，编辑内容的变化原地更新。
         contentKey = { it?.modId },
-        transitionSpec = {
-            if (reducedMotion) {
-                fadeIn(snap()) togetherWith fadeOut(snap())
-            } else if (targetState != null) {
-                (slideInHorizontally(tween(ToysMotion.Enter)) { it / 5 } + fadeIn(tween(ToysMotion.Enter)))
-                    .togetherWith(slideOutHorizontally(tween(ToysMotion.Exit)) { -it / 6 } + fadeOut(tween(ToysMotion.Fast)))
-            } else {
-                (slideInHorizontally(tween(ToysMotion.Enter)) { -it / 6 } + fadeIn(tween(ToysMotion.Enter)))
-                    .togetherWith(slideOutHorizontally(tween(ToysMotion.Exit)) { it / 5 } + fadeOut(tween(ToysMotion.Fast)))
-            }
-        },
+        transitionSpec = { toysShuttle(forward = targetState != null, reduced = reducedMotion) },
         label = "mods-navigation",
         modifier = modifier.fillMaxSize(),
     ) { currentConfig ->
@@ -178,360 +169,27 @@ fun ModsScreen(
                 controller = controller,
                 state = currentConfig,
                 onDismiss = controller::requestCloseConfig,
+                bottomInset = bottomInset,
+                onOpenMarket = onOpenMarket,
             )
         } else {
-            // 离场只保留绘制层，离屏项目无需等回调清理，也不会再接收点击。
-            val rows = remember(
-                controller.installed,
-                controller.pendingDeleteIds,
-                controller.query,
-                controller.sortBy,
-                controller.sortAscending,
-                updates,
-            ) {
-                controller.visibleInstalled.sortedByDescending { it.name in updates }
-            }
-            val updateCount = rows.takeWhile { it.name in updates }.size
-
-            // 准备清单走完时不立刻消失：先让环填满、换成对勾，停一下再收起（demo-01 完成项收起）。
-            val scanned = controller.scanMode.isNotBlank()
-            val authorized = scanned && !controller.scanMode.startsWith("直读")
-            val loaderInstalled = controller.installedSdkVersion != null
-            val ready = authorized && loaderInstalled
-            val readinessVisibility = remember { MutableTransitionState(scanned && !ready) }
-            var readinessLingering by remember { mutableStateOf(false) }
-            LaunchedEffect(scanned, ready, reducedMotion) {
-                when {
-                    scanned && !ready -> {
-                        readinessLingering = false
-                        readinessVisibility.targetState = true
-                    }
-                    ready && readinessVisibility.currentState -> {
-                        readinessLingering = true
-                        if (!reducedMotion) delay(READINESS_LINGER_MS)
-                        readinessVisibility.targetState = false
-                    }
-                    else -> readinessVisibility.targetState = false
-                }
-            }
-            LaunchedEffect(readinessVisibility.isIdle, readinessVisibility.currentState) {
-                if (readinessVisibility.isIdle && !readinessVisibility.currentState) readinessLingering = false
-            }
-
-            val showReadiness = (scanned && !ready) || readinessLingering
-            val showScanError = controller.scanError != null && authorized
-            val canGrantDirectAccess = StorageAccess.usesLegacyPermissions ||
-                !controller.loaderRootPath.contains("/Android/data/")
-            val showStorageAccess = scanned && !authorized && !controller.storageAccessGranted && canGrantDirectAccess
-            val issues = controller.issues
-
-            // 精确计算模组列表第一项在 LazyColumn 里的下标，供右侧快滑把手定位。
-            val firstModIndex = 3 + // 标题 + CesiumLoader 栏 + 已装计数卡
-                (if (showReadiness) 1 else 0) +
-                (if (showScanError) 1 else 0) +
-                (if (showStorageAccess) 1 else 0) +
-                2 + // 消息横幅 + 本地安装按钮
-                (if (issues.isNotEmpty()) 1 + issues.size else 0) +
-                1 // 搜索与排序栏
-
-            LaunchedEffect(controller.focusUpdates, firstModIndex, updateCount) {
-                if (!controller.focusUpdates) return@LaunchedEffect
-                if (updateCount > 0) {
-                    // 标题与搜索框共用一个条目，快滑定位仍以第一张模组卡片为起点。
-                    listState.scrollToItem(firstModIndex - 1)
-                }
-                controller.consumeUpdatesFocus()
-            }
-
-            LaunchedEffect(controller.recentlyRestoredModId, rows) {
-                val restored = controller.recentlyRestoredModId ?: return@LaunchedEffect
-                val index = rows.indexOfFirst { it.name == restored }
-                if (index < 0 || listState.layoutInfo.visibleItemsInfo.any { it.key == "mod:$restored" }) return@LaunchedEffect
-                if (reducedMotion) listState.scrollToItem(firstModIndex + index)
-                else listState.animateScrollToItem(firstModIndex + index)
-            }
-
-            PullToRefreshBox(
-                isRefreshing = controller.scanning && controller.installed.isNotEmpty(),
-                onRefresh = ::refreshAll,
-                modifier = Modifier.fillMaxSize(),
-            ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        ToysPageHeading(
-                            title = "模组",
-                            subtitle = "管理 CesiumLoader 加载器与已装模组。",
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (onOpenAccount != null) {
-                            OutlinedButton(
-                                onClick = onOpenAccount,
-                                shape = ToysShape.Small,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                modifier = Modifier.padding(top = 8.dp),
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_account_box),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text("我的账号", style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-                    }
-                }
-                item(key = "cesium-loader") {
-                    CesiumLoaderSection(mods = controller)
-                }
-                item {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = ToysShape.Medium,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                val visibleCount = rows.size
-                                val totalCount = controller.installed.count { it.name !in controller.pendingDeleteIds }
-                                val filtered = controller.query.isNotBlank()
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    val boldHeading = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                    Text(
-                                        if (filtered) "已装模组（匹配 " else "已装模组（",
-                                        style = boldHeading,
-                                    )
-                                    if (filtered) {
-                                        RollingNumber(
-                                            text = "$visibleCount",
-                                            style = boldHeading,
-                                        )
-                                        Text(
-                                            " / ",
-                                            style = boldHeading,
-                                        )
-                                    }
-                                    RollingNumber(
-                                        text = "$totalCount",
-                                        style = boldHeading,
-                                    )
-                                    Text(
-                                        "）",
-                                        style = boldHeading,
-                                    )
-                                }
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    buildString {
-                                        append("经 ${controller.scanMode.ifBlank { "…" }} 读取")
-                                        controller.installedSdkVersion?.let { append(" · SDK ").append(it) }
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = ::refreshAll,
-                                enabled = !controller.scanning,
-                                shape = ToysShape.Small,
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            ) {
-                                RollingReel(controller.scanning, modifier = Modifier.width(56.dp), contentAlignment = Alignment.Center) { scanning ->
-                                    Text(if (scanning) "刷新中…" else "刷新", style = MaterialTheme.typography.labelMedium)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // 准备清单：每一步只看最近一次扫描的真实结果。还没扫过（scanMode 为空）时先不显示，免得闪一下。
-                if (showReadiness) {
-                    item(key = "readiness") {
-                        AnimatedVisibility(
-                            visibleState = readinessVisibility,
-                            enter = if (reducedMotion) EnterTransition.None
-                            else expandVertically(badgeSpring(IntSize.VisibilityThreshold), expandFrom = Alignment.Top) + fadeIn(badgeSpring()),
-                            exit = if (reducedMotion) ExitTransition.None
-                            else shrinkVertically(badgeSpring(IntSize.VisibilityThreshold), shrinkTowards = Alignment.Top) + fadeOut(badgeSpring()),
-                        ) {
-                            ReadinessCard(
-                                authorized = authorized,
-                                loaderInstalled = loaderInstalled,
-                                // 没授权时，扫描失败的原因就是「为什么没授权」，写进第一步里，不再单独弹一条红色横幅。
-                                authorizeDetail = if (!authorized) controller.scanError else null,
-                                reducedMotion = reducedMotion,
-                                onOpenOverview = onOpenOverview,
-                                onFocusLoader = {
-                                    controller.loaderExpanded = true
-                                    scope.launch {
-                                            if (reducedMotion) listState.scrollToItem(1)
-                                            else listState.animateScrollToItem(1)
-                                        }
-                                },
-                                modifier = if (reducedMotion) Modifier else Modifier.animateContentSize(listSpring(IntSize.VisibilityThreshold)),
-                            )
-                        }
-                    }
-                }
-
-                if (showScanError) {
-                    item {
-                        MessageBanner(
-                            text = controller.scanError!!,
-                            container = MaterialTheme.colorScheme.errorContainer,
-                            content = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = if (reducedMotion) Modifier else Modifier.animateContentSize(listSpring(IntSize.VisibilityThreshold)),
-                        )
-                    }
-                }
-
-                // Android 11+ 的所有文件访问权限仍受 Android/data 的目录限制。
-                if (showStorageAccess) {
-                    item { StorageAccessCard(requestStoragePermission, controller::refreshAccess) }
-                }
-
-                item {
-                    AnimatedVisibility(
-                        visible = controller.message != null,
-                        enter = if (reducedMotion) EnterTransition.None else fadeIn() + slideInVertically { -it / 2 },
-                        exit = if (reducedMotion) ExitTransition.None else fadeOut() + slideOutVertically { -it / 2 },
-                    ) {
-                        Column {
-                            MessageBanner(
-                                text = controller.message.orEmpty(),
-                                container = MaterialTheme.colorScheme.secondaryContainer,
-                                content = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                            ) {
-                                TextButton(onClick = controller::clearMessage) { Text("知道了") }
-                            }
-                        }
-                    }
-                }
-
-                item {
-                    // 每页只有一个主按钮：准备清单没走完时，清单里那一步才是主按钮，这里退成线框。
-                    EmphasisButton(
-                        primary = ready,
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                        shape = ToysShape.Small,
-                        onClick = { pickZip.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_extension),
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("从本地文件安装模组包", style = MaterialTheme.typography.titleSmall)
-                    }
-                }
-
-                if (issues.isNotEmpty()) {
-                    item {
-                        Text(
-                            "发现 ${issues.size} 个问题",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                    items(issues.size) { index -> IssueCard(issues[index]) }
-                }
-
-                if (showSkeleton) {
-                    item { SkeletonList(count = 5) }
-                } else if (controller.installed.isEmpty() && rows.isEmpty()) {
-                    item { EmptyHint("还没有模组。去市场装一个，或用上面的「从文件安装模组包」。") }
-                } else {
-                    item(key = "mod-search") {
-                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            ModsSearchAndSortBar(
-                                query = controller.query,
-                                sortBy = controller.sortBy,
-                                sortAscending = controller.sortAscending,
-                                onQueryChange = controller::updateQuery,
-                                onClearQuery = controller::clearQuery,
-                                onSelectSort = controller::selectSort,
-                            )
-                            if (updateCount > 0) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    val style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                                    Text("可更新", style = style, color = MaterialTheme.colorScheme.primary)
-                                    RollingNumber(updateCount.toLong(), style = style, color = MaterialTheme.colorScheme.primary)
-                                }
-                            }
-                        }
-                    }
-                    if (rows.isEmpty()) {
-                        item {
-                            if (controller.query.isBlank()) {
-                                EmptyHint("还没有模组。去市场装一个，或用上面的「从文件安装模组包」。")
-                            } else {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    EmptyHint("没有匹配「${controller.query.trim()}」的模组。")
-                                    OutlinedButton(onClick = controller::clearQuery) {
-                                        Text("清空搜索")
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        items(rows, key = { "mod:${it.name}" }) { entry ->
-                            InstalledModCard(
-                                entry = entry,
-                                update = updates[entry.name],
-                                onOpenUpdate = onOpenUpdate,
-                                busy = entry.name in controller.busyModIds,
-                                interactive = !controller.loaderBusy && !Operations.busy,
-                                restoredHighlight = controller.recentlyRestoredModId == entry.name,
-                                reducedMotion = reducedMotion,
-                                onToggle = { enabled -> controller.setEnabled(entry, enabled) },
-                                onConfig = { controller.openConfig(entry) },
-                                modifier = if (reducedMotion) Modifier else Modifier.animateItem(
-                                    fadeInSpec = listSpring(),
-                                    placementSpec = listSpring(IntOffset.VisibilityThreshold),
-                                    fadeOutSpec = listSpring(),
-                                ),
-                            )
-                        }
-                    }
-                }
-            }
-            if (!showSkeleton && rows.isNotEmpty()) {
-                FastScroller(
-                    listState = listState,
-                    itemCount = rows.size,
-                    firstItemIndex = firstModIndex,
-                    labelForIndex = { idx -> if (idx < updateCount) "可更新" else ModListFilter.indexLabel(rows[idx], controller.sortBy) },
-                    subtitleForIndex = { idx -> rows[idx].shownName },
-                )
-            }
-            }
-            }
+            ModList(
+                controller = controller,
+                listState = listState,
+                filter = filter,
+                onFilter = { filter = it },
+                updates = updates,
+                updatingId = updatingId,
+                bottomInset = bottomInset,
+                onUpdate = onUpdate,
+                onRefresh = {
+                    controller.refresh()
+                    onCheckUpdates()
+                },
+                onPickPackage = { pickZip.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                onOpenOverview = onOpenOverview,
+                onOpenLoader = onOpenLoader,
+            )
         }
     }
 
@@ -587,148 +245,378 @@ fun ModsScreen(
     }
 }
 
-/**
- * 开始前的准备清单，照 Win 版概览页的首次引导：按顺序列出还差哪一步，只有当前这一步带按钮（也是这一页的主按钮）。
- * 第一步前往概览授权，第二步定位当前页的加载器栏。
- */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ReadinessCard(
-    authorized: Boolean,
-    loaderInstalled: Boolean,
-    authorizeDetail: String?,
-    reducedMotion: Boolean,
+private fun ModList(
+    controller: ModsController,
+    listState: LazyListState,
+    filter: ModFilter,
+    onFilter: (ModFilter) -> Unit,
+    updates: Map<String, MarketListItem>,
+    updatingId: String?,
+    bottomInset: Dp,
+    onUpdate: (MarketListItem) -> Unit,
+    onRefresh: () -> Unit,
+    onPickPackage: () -> Unit,
     onOpenOverview: () -> Unit,
-    onFocusLoader: () -> Unit,
-    modifier: Modifier = Modifier,
+    onOpenLoader: () -> Unit,
 ) {
-    val done = (if (authorized) 1 else 0) + (if (loaderInstalled) 1 else 0)
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(ToysShape.Medium)
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+    val reducedMotion = rememberReducedMotion()
+    val installed = remember(controller.installed, controller.pendingDeleteIds) {
+        controller.installed.filterNot { it.name in controller.pendingDeleteIds }
+    }
+    val rows = remember(
+        installed, controller.query, controller.sortBy, controller.sortAscending, updates, filter,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                if (done == 2) "都准备好了" else "开始前还差几步",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f),
-            )
-            // 两步各占一段：哪一步做完就填一段，两段都满时换成实心对勾（复用新手引导的分段进度环）。
-            SegmentedProgressRing(
-                segments = 2,
-                filled = done,
-                complete = done == 2,
-                reducedMotion = reducedMotion,
-                modifier = Modifier.size(36.dp),
+        val visible = controller.visibleInstalled
+        when (filter) {
+            // 有更新的排在最前，其余保持所选排序。
+            ModFilter.ALL -> visible.sortedByDescending { it.name in updates }
+            ModFilter.UPDATES -> visible.filter { it.name in updates }
+            ModFilter.DISABLED -> visible.filterNot { it.enabled }
+        }
+    }
+    val pinnedUpdates = if (filter == ModFilter.DISABLED) 0 else rows.count { it.name in updates }
+    var searching by rememberSaveable { mutableStateOf(controller.query.isNotEmpty()) }
+    val interactive = !controller.loaderBusy && !Operations.busy
+
+    // 首次加载（还没有任何数据）用骨架屏，避免一片空白让人以为没有模组。
+    val scanned = controller.scanMode.isNotBlank()
+    val authorized = scanned && !controller.scanMode.startsWith("直读")
+    val showSkeleton = controller.scanning && controller.installed.isEmpty()
+    val canGrantDirectAccess = StorageAccess.usesLegacyPermissions || !controller.loaderRootPath.contains("/Android/data/")
+    val requestStoragePermission = rememberStoragePermissionRequest(controller::refreshAccess)
+
+    // 列表上方的条目。数量会变，快滑条要靠它算出第一个模组的下标。
+    val headers = buildList<@Composable () -> Unit> {
+        add {
+            ListTopBar(
+                controller = controller,
+                searching = searching,
+                onSearching = { open ->
+                    searching = open
+                    if (!open) controller.clearQuery()
+                },
+                onPickPackage = onPickPackage,
             )
         }
-        ReadinessStep(
-            number = 1,
-            title = "授权 Shizuku 或 Root",
-            detail = authorizeDetail ?: "读写游戏里的加载器目录需要提权。",
-            done = authorized,
-            current = !authorized,
-            actionLabel = "去概览页授权",
-            onAction = onOpenOverview,
-        )
-        ReadinessStep(
-            number = 2,
-            title = "安装加载器",
-            detail = if (authorized) "在上方 CesiumLoader 栏安装内置加载器，或导入发布包。" else "授权之后才能检测和安装。",
-            done = loaderInstalled,
-            current = authorized && !loaderInstalled,
-            actionLabel = "定位到加载器",
-            onAction = onFocusLoader,
-        )
-    }
-}
-
-@Composable
-private fun ReadinessStep(
-    number: Int,
-    title: String,
-    detail: String,
-    done: Boolean,
-    current: Boolean,
-    actionLabel: String,
-    onAction: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(
-            modifier = Modifier
-                .size(26.dp)
-                .clip(CircleShape)
-                .background(
-                    when {
-                        done -> scheme.primary
-                        current -> scheme.primaryContainer
-                        else -> scheme.surfaceVariant
-                    }
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                if (done) "✓" else number.toString(),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = when {
-                    done -> scheme.onPrimary
-                    current -> scheme.onPrimaryContainer
-                    else -> scheme.onSurfaceVariant
+        if (scanned && !authorized) add {
+            Notice(
+                title = "还没有授权",
+                detail = controller.scanError ?: "读写游戏里的模组目录需要 Shizuku 或 Root。",
+                action = "去概览授权",
+                onAction = onOpenOverview,
+            )
+        } else if (authorized && controller.installedSdkVersion == null) add {
+            Notice("还没装加载器", "装好加载器，模组才会生效。", "去安装", onOpenLoader)
+        }
+        if (authorized) controller.scanError?.let { add { MessageBanner(it) } }
+        // Android 11+ 的所有文件访问权限仍受 Android/data 的目录限制。
+        if (scanned && !authorized && !controller.storageAccessGranted && canGrantDirectAccess) add {
+            Notice(
+                title = "需要「${StorageAccess.permissionLabel}」",
+                detail = "授权后可以直接读写共享存储里的加载器目录。",
+                action = "去授权",
+                onAction = requestStoragePermission,
+            )
+        }
+        controller.message?.let { text ->
+            add {
+                ToysGroup {
+                    ToysRow(text, key = "message", titleMaxLines = 4, trailing = { ToysPillButton("知道了", controller::clearMessage, tonal = false) })
+                }
+            }
+        }
+        if (controller.issues.isNotEmpty()) add { IssuesGroup(controller.issues) }
+        if (installed.isNotEmpty()) add {
+            FilterRow(filter, installed.size, updates.size, installed.count { !it.enabled }, onFilter)
+        }
+        if (showSkeleton) add { SkeletonList(count = 6) }
+        else if (rows.isEmpty()) add {
+            EmptyHint(
+                when {
+                    controller.query.isNotBlank() -> "没有匹配「${controller.query.trim()}」的模组。"
+                    installed.isNotEmpty() && filter == ModFilter.UPDATES -> "都是最新的，没有要更新的模组。"
+                    installed.isNotEmpty() -> "没有停用的模组。"
+                    authorized -> "还没有模组。去市场装一个，或点右上角的加号从文件安装。"
+                    else -> "授权后会显示已装的模组。"
                 },
             )
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = if (done || current) scheme.onSurface else scheme.onSurfaceVariant,
-            )
-            if (!done) {
-                Text(detail, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+    }
+
+    PullToRefreshBox(
+        isRefreshing = controller.scanning && controller.installed.isNotEmpty(),
+        onRefresh = onRefresh,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        /** 按住的行；松手后，刚撤销删除的那个模组会亮一会儿。 */
+        var active by remember { mutableStateOf<String?>(null) }
+        SlidingHighlightBox(
+            selectedKey = (active ?: controller.recentlyRestoredModId)?.takeIf { key -> rows.any { it.name == key } },
+            modifier = Modifier.fillMaxSize().clipToBounds().rowsPanel(listState, headers.size, rows.size),
+            highlight = { Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.rowHighlight, ToysShape.Medium)) },
+            spring = MotionSprings.Surface,
+        ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(top = 12.dp, bottom = bottomInset + 20.dp),
+            ) {
+                headers.forEachIndexed { index, header ->
+                    item(key = "header:$index", contentType = "header") {
+                        Box(Modifier.padding(horizontal = 20.dp).padding(bottom = if (index == headers.lastIndex) 14.dp else 12.dp)) { header() }
+                    }
+                }
+                items(rows, key = { "mod:${it.name}" }, contentType = { "mod" }) { entry ->
+                    val update = updates[entry.name]
+                    ModRow(
+                        entry = entry,
+                        update = update,
+                        updating = update != null && updatingId.equals(update.summary.id, ignoreCase = true),
+                        busy = entry.name in controller.busyModIds,
+                        interactive = interactive,
+                        onActive = { pressed -> if (pressed) active = entry.name else if (active == entry.name) active = null },
+                        onUpdate = { update?.let(onUpdate) },
+                        onToggle = { controller.setEnabled(entry, it) },
+                        onOpen = { controller.openConfig(entry) },
+                        modifier = Modifier
+                            .then(
+                                if (reducedMotion) Modifier else Modifier.animateItem(
+                                    fadeInSpec = listSpring(),
+                                    placementSpec = listSpring(IntOffset.VisibilityThreshold),
+                                    fadeOutSpec = listSpring(),
+                                ),
+                            )
+                            .padding(horizontal = 24.dp)
+                            .highlightAnchor(entry.name),
+                    )
+                }
             }
-            if (current) {
-                Button(onClick = onAction, modifier = Modifier.padding(top = 4.dp)) { Text(actionLabel) }
+        }
+        LaunchedEffect(controller.recentlyRestoredModId, rows) {
+            val restored = controller.recentlyRestoredModId ?: return@LaunchedEffect
+            val index = rows.indexOfFirst { it.name == restored }
+            if (index < 0 || listState.layoutInfo.visibleItemsInfo.any { it.key == "mod:$restored" }) return@LaunchedEffect
+            if (reducedMotion) listState.scrollToItem(headers.size + index)
+            else listState.animateScrollToItem(headers.size + index)
+        }
+        if (!showSkeleton && rows.isNotEmpty()) {
+            Box(Modifier.fillMaxSize().padding(bottom = bottomInset)) {
+                FastScroller(
+                    listState = listState,
+                    itemCount = rows.size,
+                    firstItemIndex = headers.size,
+                    labelForIndex = { idx -> if (idx < pinnedUpdates) "可更新" else ModListFilter.indexLabel(rows[idx], controller.sortBy) },
+                    subtitleForIndex = { idx -> rows[idx].shownName },
+                )
             }
         }
     }
 }
 
+/**
+ * 把一段懒加载的行画成一整块面板：背景在绘制阶段按可见行的位置画，滚动时不触发重组。
+ * 首行、末行滚出屏幕后，对应的圆角也跟着移出去。
+ */
 @Composable
-private fun StorageAccessCard(requestAccess: () -> Unit, refreshAccess: () -> Unit) {
-    Column(
-        modifier = Modifier
+private fun Modifier.rowsPanel(state: LazyListState, firstRow: Int, rowCount: Int): Modifier {
+    val color = MaterialTheme.colorScheme.surfaceContainerLow
+    if (rowCount == 0) return this
+    return drawBehind {
+        val layout = state.layoutInfo
+        val visible = layout.visibleItemsInfo.filter { it.index in firstRow until firstRow + rowCount }
+        val first = visible.firstOrNull() ?: return@drawBehind
+        val last = visible.last()
+        val radius = 20.dp.toPx()
+        val inset = 4.dp.toPx()
+        val origin = -layout.viewportStartOffset
+        val top = origin + first.offset - if (first.index == firstRow) inset else radius * 2
+        val bottom = origin + last.offset + last.size + if (last.index == firstRow + rowCount - 1) inset else radius * 2
+        val side = 20.dp.toPx()
+        drawRoundRect(color, Offset(side, top), Size(size.width - side * 2, bottom - top), CornerRadius(radius))
+    }
+}
+
+/** 一个模组：名称、一句说明、更新和开关。版本、作者这些在点进去之后看。 */
+@Composable
+private fun ModRow(
+    entry: ModEntry,
+    update: MarketListItem?,
+    updating: Boolean,
+    busy: Boolean,
+    interactive: Boolean,
+    onActive: (Boolean) -> Unit,
+    onUpdate: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val interactions = remember { MutableInteractionSource() }
+    val pressed by interactions.collectIsPressedAsState()
+    val focused by interactions.collectIsFocusedAsState()
+    LaunchedEffect(pressed || focused) { onActive(pressed || focused) }
+    DisposableEffect(Unit) { onDispose { onActive(false) } }
+    Row(
+        modifier = modifier
             .fillMaxWidth()
-            .clip(ToysShape.Small)
-            .background(MaterialTheme.colorScheme.errorContainer)
-            .padding(14.dp),
+            .clip(ToysShape.Medium)
+            .clickable(
+                interactionSource = interactions,
+                indication = null,
+                enabled = interactive && !busy,
+                role = Role.Button,
+                onClickLabel = "打开配置",
+                onClick = onOpen,
+            )
+            .heightIn(min = 60.dp)
+            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(
-            "需要「${StorageAccess.permissionLabel}」",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onErrorContainer,
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    entry.shownName,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                entry.platformBadge?.let { Pill(it, scheme.tertiaryContainer, scheme.onTertiaryContainer) }
+            }
+            // 说明会随状态变：正在启停、有更新、平时的一句话介绍（demo-10）。
+            RollingReel(
+                targetState = when {
+                    busy -> if (entry.enabled) "正在启用…" else "正在停用…"
+                    updating -> "正在更新…"
+                    update != null -> "可更新到 ${marketVersion(update.summary.latestVersion)}"
+                    else -> entry.description.ifBlank { entry.author.ifBlank { entry.name } }
+                },
+                label = "mod-row-detail",
+            ) { text ->
+                Text(
+                    text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (update != null && !busy) scheme.primary else scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (update != null) ToysPillButton("更新", onUpdate, enabled = interactive && !busy)
+        Switch(
+            checked = entry.enabled,
+            onCheckedChange = onToggle,
+            enabled = interactive,
+            modifier = Modifier.semantics { contentDescription = "启用 ${entry.shownName}" },
         )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "授权后可直接读写共享存储中的加载器目录。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onErrorContainer,
-        )
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = requestAccess) { Text("去授权") }
-            OutlinedButton(onClick = refreshAccess) { Text("已授权，重新检测") }
+    }
+}
+
+@Composable
+private fun ListTopBar(
+    controller: ModsController,
+    searching: Boolean,
+    onSearching: (Boolean) -> Unit,
+    onPickPackage: () -> Unit,
+) {
+    var sorting by remember { mutableStateOf(false) }
+    Column {
+        ToysTopBar("模组") {
+            ToysIconButton(if (searching) R.drawable.ic_close else R.drawable.ic_search, if (searching) "关闭搜索" else "搜索", { onSearching(!searching) })
+            Box {
+                ToysIconButton(R.drawable.ic_sort, "排序", { sorting = true })
+                ToysMenu(
+                    open = sorting,
+                    onDismiss = { sorting = false },
+                    alignEnd = true,
+                    items = ModSort.entries.map { sort ->
+                        val current = controller.sortBy == sort
+                        ToysMenuItem(
+                            label = "按${sort.label}",
+                            selected = current,
+                            note = if (current) (if (controller.sortAscending) "升序" else "降序") else null,
+                            onClick = { controller.selectSort(sort) },
+                        )
+                    },
+                )
+            }
+            ToysIconButton(R.drawable.ic_add, "从文件安装模组包", onPickPackage, Modifier.offset(x = 12.dp))
+        }
+        MotionExpandable(searching) { SearchField(controller) }
+    }
+}
+
+@Composable
+private fun SearchField(controller: ModsController) {
+    val focusManager = LocalFocusManager.current
+    val focus = remember { FocusRequester() }
+    // 刚点开搜索时直接弹键盘；带着旧关键词回到这一页时不抢焦点。
+    LaunchedEffect(Unit) { if (controller.query.isEmpty()) focus.requestFocus() }
+    OutlinedTextField(
+        value = controller.query,
+        onValueChange = controller::updateQuery,
+        singleLine = true,
+        shape = ToysShape.Medium,
+        placeholder = { Text("名称、ID、作者或说明") },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).focusRequester(focus),
+    )
+}
+
+@Composable
+private fun FilterRow(filter: ModFilter, total: Int, updates: Int, disabled: Int, onFilter: (ModFilter) -> Unit) {
+    SlidingPillSegmentedRow(
+        options = ModFilter.entries,
+        selected = filter,
+        onSelect = onFilter,
+        modifier = Modifier.fillMaxWidth(),
+    ) { option, _ ->
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(option.label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            RollingNumber(
+                when (option) {
+                    ModFilter.ALL -> total
+                    ModFilter.UPDATES -> updates
+                    ModFilter.DISABLED -> disabled
+                }.toLong(),
+                style = MaterialTheme.typography.labelLarge,
+                color = LocalContentColor.current,
+            )
+        }
+    }
+}
+
+/** 还差哪一步：一句话和一个去处理的按钮。 */
+@Composable
+private fun Notice(title: String, detail: String, action: String, onAction: () -> Unit) {
+    ToysGroup {
+        ToysRow(title, subtitle = detail, subtitleMaxLines = 4, trailing = { ToysPillButton(action, onAction) })
+    }
+}
+
+/** 扫描发现的问题，默认收起，点开看每一条。 */
+@Composable
+private fun IssuesGroup(issues: List<ModIssue>) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    ToysGroup {
+        ToysExpandableRow("发现 ${issues.size} 个问题", open, { open = it }, key = "issues") {
+            Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                issues.forEach { issue ->
+                    val color = when (issue.level) {
+                        ModIssue.Level.ERROR -> MaterialTheme.colorScheme.error
+                        ModIssue.Level.WARNING -> MaterialTheme.colorScheme.tertiary
+                        ModIssue.Level.INFO -> MaterialTheme.colorScheme.onSurface
+                    }
+                    Column {
+                        Text(issue.modName, style = MaterialTheme.typography.labelLarge, color = color)
+                        Text(issue.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
         }
     }
 }
@@ -737,395 +625,11 @@ private fun StorageAccessCard(requestAccess: () -> Unit, refreshAccess: () -> Un
 private fun EmptyHint(text: String) {
     Text(
         text,
-        style = MaterialTheme.typography.bodySmall,
+        style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(ToysShape.Small)
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-            .padding(12.dp),
+        modifier = Modifier.fillMaxWidth().toysPanel().padding(16.dp),
     )
 }
-
-@Composable
-private fun IssueCard(issue: ModIssue) {
-    val scheme = MaterialTheme.colorScheme
-    val (container, content) = when (issue.level) {
-        ModIssue.Level.ERROR -> scheme.errorContainer to scheme.onErrorContainer
-        ModIssue.Level.WARNING -> scheme.tertiaryContainer to scheme.onTertiaryContainer
-        ModIssue.Level.INFO -> scheme.surfaceVariant to scheme.onSurfaceVariant
-    }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(ToysShape.Small)
-            .background(container)
-            .padding(12.dp),
-    ) {
-        Text(issue.modName, style = MaterialTheme.typography.labelLarge, color = content)
-        Spacer(Modifier.height(2.dp))
-        Text(issue.message, style = MaterialTheme.typography.bodySmall, color = content)
-    }
-}
-
-@Composable
-private fun InstalledModCard(
-    entry: ModEntry,
-    update: MarketListItem?,
-    onOpenUpdate: (String) -> Unit,
-    busy: Boolean,
-    interactive: Boolean,
-    restoredHighlight: Boolean,
-    reducedMotion: Boolean,
-    onToggle: (Boolean) -> Unit,
-    onConfig: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val interactions = remember { MutableInteractionSource() }
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            restoredHighlight -> scheme.primary
-            update != null -> scheme.primary.copy(alpha = 0.42f)
-            else -> Color.Transparent
-        },
-        animationSpec = if (reducedMotion) snap() else tween(ToysMotion.Enter),
-        label = "mod-card-border",
-    )
-    // 开关是先就地翻过去再搬目录的，忙碌时 entry.enabled 已经是目标状态。
-    val runState = when {
-        busy && entry.enabled -> ModRunState.Enabling
-        busy -> ModRunState.Disabling
-        entry.enabled -> ModRunState.Enabled
-        else -> ModRunState.Disabled
-    }
-
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(ToysShape.Medium)
-            .toysPressFeedback(interactions)
-            .clickable(
-                interactionSource = interactions,
-                indication = androidx.compose.foundation.LocalIndication.current,
-                enabled = interactive && !busy,
-                onClick = onConfig,
-            ),
-        shape = ToysShape.Medium,
-        color = scheme.surfaceContainerLow,
-        border = BorderStroke(if (restoredHighlight) 1.5.dp else 1.dp, borderColor),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            // 顶栏：模组主标题与副信息 + 启用开关
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = entry.shownName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = buildString {
-                            append(entry.id.ifBlank { entry.name })
-                            if (entry.author.isNotBlank()) append(" · ").append(entry.author)
-                            append(" · ").append(Formats.bytes(entry.sizeBytes))
-                            if (entry.modifiedEpochMs > 0L) append(" · ").append(Formats.dateTime(entry.modifiedEpochMs))
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                // 忙碌转圈挪进了下面的状态徽章里，开关旁边不再单独放一个。
-                Switch(
-                    checked = entry.enabled,
-                    onCheckedChange = onToggle,
-                    enabled = interactive,
-                )
-            }
-
-            // 标签栏：版本、状态（启用/停用）、平台（仅 Android / 仅 Windows）、要求 SDK
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Pill(
-                    text = "v${marketVersion(entry.version).ifBlank { "?" }}",
-                    container = scheme.secondaryContainer.copy(alpha = 0.8f),
-                    content = scheme.onSecondaryContainer,
-                )
-                if (update != null) {
-                Surface(
-                    onClick = { onOpenUpdate(update.summary.id) },
-                    enabled = interactive && !busy,
-                    shape = ToysShape.Small,
-                    color = scheme.primaryContainer,
-                    contentColor = scheme.onPrimaryContainer,
-                ) {
-                    Text(
-                        "↑ 可更新至 v${marketVersion(update.summary.latestVersion)}",
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-            }
-            ModStateBadge(state = runState, reducedMotion = reducedMotion)
-                entry.platformBadge?.let { badge ->
-                    Pill(
-                        text = badge,
-                        container = scheme.tertiaryContainer.copy(alpha = 0.8f),
-                        content = scheme.onTertiaryContainer,
-                    )
-                }
-                if (entry.sdkVersion.isNotBlank()) {
-                    Pill(
-                        text = "SDK ${entry.sdkVersion}",
-                        container = scheme.surfaceVariant.copy(alpha = 0.7f),
-                        content = scheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            // 停用后补一句后果；重新启用时折叠收起（照 demo-10 暂停后控件折叠）。
-            AnimatedVisibility(
-                visible = runState == ModRunState.Disabled,
-                enter = if (reducedMotion) EnterTransition.None
-                else expandVertically(badgeSpring(), expandFrom = Alignment.Top) + fadeIn(badgeSpring()),
-                exit = if (reducedMotion) ExitTransition.None
-                else shrinkVertically(badgeSpring(), shrinkTowards = Alignment.Top) + fadeOut(badgeSpring()),
-            ) {
-                Text(
-                    text = "游戏启动时不会加载这个模组，文件和配置都还在。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = scheme.onSurfaceVariant,
-                )
-            }
-
-            // 说明文案（若有）
-            if (entry.description.isNotBlank()) {
-                Text(
-                    text = entry.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurface.copy(alpha = 0.85f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(ToysShape.Small)
-                        .background(scheme.surfaceVariant.copy(alpha = 0.35f))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                )
-            }
-
-            // 底部辅助信息与操作区
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                if (entry.dependencies.isNotEmpty()) {
-                    Text(
-                        text = "依赖：" + entry.dependencies.joinToString("、") {
-                            if (it.minVersion.isBlank()) it.id else "${it.id} ≥ ${it.minVersion}"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                } else {
-                    Spacer(Modifier.weight(1f))
-                }
-
-                Spacer(Modifier.width(8.dp))
-
-                OutlinedButton(
-                    enabled = interactive && !busy,
-                    onClick = onConfig,
-                    shape = ToysShape.Small,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_nav_settings),
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = scheme.primary,
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "配置",
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ModsSearchAndSortBar(
-    query: String,
-    sortBy: ModSort,
-    sortAscending: Boolean,
-    onQueryChange: (String) -> Unit,
-    onClearQuery: () -> Unit,
-    onSelectSort: (ModSort) -> Unit,
-) {
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            singleLine = true,
-            shape = ToysShape.Small,
-            placeholder = { Text("搜索模组名称、ID、作者或说明") },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = {
-                focusManager.clearFocus()
-                keyboardController?.hide()
-            }),
-            trailingIcon = if (query.isNotEmpty()) {
-                {
-                    TextButton(onClick = onClearQuery) {
-                        Text("清除")
-                    }
-                }
-            } else {
-                null
-            },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ModSort.entries.forEach { sort ->
-                val selected = sortBy == sort
-                FilterChip(
-                    selected = selected,
-                    onClick = { onSelectSort(sort) },
-                    label = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(sort.label, maxLines = 1)
-                            if (selected) {
-                                RollingReel(
-                                    targetState = sortAscending,
-                                    direction = { _, asc -> if (asc) 1 else -1 },
-                                    contentAlignment = Alignment.Center,
-                                    label = "mods-sort-arrow",
-                                ) { asc ->
-                                    Text(if (asc) " ↑" else " ↓", maxLines = 1)
-                                }
-                            }
-                        }
-                    },
-                )
-            }
-        }
-    }
-}
-
-// ============================== 动效：列表离场 / 回弹（demo-04） ==============================
 
 /** demo-04 的 spring(360, 30)。 */
 private fun <T> listSpring(visibilityThreshold: T? = null) = MotionSprings.Spec360x30.spec(visibilityThreshold)
-
-// ============================== 动效：态变状态徽章（demo-10） ==============================
-
-/** 卡片上的运行状态：启用 / 停用，以及正在搬目录的两个过渡态。 */
-private enum class ModRunState(val label: String) {
-    Enabled("已启用"),
-    Disabled("已停用"),
-    Enabling("启用中…"),
-    Disabling("停用中…"),
-}
-
-/** demo-10 的 spring(380, 32)。 */
-private fun <T> badgeSpring(visibilityThreshold: T? = null) = MotionSprings.Spec380x32.spec(visibilityThreshold)
-
-/**
- * 态变状态徽章：胶囊底色弹簧过渡，文字上下交叉滚动（启用往上翻、停用往下翻），宽度跟着文字伸缩；
- * 忙碌时胶囊里带一个小转圈。减少动态效果时只换颜色和文字，不滚动。
- */
-@Composable
-private fun ModStateBadge(state: ModRunState, reducedMotion: Boolean) {
-    val scheme = MaterialTheme.colorScheme
-    val (container, content) = when (state) {
-        ModRunState.Enabled -> scheme.primaryContainer.copy(alpha = 0.6f) to scheme.onPrimaryContainer
-        ModRunState.Disabled -> scheme.surfaceVariant to scheme.onSurfaceVariant
-        ModRunState.Enabling, ModRunState.Disabling -> scheme.tertiaryContainer.copy(alpha = 0.8f) to scheme.onTertiaryContainer
-    }
-    val containerColor by animateColorAsState(container, badgeSpring(), label = "mod-badge-container")
-    val contentColor by animateColorAsState(content, badgeSpring(), label = "mod-badge-content")
-
-    AnimatedContent(
-        targetState = state,
-        transitionSpec = {
-            if (reducedMotion) {
-                EnterTransition.None togetherWith ExitTransition.None
-            } else {
-                // 往「更启用」的方向走时新文字从下面升上来，反之从上面落下。
-                val up = targetState == ModRunState.Enabled || targetState == ModRunState.Enabling
-                val enter = fadeIn(badgeSpring()) +
-                    slideInVertically(badgeSpring(IntOffset.VisibilityThreshold)) { if (up) it else -it }
-                val exit = fadeOut(badgeSpring()) +
-                    slideOutVertically(badgeSpring(IntOffset.VisibilityThreshold)) { if (up) -it else it }
-                (enter togetherWith exit).using(
-                    SizeTransform(clip = true) { _, _ -> badgeSpring(IntSize.VisibilityThreshold) }
-                )
-            }
-        },
-        contentAlignment = Alignment.CenterStart,
-        label = "mod-badge",
-        modifier = Modifier
-            .clip(ToysShape.Full)
-            .background(containerColor),
-    ) { shown ->
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            if (shown == ModRunState.Enabling || shown == ModRunState.Disabling) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(10.dp),
-                    strokeWidth = 1.5.dp,
-                    color = contentColor,
-                    trackColor = Color.Transparent,
-                )
-            }
-            Text(
-                text = shown.label,
-                style = MaterialTheme.typography.labelSmall,
-                color = contentColor,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-/** 准备清单两步都完成后，带着满环对勾再停留多久才收起。 */
-private const val READINESS_LINGER_MS = 1_200L

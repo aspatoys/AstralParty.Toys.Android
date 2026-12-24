@@ -1,13 +1,13 @@
 package com.hiynet.aspatoys.ui
 
-import com.hiynet.aspatoys.ui.loader.OverviewScreen
+import androidx.compose.ui.test.assertIsNotEnabled
+import com.hiynet.aspatoys.ui.loader.LoaderPage
 import org.junit.Assert.assertEquals
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.CountDownLatch
 import com.hiynet.aspatoys.ui.components.OperationHost
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.mods.ModsController
-import com.hiynet.aspatoys.ui.loader.CesiumLoaderSection
 import com.hiynet.aspatoys.installer.LoaderInstaller
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
@@ -70,23 +70,24 @@ class MotionRegressionTest {
     }
 
     @Test
-    fun overviewOpensFolderPickerWithoutChangingTheTarget() {
+    fun loaderPageAsksBeforeUninstallingAndKeepsTheTarget() {
+        lateinit var mods: ModsController
         compose.setContent {
             val app = LocalContext.current.applicationContext
             val scope = rememberCoroutineScope()
             val container = remember {
                 AppContainer(app, workspace = AppSettings.Workspace("com.example.motiontest", app.cacheDir.absolutePath))
             }
-            val mods = remember { ModsController(container, scope, app) }
+            mods = remember { ModsController(container, scope, app) }
             AstralPartyToysTheme(dynamicColor = false) {
-                OverviewScreen(mods, container.settings, onModeChanged = {}, onOpenSettings = {})
+                LoaderPage(mods, container.settings, onBack = {}, onAuthorize = {}, onOpenSettings = {})
             }
         }
-        compose.onNodeWithText("已装应用").assertIsDisplayed()
-        compose.onNodeWithText("包体目录 · 点击选择包体文件夹").performClick()
-        compose.onNodeWithText("选择包体文件夹").assertIsDisplayed()
-        compose.onNodeWithText("取消").performClick()
-        compose.onNodeWithText("已装应用").assertIsDisplayed()
+        compose.onNodeWithText("技术详情").performScrollTo().performClick()
+        compose.onNodeWithText("加载器目录").performScrollTo().assertIsDisplayed()
+        // 没有授权时，修复和卸载都不能点。
+        compose.onNodeWithText("强制卸载加载器").performScrollTo().assertIsNotEnabled()
+        compose.runOnIdle { assertEquals("com.example.motiontest", mods.gamePackage) }
     }
 
     @Test
@@ -103,13 +104,11 @@ class MotionRegressionTest {
             }
             AstralPartyToysTheme(darkTheme = true, dynamicColor = false) {
                 Box(Modifier.fillMaxSize()) {
-                    if (mounted.value) CesiumLoaderSection(mods)
+                    if (mounted.value) LoaderPage(mods, remember { AppSettings(app) }, onBack = {}, onAuthorize = {}, onOpenSettings = {})
                     OperationHost(pillBottomPadding = 16.dp)
                 }
             }
         }
-        compose.onNodeWithText("更多操作与悬浮窗").performClick()
-        compose.onNodeWithText("收起").performClick()
         try {
             compose.runOnIdle {
                 mods.runLoader("测试任务") {
@@ -130,7 +129,7 @@ class MotionRegressionTest {
             compose.onNodeWithText("完成").performClick()
             compose.waitForIdle()
             compose.runOnIdle { assertEquals(null, Operations.current) }
-            compose.onNodeWithText("更多操作与悬浮窗").assertIsDisplayed()
+            compose.onNodeWithText("启用加载器").assertIsDisplayed()
         } finally {
             gate.countDown()
             compose.runOnUiThread { Operations.dismiss() }

@@ -76,7 +76,7 @@ class Updates private constructor(context: Context) {
     var ready by mutableStateOf(false); private set
     var loaderRelease by mutableStateOf<UpdateRelease?>(null); private set
     var loaderBusy by mutableStateOf(false); private set
-    var loaderStatus by mutableStateOf("尚未检查 GitHub 加载器更新"); private set
+    var loaderStatus by mutableStateOf("还没检查更新"); private set
     var installedLoader by mutableStateOf(""); private set
     fun foreground(active: Boolean) {
         foreground = active
@@ -283,9 +283,9 @@ class Updates private constructor(context: Context) {
                     if (result.skippedLocalMods.isNotEmpty())
                         append(" 以下模组在启用和停用目录中同时存在，已保留本地文件并跳过更新：${result.skippedLocalMods.joinToString("、")}。")
                     if (overlayOutcome.overlayDisabled)
-                        append(" 注意：悬浮窗模组当前处于停用状态，如需显示请在「模组」页重新启用。")
+                        append(" 注意：悬浮窗模组当前处于停用状态，如需显示请到「概览 → 加载器」重新打开。")
                     if (hasLegacyBootstrap)
-                        append(" 检测到旧版引导残留，如重启后未生效请在「模组」页点一次「安装内置加载器」更新游戏缓存入口。")
+                        append(" 检测到旧版引导残留，如重启后未生效请到「概览 → 加载器」点一次「安装内置加载器」更新游戏缓存入口。")
                 }
                 listener?.finished(true, loaderStatus)
                 refreshInstalled(); onUpdated()
@@ -340,9 +340,9 @@ class Updates private constructor(context: Context) {
                     if (result.skippedLocalMods.isNotEmpty())
                         append(" 以下模组在启用和停用目录中同时存在，已保留本地文件并跳过更新：${result.skippedLocalMods.joinToString("、")}。")
                     if (overlayOutcome.overlayDisabled)
-                        append(" 注意：悬浮窗模组当前处于停用状态，如需显示请在「模组」页重新启用。")
+                        append(" 注意：悬浮窗模组当前处于停用状态，如需显示请到「概览 → 加载器」重新打开。")
                     if (hasLegacyBootstrap)
-                        append(" 检测到旧版引导残留，如重启后未生效请在「模组」页点一次「安装内置加载器」更新游戏缓存入口。")
+                        append(" 检测到旧版引导残留，如重启后未生效请到「概览 → 加载器」点一次「安装内置加载器」更新游戏缓存入口。")
                 }
                 listener?.finished(true, loaderStatus)
                 refreshInstalled(); onUpdated()

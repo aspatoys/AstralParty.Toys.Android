@@ -154,7 +154,7 @@ fun ContentPatcherScreen(
                 MessageBanner(problem)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onOpenLoader) { Text("前往模组页") }
+                    Button(onClick = onOpenLoader) { Text("去加载器页") }
                     OutlinedButton(onClick = { controller.refresh() }) { Text("重试") }
                 }
             }
@@ -180,12 +180,12 @@ fun ContentPatcherScreen(
                         )
                     }
                     Text(
-                        "贴图、动态卡面 (.usm)、音效与视频替换依赖加载器资源钩子。请前往「模组」页点击「安装内置加载器」原地补织钩子。",
+                        "贴图、动态卡面 (.usm)、音效与视频替换依赖加载器资源钩子。到加载器页点「安装内置加载器」就能补上。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Button(onClick = onOpenLoader, enabled = !controller.busy) {
-                        Text("前往模组页补织钩子")
+                        Text("去加载器页")
                     }
                 }
             }
@@ -193,9 +193,9 @@ fun ContentPatcherScreen(
 
         if (!controller.settings.mod.installed) {
             item {
-                MessageBanner("当前游戏目录尚未部署 ContentPatcherMod（需要 CesiumLoader 4.1.15+）。请前往模组页更新或重新安装内置加载器。")
+                MessageBanner("当前游戏目录尚未部署 ContentPatcherMod（需要 CesiumLoader 4.1.15+）。到加载器页更新，或重新安装内置加载器。")
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = onOpenLoader) { Text("前往模组页更新") }
+                Button(onClick = onOpenLoader) { Text("去加载器页") }
             }
         }
 

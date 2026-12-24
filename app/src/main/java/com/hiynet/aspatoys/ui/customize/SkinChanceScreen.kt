@@ -85,8 +85,8 @@ private fun SkinList(controller: SkinChanceController, onOpenMarketMod: (String)
         controller.problem?.let { item { CustomizePanel { HintText(it) } } }
         if (state != null && !state.loaderInstalled && mod?.installed != true) item {
             CustomizePanel {
-                PanelTitle("还没有安装加载器", "战损立绘靠加载器里的模组实现，要先在「模组」页安装 CesiumLoader。")
-                Button(onClick = onOpenLoader) { Text("前往模组页") }
+                PanelTitle("还没有安装加载器", "战损立绘靠加载器里的模组实现，要先装好加载器。")
+                Button(onClick = onOpenLoader) { Text("去加载器页") }
             }
         } else if (state != null && mod?.installed != true) item {
             CustomizePanel {
