@@ -48,6 +48,7 @@ enum class SettingsSection(val title: String, val iconRes: Int) {
     BACKGROUND("应用背景", R.drawable.ic_settings_wallpaper),
     OVERLAY("游戏内悬浮窗", R.drawable.ic_nav_mods),
     UPDATES("软件更新", R.drawable.ic_settings_info),
+    SOURCES("下载源", R.drawable.ic_settings_source),
     MARKET("市场", R.drawable.ic_nav_market),
     STORAGE("目录与存储", R.drawable.ic_settings_storage),
     ABOUT("关于", R.drawable.ic_settings_info),
@@ -95,6 +96,7 @@ fun SettingsScreen(
             SettingsSection.BACKGROUND -> BackgroundSettings(settings, bottomInset, back)
             SettingsSection.OVERLAY -> OverlaySettings(settings, bottomInset, back)
             SettingsSection.UPDATES -> UpdateSettings(bottomInset, back)
+            SettingsSection.SOURCES -> DownloadSourceSettings(bottomInset, back)
             SettingsSection.MARKET -> MarketSettings(settings, bottomInset, onChanged, onAcceptConsent, back)
             SettingsSection.STORAGE -> StorageSettings(settings, storageGranted, bottomInset, onChanged, back)
             SettingsSection.ABOUT -> AboutSettings(settings, bottomInset, back)
@@ -151,6 +153,7 @@ private fun SettingsDirectory(
         ToysGroup(restingKey = last) {
             val newer = updates.appRelease?.version?.takeIf { GitHubUpdates.newer(it, BuildConfig.VERSION_NAME) }
             Entry(SettingsSection.UPDATES, if (newer != null) "可更新到 $newer" else BuildConfig.VERSION_NAME)
+            Entry(SettingsSection.SOURCES, updates.sourceLabel)
             Entry(SettingsSection.MARKET, if (settings.marketConsentGranted) null else "未同意声明")
             ToysMenuRow(
                 title = "内容语言",

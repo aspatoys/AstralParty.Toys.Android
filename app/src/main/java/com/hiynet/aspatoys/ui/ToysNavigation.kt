@@ -28,6 +28,9 @@ internal data class ToysNavigation(
         if (destination == Destination.LOADER) this
         else copy(destination = Destination.LOADER, loaderOrigin = destination)
 
+    /** 下载源只从加载器页进来，返回也只回那里，所以不用另记来处。 */
+    fun openSources(): ToysNavigation = copy(destination = Destination.SOURCES)
+
     fun openMarketDetail(modId: String): ToysNavigation =
         if (destination == Destination.MARKET) ToysNavigation(Destination.MARKET)
         else copy(destination = Destination.MARKET, detailOrigin = destination, detailModId = modId)
@@ -42,6 +45,7 @@ internal data class ToysNavigation(
 
     /** 页面返回按钮与系统返回；没有来处就回概览。 */
     fun back(): ToysNavigation = when {
+        destination == Destination.SOURCES -> leaveSources()
         destination == Destination.LOADER && loaderOrigin != null -> leaveLoader(loaderOrigin)
         destination == Destination.ACCOUNT && accountOrigin != null -> ToysNavigation(accountOrigin)
         destination == Destination.MARKET && detailOrigin != null -> leaveDetail(detailOrigin)
@@ -49,15 +53,18 @@ internal data class ToysNavigation(
     }
 
     /** 回来时还要用到的页面，它们的子页和滚动位置需要留着。 */
-    val origins: Set<Destination> get() = setOfNotNull(accountOrigin, detailOrigin, loaderOrigin)
+    val origins: Set<Destination> get() = setOfNotNull(accountOrigin, detailOrigin, loaderOrigin, Destination.LOADER.takeIf { destination == Destination.SOURCES })
 
     /** 底栏该高亮哪一项：不在底栏里的页面算在来处名下，没有来处就算概览。 */
     val tab: Destination
         get() = when (destination) {
+            Destination.SOURCES -> leaveSources().tab
             Destination.LOADER -> loaderOrigin?.let { leaveLoader(it).tab } ?: Destination.OVERVIEW
             Destination.ACCOUNT -> accountOrigin ?: Destination.OVERVIEW
             else -> destination
         }
+
+    private fun leaveSources() = copy(destination = Destination.LOADER)
 
     private fun leaveLoader(origin: Destination) = copy(destination = origin, loaderOrigin = null)
 

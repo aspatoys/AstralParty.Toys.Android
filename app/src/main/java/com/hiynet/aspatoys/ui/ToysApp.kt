@@ -93,6 +93,7 @@ import com.hiynet.aspatoys.ui.motion.SlidingHighlightBox
 import com.hiynet.aspatoys.ui.motion.SlidingHighlightDefaults
 import com.hiynet.aspatoys.ui.motion.motionSpec
 import com.hiynet.aspatoys.ui.motion.toysShuttle
+import com.hiynet.aspatoys.ui.settings.DownloadSourceSettings
 import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.dock
 import kotlinx.coroutines.Dispatchers
@@ -158,10 +159,18 @@ enum class Destination(val label: String, val icon: Int) {
 
     /** 从概览（或提示去装加载器的页面）进入，不在底栏和侧栏里。 */
     LOADER("加载器", R.drawable.ic_customize_patcher),
+
+    /** 从加载器页进入；设置里也有同样的一页。 */
+    SOURCES("下载源", R.drawable.ic_settings_source),
 }
 
-/** 从别的页面进入、按返回会回去的页面。 */
-private val Destination.isSubPage: Boolean get() = this == Destination.LOADER || this == Destination.ACCOUNT
+/** 从别的页面进入、按返回会回去的页面，数字是隔了几层。 */
+private val Destination.depth: Int
+    get() = when (this) {
+        Destination.LOADER, Destination.ACCOUNT -> 1
+        Destination.SOURCES -> 2
+        else -> 0
+    }
 
 private val DockDestinations = listOf(
     Destination.OVERVIEW,
@@ -293,6 +302,7 @@ private fun WorkspaceApp(
     val goBack: () -> Unit = { navigate { it.back() } }
     val openAccount: () -> Unit = { navigate { it.openAccount() } }
     val openLoader: () -> Unit = { navigate { it.openLoader() } }
+    val openSources: () -> Unit = { navigate { it.openSources() } }
     // 先打开详情再记来处：打开详情本身会被当成「在市场里导航」，把旧的来处清掉。
     val openMarketMod: (String) -> Unit = { modId ->
         market.openDetail(modId)
@@ -388,10 +398,10 @@ private fun WorkspaceApp(
                             containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
                         ) {
                             Spacer(Modifier.height(12.dp))
-                            Destination.entries.filter { it != Destination.LOADER }.forEach { item ->
+                            Destination.entries.filter { it != Destination.LOADER && it != Destination.SOURCES }.forEach { item ->
                                 val interactions = remember { MutableInteractionSource() }
                                 NavigationRailItem(
-                                    selected = item == if (destination == Destination.LOADER) navigation.tab else destination,
+                                    selected = item == if (destination == Destination.ACCOUNT) destination else navigation.tab,
                                     onClick = { select(item) },
                                     icon = {
                                         Icon(
@@ -441,6 +451,7 @@ private fun WorkspaceApp(
                             onOpenOverview = { select(Destination.OVERVIEW) },
                             onOpenMods = { select(Destination.MODS) },
                             onOpenLoader = openLoader,
+                            onOpenSources = openSources,
                             onOpenAccount = openAccount,
                             onBack = goBack,
                             pages = pages,
@@ -474,6 +485,7 @@ private fun WorkspaceApp(
                         onOpenOverview = { select(Destination.OVERVIEW) },
                         onOpenMods = { select(Destination.MODS) },
                         onOpenLoader = openLoader,
+                        onOpenSources = openSources,
                         onOpenAccount = openAccount,
                         onBack = goBack,
                         pages = pages,
@@ -577,6 +589,7 @@ private fun DestinationContent(
     onOpenOverview: () -> Unit = {},
     onOpenMods: () -> Unit = {},
     onOpenLoader: () -> Unit = {},
+    onOpenSources: () -> Unit = {},
     onOpenAccount: () -> Unit = {},
     onBack: () -> Unit = {},
     onOpenMarketMod: (String) -> Unit = {},
@@ -589,8 +602,8 @@ private fun DestinationContent(
         AnimatedContent(
             targetState = navigation.destination,
             transitionSpec = {
-                if (targetState.isSubPage != initialState.isSubPage) {
-                    toysShuttle(forward = targetState.isSubPage, reduced = reducedMotion)
+                if (targetState.depth != initialState.depth) {
+                    toysShuttle(forward = targetState.depth > initialState.depth, reduced = reducedMotion)
                 } else if (reducedMotion) {
                     fadeIn(snap()) togetherWith fadeOut(snap())
                 } else {
@@ -636,7 +649,10 @@ private fun DestinationContent(
                         onBack = onBack,
                         onAuthorize = onOpenOverview,
                         onOpenSettings = onOpenSettings,
+                        onChangeSource = onOpenSources,
                     )
+
+                    Destination.SOURCES -> DownloadSourceSettings(bottomInset, onBack)
 
                     Destination.MODS -> ModsScreen(
                         controller = mods,

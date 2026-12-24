@@ -80,7 +80,7 @@ class MotionRegressionTest {
             }
             mods = remember { ModsController(container, scope, app) }
             AstralPartyToysTheme(dynamicColor = false) {
-                LoaderPage(mods, container.settings, onBack = {}, onAuthorize = {}, onOpenSettings = {})
+                LoaderPage(mods, container.settings, onBack = {}, onAuthorize = {}, onOpenSettings = {}, onChangeSource = {})
             }
         }
         compose.onNodeWithText("技术详情").performScrollTo().performClick()
@@ -104,7 +104,7 @@ class MotionRegressionTest {
             }
             AstralPartyToysTheme(darkTheme = true, dynamicColor = false) {
                 Box(Modifier.fillMaxSize()) {
-                    if (mounted.value) LoaderPage(mods, remember { AppSettings(app) }, onBack = {}, onAuthorize = {}, onOpenSettings = {})
+                    if (mounted.value) LoaderPage(mods, remember { AppSettings(app) }, onBack = {}, onAuthorize = {}, onOpenSettings = {}, onChangeSource = {})
                     OperationHost(pillBottomPadding = 16.dp)
                 }
             }

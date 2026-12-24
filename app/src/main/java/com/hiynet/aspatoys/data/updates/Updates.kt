@@ -65,8 +65,14 @@ class Updates private constructor(context: Context) {
         when (key) { "autoCheck" -> autoCheck = value; "autoDownload" -> autoDownload = value; "autoInstall" -> autoInstall = value }
         prefs.edit().putBoolean(key, value).apply()
     }
+    /** 当前下载源的名字；自定义镜像显示它的地址。 */
+    val sourceLabel: String
+        get() = DownloadSource.of(mirrorType).let { if (it == DownloadSource.CUSTOM) customMirror.removePrefix("https://").trimEnd('/') else it.label }
+    /** 各下载源的延迟和速度检测。 */
+    val sources = SourceChecker(scope, SourceProbe(BuildConfig.VERSION_NAME))
     fun mirror(type: String, custom: String) {
         GitHubUpdates.mirrorUrl(GitHubUpdates.LOADER_API, type, custom)
+        if (custom.trim() != customMirror) sources.customChanged()
         mirrorType = type; customMirror = custom.trim()
         prefs.edit().putString("mirror", type).putString("customMirror", customMirror).apply()
     }
@@ -122,6 +128,7 @@ class Updates private constructor(context: Context) {
     }
     private suspend fun downloadAppNow(release: UpdateRelease, cancel: HttpCancellation, listener: UpdateProgressListener? = null) {
         ready = false
+        sources.cancel() // 不和真正的下载抢带宽
         withContext(Dispatchers.IO) {
             listener?.step("正在下载 ${release.version}…")
             github.download(release, apkFile, cancel) { count, total ->
@@ -251,6 +258,7 @@ class Updates private constructor(context: Context) {
         if (loaderBusy) return false
         val publisher = publisher() // Capture once; settings changes never redirect a running update.
         loaderBusy = true; val cancel = HttpCancellation(); loaderCancel = cancel
+        sources.cancel()
         fun step(text: String) { loaderStatus = text; listener?.step(text) }
         scope.launch {
             val stage = File(app.cacheDir, "updates/loader-stage-${java.util.UUID.randomUUID()}")

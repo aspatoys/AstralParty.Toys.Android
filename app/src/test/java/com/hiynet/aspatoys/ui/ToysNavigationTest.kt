@@ -3,10 +3,12 @@ package com.hiynet.aspatoys.ui
 import androidx.compose.runtime.saveable.SaverScope
 import com.hiynet.aspatoys.ui.Destination.ACCOUNT
 import com.hiynet.aspatoys.ui.Destination.CUSTOMIZE
+import com.hiynet.aspatoys.ui.Destination.LOADER
 import com.hiynet.aspatoys.ui.Destination.MARKET
 import com.hiynet.aspatoys.ui.Destination.MODS
 import com.hiynet.aspatoys.ui.Destination.OVERVIEW
 import com.hiynet.aspatoys.ui.Destination.SETTINGS
+import com.hiynet.aspatoys.ui.Destination.SOURCES
 import com.hiynet.aspatoys.ui.market.MarketNavigation.BROWSED
 import com.hiynet.aspatoys.ui.market.MarketNavigation.DETAIL_CLOSED
 import org.junit.Assert.assertEquals
@@ -93,6 +95,17 @@ class ToysNavigationTest {
     }
 
     @Test
+    fun downloadSourcesReturnToTheLoaderAndThenToItsOrigin() {
+        val loader = at(SETTINGS).openAccount().openLoader()
+        val sources = loader.openSources()
+        assertEquals(SOURCES, sources.destination)
+        assertEquals("加载器页的滚动位置要留着", setOf(ACCOUNT, SETTINGS, LOADER), sources.origins)
+        assertEquals(SETTINGS, sources.tab)
+        assertEquals(loader, sources.back())
+        assertEquals(at(OVERVIEW), at(OVERVIEW).openLoader().openSources().back().back())
+    }
+
+    @Test
     fun dockHighlightsTheTabASubPageBelongsTo() {
         assertEquals(OVERVIEW, at(OVERVIEW).openLoader().tab)
         assertEquals(CUSTOMIZE, at(CUSTOMIZE).openLoader().tab)
@@ -104,7 +117,7 @@ class ToysNavigationTest {
     @Test
     fun originsSurviveSavingAndRestoring() {
         val scope = SaverScope { true }
-        for (state in listOf(ToysNavigation(), at(SETTINGS).openAccount().openMarketDetail("FontMod"), at(SETTINGS).openAccount().openLoader())) {
+        for (state in listOf(ToysNavigation(), at(SETTINGS).openAccount().openMarketDetail("FontMod"), at(SETTINGS).openAccount().openLoader(), at(MODS).openLoader().openSources())) {
             val saved = with(ToysNavigation.Saver) { scope.save(state) }!!
             assertEquals(state, ToysNavigation.Saver.restore(saved))
         }

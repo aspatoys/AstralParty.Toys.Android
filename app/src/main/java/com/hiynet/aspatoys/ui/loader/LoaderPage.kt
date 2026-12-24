@@ -84,7 +84,7 @@ private enum class LoaderAction(val title: String, val confirm: String, val line
 }
 
 /**
- * 加载器页：版本与更新、启停、悬浮窗、修复、技术详情和卸载，所有加载器操作都在这里。
+ * 加载器页：版本与更新、下载源、启停、悬浮窗、修复、技术详情和卸载，所有加载器操作都在这里。
  *
  * 日常只需要概览页的主按钮；这里是要手动处理时才来的地方。
  */
@@ -95,6 +95,7 @@ fun LoaderPage(
     onBack: () -> Unit,
     onAuthorize: () -> Unit,
     onOpenSettings: () -> Unit,
+    onChangeSource: () -> Unit,
     modifier: Modifier = Modifier,
     bottomInset: Dp = 0.dp,
 ) {
@@ -150,6 +151,7 @@ fun LoaderPage(
                 canUpdate = ready,
                 onUpdate = { pending = LoaderAction.UPDATE },
             )
+            ToysRow("下载源", subtitle = updates.sourceLabel, trailing = { ToysPillButton("更换", onChangeSource) })
             val running = status?.entryPresent == true && status.loaderPayload
             // 缓存版本不认识时没有可写回的原包，不能停用；只差注入时可以直接启用。
             val canToggle = status != null && status.loaderPayload && (status.supportedVersion || status.needsReinject)

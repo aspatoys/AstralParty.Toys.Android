@@ -215,7 +215,7 @@ fun ToysGroupScope.ToysSwitchRow(
     )
 }
 
-/** 一组单选里的一项，整行可点，选中时行尾弹出对勾。几项放进同一个 [ToysGroup] 就是一组。 */
+/** 一组单选里的一项，整行可点，选中时行尾弹出对勾。几项放进同一个 [ToysGroup] 就是一组。[footer] 画在说明下面。 */
 @Composable
 fun ToysGroupScope.ToysChoiceRow(
     title: String,
@@ -226,6 +226,7 @@ fun ToysGroupScope.ToysChoiceRow(
     subtitle: String? = null,
     icon: Int? = null,
     enabled: Boolean = true,
+    footer: (@Composable () -> Unit)? = null,
 ) {
     val interactions = remember { MutableInteractionSource() }
     TrackActive(key, interactions)
@@ -234,6 +235,7 @@ fun ToysGroupScope.ToysChoiceRow(
         subtitle = subtitle,
         icon = icon,
         enabled = enabled,
+        footer = footer,
         trailing = {
             Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
                 val reduced = rememberReducedMotion()
@@ -399,6 +401,7 @@ private fun RowLayout(
     subtitleMaxLines: Int = 2,
     rollingSubtitle: Boolean = false,
     leadingTitle: (@Composable () -> Unit)? = null,
+    footer: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -442,6 +445,7 @@ private fun RowLayout(
                 }
                 if (rollingSubtitle) RollingReel(subtitle, label = "row-subtitle") { text(it) } else text(subtitle)
             }
+            footer?.invoke()
         }
         if (!value.isNullOrBlank()) {
             Text(

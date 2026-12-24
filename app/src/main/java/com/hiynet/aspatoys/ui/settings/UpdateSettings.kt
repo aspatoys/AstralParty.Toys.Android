@@ -1,34 +1,20 @@
 package com.hiynet.aspatoys.ui.settings
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -38,7 +24,6 @@ import com.hiynet.aspatoys.BuildConfig
 import com.hiynet.aspatoys.data.updates.GitHubUpdates
 import com.hiynet.aspatoys.data.updates.Updates
 import com.hiynet.aspatoys.ui.components.Operations
-import com.hiynet.aspatoys.ui.components.ToysChoiceRow
 import com.hiynet.aspatoys.ui.components.ToysExpandableRow
 import com.hiynet.aspatoys.ui.components.ToysGroup
 import com.hiynet.aspatoys.ui.components.ToysPage
@@ -46,10 +31,6 @@ import com.hiynet.aspatoys.ui.components.ToysPillButton
 import com.hiynet.aspatoys.ui.components.ToysRow
 import com.hiynet.aspatoys.ui.components.ToysSwitchRow
 import com.hiynet.aspatoys.ui.components.ToysTopBar
-import com.hiynet.aspatoys.ui.motion.ErrorCapsule
-import com.hiynet.aspatoys.ui.motion.MotionExpandable
-import com.hiynet.aspatoys.ui.motion.shake
-import com.hiynet.aspatoys.ui.theme.ToysShape
 
 @Composable
 fun UpdateAutomation() {
@@ -67,7 +48,7 @@ fun UpdateAutomation() {
     }
 }
 
-/** 软件更新：上面是当前版本和下一步能做的事，下面是自动更新和下载源。 */
+/** 软件更新：上面是当前版本和下一步能做的事，下面是自动更新。下载源在 [DownloadSourceSettings]。 */
 @Composable
 internal fun UpdateSettings(bottomInset: Dp, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -127,82 +108,11 @@ internal fun UpdateSettings(bottomInset: Dp, onBack: () -> Unit) {
             ToysSwitchRow("自动打开安装", updates.autoInstall, { updates.preference("autoInstall", it) }, subtitle = "下载好后弹出系统的安装界面。")
         }
 
-        MirrorGroup(updates)
-
         Text(
             "安装时由系统确认，不会清空数据。第一次安装需要允许本应用安装未知应用。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp),
         )
-    }
-}
-
-/** 下载源四选一，或者填自己的镜像；应用和加载器的更新共用。 */
-@Composable
-private fun MirrorGroup(updates: Updates) {
-    val focus = LocalFocusManager.current
-    val enabled = !updates.appBusy && !updates.loaderBusy
-    val custom = updates.mirrorType == "custom"
-    var draft by rememberSaveable { mutableStateOf(updates.customMirror) }
-    var editing by rememberSaveable { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var errorCount by remember { mutableIntStateOf(0) }
-
-    fun applyCustom() {
-        runCatching {
-            require(validServerPrefix(draft, mirror = true)) { "要用 HTTPS 地址，不带账号和参数" }
-            updates.mirror("custom", draft)
-        }.onSuccess {
-            error = null
-            editing = false
-            focus.clearFocus()
-        }.onFailure {
-            error = it.message.orEmpty().ifEmpty { "这个镜像地址用不了" }
-            errorCount++
-        }
-    }
-
-    ToysGroup(title = "下载源，应用和加载器共用") {
-        listOf(
-            Triple("cnb", "CNB 镜像", "国内访问快，推荐。"),
-            Triple("direct", "GitHub 直连", null),
-            Triple("gh-proxy", "gh-proxy.com", null),
-            Triple("ghfast", "ghfast.top", null),
-        ).forEach { (type, label, note) ->
-            ToysChoiceRow(label, updates.mirrorType == type, {
-                updates.mirror(type, updates.customMirror)
-                editing = false
-                error = null
-            }, subtitle = note, enabled = enabled)
-        }
-        ToysChoiceRow(
-            "自定义镜像",
-            custom,
-            // 填过能用的地址就直接切过去，同时展开方便改。
-            { if (validServerPrefix(updates.customMirror, mirror = true)) updates.mirror("custom", updates.customMirror); editing = true },
-            subtitle = updates.customMirror.takeIf { custom && it.isNotBlank() },
-            enabled = enabled,
-        )
-        MotionExpandable(editing) {
-            Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column {
-                    OutlinedTextField(
-                        value = draft,
-                        onValueChange = { draft = it; error = null },
-                        placeholder = { Text("https://…") },
-                        singleLine = true,
-                        enabled = enabled,
-                        isError = error != null,
-                        shape = ToysShape.Small,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { applyCustom() }),
-                        modifier = Modifier.fillMaxWidth().shake(errorCount).semantics { contentDescription = "自定义镜像地址" },
-                    )
-                    ErrorCapsule(error)
-                }
-                ToysPillButton("使用这个地址", ::applyCustom, enabled = enabled)
-            }
-        }
     }
 }
