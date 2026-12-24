@@ -216,6 +216,9 @@ val syncLoaderAssets = tasks.register("syncLoaderAssets") {
         val overlayBytes = File(assetsCesium, "mods/CesiumOverlayMod/CesiumOverlayMod.dll").readBytes()
         // User strings in the CLI metadata heap can start at odd byte offsets.
         val binary = String(overlayBytes, Charsets.ISO_8859_1)
+        require("InvalidDataException\u0000" !in binary && "StringInfo\u0000" !in binary) {
+            "内置悬浮窗引用了游戏已裁剪的类型，请重新构建修复版：$buildModsHint"
+        }
         fun hasLiteral(value: String) = binary.contains(String(value.toByteArray(Charsets.UTF_16LE), Charsets.ISO_8859_1))
         require(hasLiteral(overlayVersion) && hasLiteral("toys-overlay.txt") && hasLiteral("toys-keys.txt") &&
             binary.contains("PollOptions") && binary.contains("ModConfigLive")) {

@@ -25,6 +25,77 @@ class BuiltinOverlayTest {
         assets.keys.filter { it.startsWith("$dir/") }.map { it.removePrefix("$dir/").substringBefore('/') }.distinct()
     }, { assets.getValue(it) })
 
+    private fun screenDll(types: String = "", version: String = "1.3.0") =
+        "MZ\u0000CesiumOverlayMod\u0000ScreenKeyOptions\u0000$types\u0000".toByteArray() +
+            byteArrayOf((version.length * 2 + 1).toByte()) + version.toByteArray(Charsets.UTF_16LE) + byteArrayOf(0)
+
+    private fun repairer(fs: LoaderFs, replacement: ByteArray = screenDll()) =
+        BuiltinOverlay(fs, { emptyList() }, { path ->
+            assertEquals("cesium/mods/$id/$id.dll", path)
+            replacement
+        })
+
+    @Test fun `repair replaces only broken same-version binaries in place and runs once`() {
+        val fs = InMemoryLoaderFs()
+        val active = "$root/mods/$id/$id.dll"
+        val disabled = "$root/disabled_mods/$id.dll"
+        fs.files[active] = screenDll("InvalidDataException")
+        fs.files[disabled] = screenDll("StringInfo")
+        val preserved = listOf("data/toys-keys.txt", "data/toys-overlay.txt", "mods/$id/config.json",
+            "mods/$speedId/$speedId.dll", "mods/$cameraId/$cameraId.dll", "CesiumLoader.Mobile.API.dll")
+        preserved.forEach { fs.files["$root/$it"] = "original".toByteArray() }
+        val installer = repairer(fs)
+        assertTrue(installer.repairScreenKeyRuntime(root))
+        assertArrayEquals(screenDll(), fs.files[active])
+        assertArrayEquals(screenDll(), fs.files[disabled])
+        assertFalse(installer.repairScreenKeyRuntime(root))
+        assertEquals(2, fs.writes)
+        assertEquals(0, fs.moves + fs.deletes)
+        preserved.forEach { assertEquals("original", fs.readText("$root/$it")) }
+    }
+
+    @Test fun `repair waits for access and never enables a disabled overlay`() {
+        val fs = InMemoryLoaderFs()
+        val installer = repairer(fs)
+        assertFalse(installer.repairScreenKeyRuntime(root))
+        val path = "$root/disabled_mods/$id/$id.dll"
+        fs.files[path] = screenDll("StringInfo")
+        fs.available = false
+        assertFalse(installer.repairScreenKeyRuntime(root))
+        assertEquals(0, fs.writes)
+        fs.available = true
+        assertTrue(installer.repairScreenKeyRuntime(root))
+        assertEquals(setOf(path), fs.files.keys)
+        assertEquals(BuiltinOverlay.State.DISABLED, installer.state(root))
+    }
+
+    @Test fun `repair leaves working newer and unrecognised builds alone`() {
+        val fs = InMemoryLoaderFs()
+        val path = "$root/mods/$id.dll"
+        for (original in listOf(screenDll(), screenDll("StringInfo", "1.4.0"), screenDll("StringInfo", "1.3.0.1"),
+            screenDll("StringInfo", "1.2.1"), "StringInfo".toByteArray())) {
+            fs.files[path] = original
+            assertFalse(repairer(fs).repairScreenKeyRuntime(root))
+            assertArrayEquals(original, fs.files[path])
+        }
+        assertEquals(0, fs.writes)
+    }
+
+    @Test fun `bad asset or concurrent removal cannot overwrite the installed copy`() {
+        val fs = InMemoryLoaderFs()
+        val path = "$root/mods/$id/$id.dll"
+        val old = screenDll("StringInfo")
+        fs.files[path] = old
+        for (asset in listOf(old, byteArrayOf())) {
+            assertTrue(runCatching { repairer(fs, asset).repairScreenKeyRuntime(root) }.isFailure)
+            assertArrayEquals(old, fs.files[path])
+        }
+        val moving = BuiltinOverlay(fs, { emptyList() }, { fs.files.remove(path); screenDll() })
+        assertTrue(runCatching { moving.repairScreenKeyRuntime(root) }.isFailure)
+        assertFalse(fs.exists(path))
+        assertEquals(0, fs.writes)
+    }
+
     @Test fun `installs api assets and theme without changing sdk or player config`() {
         val fs = InMemoryLoaderFs()
         fs.files["$root/sdk/CesiumLoader.SDK.dll"] = byteArrayOf(9)

@@ -16,6 +16,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hiynet.aspatoys.data.loader.BuiltinOverlay
 import com.hiynet.aspatoys.data.settings.AppSettings
 import com.hiynet.aspatoys.installer.ShizukuShell
+import com.hiynet.aspatoys.ui.components.Toasts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -39,6 +40,20 @@ fun OverlayAppearanceSync(settings: AppSettings) {
         onDispose(stop)
     }
     val permission = ShizukuShell.permissionVersion
+    // 授权可能晚于首次启动。首次可读时检查，此后同一次连接无需每次回到前台都读 DLL。
+    var checked by remember(root, permission) { mutableStateOf(false) }
+    LaunchedEffect(root, permission, resumed) {
+        val target = root
+        if (checked || target.isBlank()) return@LaunchedEffect
+        val repaired = withContext(Dispatchers.IO) {
+            if (!ShizukuShell.isServiceAlive() || !ShizukuShell.hasPermission()) return@withContext null
+            runCatching { overlay.repairScreenKeyRuntime(target) }
+                .onFailure { android.util.Log.w("ToysOverlay", "悬浮窗修复失败，下次连接时重试", it) }
+                .getOrNull()
+        } ?: return@LaunchedEffect
+        checked = true
+        if (repaired) Toasts.show(context, "已修复悬浮窗，重新启动游戏后生效")
+    }
     LaunchedEffect(mode, systemDark, root, permission, resumed) {
         withContext(Dispatchers.IO) {
             runCatching {

@@ -112,6 +112,46 @@ class BuiltinOverlay(
         return Outcome(overlayDisabled = overlayDisabled, cleanedLegacyApi = cleanedLegacyApi)
     }
 
+    /**
+     * 部分 1.3.0 和修复版的清单版本相同。只修复包含已知缺失类型的屏幕按键版，
+     * 按原路径原子替换 DLL，不调用整套安装流程，也不改变启停状态。
+     */
+    @Synchronized
+    fun repairScreenKeyRuntime(root: String): Boolean {
+        if (!fs.isAvailable()) return false
+        val paths = listOf("mods", "disabled_mods").flatMap { dir ->
+            listOf("$root/$dir/$ID/$ID.dll", "$root/$dir/$ID.dll")
+        }
+        var repaired = false
+        for (path in paths) {
+            if (!fs.exists(path)) continue
+            val installed = fs.readBytes(path)
+            check(installed != null && installed.isNotEmpty()) { "无法读取已安装的悬浮窗" }
+            if (!needsScreenKeyRepair(installed)) continue
+            val replacement = readAsset("cesium/mods/$ID/$ID.dll")
+            val binary = replacement.toString(Charsets.ISO_8859_1)
+            check(isScreenKeyOverlay(binary) && !hasMissingTypes(binary)) { "内置悬浮窗不兼容" }
+            // 读取期间可能发生手动更新、切换启停或卸载，不能在原位置重新创建旧副本。
+            check(installed.contentEquals(fs.readBytes(path))) { "悬浮窗文件已变化" }
+            writeBytes(replacement, path)
+            repaired = true
+        }
+        return repaired
+    }
+
+    private fun needsScreenKeyRepair(bytes: ByteArray): Boolean {
+        val binary = bytes.toString(Charsets.ISO_8859_1)
+        return isScreenKeyOverlay(binary) && hasMissingTypes(binary) &&
+            // CLI 用户字符串前有长度、末尾有标志位，避免把 1.3.0 的前缀当成完整版本。
+            "\u000b" + String("1.3.0".toByteArray(Charsets.UTF_16LE), Charsets.ISO_8859_1) + "\u0000" in binary
+    }
+
+    private fun isScreenKeyOverlay(binary: String) =
+        binary.startsWith("MZ") && "CesiumOverlayMod\u0000" in binary && "ScreenKeyOptions\u0000" in binary
+
+    private fun hasMissingTypes(binary: String) =
+        "InvalidDataException\u0000" in binary || "StringInfo\u0000" in binary
+
     fun syncAppearance(root: String, mode: ThemeMode, systemDark: Boolean, tokens: () -> String = { "" }) {
         if (!fs.isAvailable()) return
         if (listOf("mods/$ID/$ID.dll", "disabled_mods/$ID/$ID.dll", "mods/$ID.dll", "disabled_mods/$ID.dll")
