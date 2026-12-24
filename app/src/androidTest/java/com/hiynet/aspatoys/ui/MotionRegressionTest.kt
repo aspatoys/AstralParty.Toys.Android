@@ -163,6 +163,8 @@ class MotionRegressionTest {
                 }
             }
         }
+        // 旧版三项收在一行里，先展开；从二级页回来时应该还展开着。
+        compose.onNodeWithText("旧版工具").performScrollTo().performClick()
         for (tab in CustomizeTab.entries) {
             compose.runOnIdle { reduced.value = tab.legacy }
             val card = compose.onNodeWithTag("customize.card.${tab.name.lowercase()}")

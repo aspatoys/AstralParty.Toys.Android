@@ -323,7 +323,7 @@ internal fun ContentPackEditorScreen(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = controller::closeEditor, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                    Text("‹ 内容包列表")
+                    Text("‹ 返回")
                 }
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { editMetaOpen = true }, enabled = !controller.busy) { Text("信息") }

@@ -1,7 +1,41 @@
 package com.hiynet.aspatoys.ui.settings
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.draw.alpha
 import android.os.SystemClock
@@ -22,7 +56,6 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -33,46 +66,72 @@ import com.hiynet.aspatoys.data.settings.AppSettings
 import com.hiynet.aspatoys.data.settings.OverlayGroup
 import com.hiynet.aspatoys.data.settings.OverlayOptions
 import com.hiynet.aspatoys.data.settings.OverlayOptionsStore
+import com.hiynet.aspatoys.ui.components.Snackbars
+import com.hiynet.aspatoys.ui.components.ToysExpandableRow
+import com.hiynet.aspatoys.ui.components.ToysFloatingBar
+import com.hiynet.aspatoys.ui.components.ToysGroup
+import com.hiynet.aspatoys.ui.components.ToysIconButton
+import com.hiynet.aspatoys.ui.components.ToysMenu
+import com.hiynet.aspatoys.ui.components.ToysMenuItem
+import com.hiynet.aspatoys.ui.components.ToysMenuRow
+import com.hiynet.aspatoys.ui.components.ToysPage
+import com.hiynet.aspatoys.ui.components.ToysPillButton
+import com.hiynet.aspatoys.ui.components.ToysRow
+import com.hiynet.aspatoys.ui.components.ToysSliderRow
+import com.hiynet.aspatoys.ui.components.ToysTopBar
+import com.hiynet.aspatoys.ui.components.UnsavedChangesDialog
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.motion.MotionExpandable
 import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.rotateOnExpand
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import com.hiynet.aspatoys.ui.theme.ToysShape
+import com.hiynet.aspatoys.ui.theme.toysPanel
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * 游戏内悬浮窗的大小、闲置效果和模组分组。
+ *
+ * 滑杆和分组改的都是草稿，点浮出来的「保存」才写进游戏；没保存就返回时先问一句。
+ */
 @Composable
-fun OverlaySettings(settings: AppSettings) {
+internal fun OverlaySettings(settings: AppSettings, bottomInset: Dp, onBack: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val store = remember { OverlayOptionsStore(context) }
     val scope = rememberCoroutineScope()
     val reducedMotion = rememberReducedMotion()
     var value by remember { mutableStateOf(OverlayOptions()) }
+    /** 上次读到或保存的内容，和 [value] 不一样就是有未保存的更改；还没读到时为 null。 */
+    var saved by remember { mutableStateOf<OverlayOptions?>(null) }
     var busy by remember { mutableStateOf(true) }
-    var notice by remember { mutableStateOf("") }
+    var asking by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    var assignOpen by rememberSaveable { mutableStateOf(false) }
     var mods by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
-    var newName by remember { mutableStateOf("") }
-    var menu by remember { mutableStateOf<String?>(null) }
     // 分组本身没有 id：界面另配一列稳定 key，跟着上移 / 下移 / 删除同步变动，重排动画才能认出“谁是谁”。
     var keySeed by remember { mutableLongStateOf(0L) }
     var groupKeys by remember { mutableStateOf(emptyList<Long>()) }
     /** 展开中的分组（手风琴，一次只开一个）。 */
     var expandedKey by remember { mutableStateOf<Long?>(null) }
-    /** 截止到这个时刻前发生的位置变化才做重排动画；展开收起、进度条出现等引起的位移直接落位。 */
+    /** 截止到这个时刻前发生的位置变化才做重排动画；展开收起等引起的位移直接落位。 */
     var reorderArmedUntil by remember { mutableLongStateOf(0L) }
     val root = settings.loaderRootPath
+    val dirty = saved?.let { it != value.normalized() } == true
 
     fun freshKeys(count: Int): List<Long> = List(count) { keySeed + it }.also { keySeed += count }
 
     /** 整体替换分组（读取 / 保存回读）：数量变了就重新配 key。 */
-    fun adoptGroups(next: OverlayOptions) {
+    fun adopt(next: OverlayOptions) {
         if (next.groups.size != groupKeys.size) {
             groupKeys = freshKeys(next.groups.size)
             expandedKey = null
         }
         value = next
+        saved = next.normalized()
     }
 
     /** 上移 / 下移 / 删除：分组与 key 一起变，并给接下来这一帧的位置变化开重排动画。 */
@@ -85,120 +144,215 @@ fun OverlaySettings(settings: AppSettings) {
     suspend fun load() {
         busy = true
         try {
-            val loaded = withContext(Dispatchers.IO) { store.read(root) }
-            groupKeys = freshKeys(loaded.groups.size)
-            expandedKey = null
-            value = loaded
+            adopt(withContext(Dispatchers.IO) { store.read(root) })
             mods = withContext(Dispatchers.IO) {
                 AppContainer(context).loader.scan().entries.map { it.id to it.shownName }
                     .filter { it.first != "SpeedHackMod" }.distinctBy { it.first }
             }
-        } catch (error: Exception) { notice = error.message ?: "读取失败。" }
-        finally { busy = false }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            // 读不到也能改：从默认值开始，保存时只写改动过的几项。
+            if (saved == null) adopt(value)
+            Snackbars.show(error.message ?: "读取失败。")
+        } finally { busy = false }
     }
     LaunchedEffect(root) { load() }
-    fun save() {
+
+    fun save(then: () -> Unit = {}) {
+        if (busy) return
         busy = true
         val snapshot = value.normalized()
         scope.launch {
             try {
-                val (synced, saved) = withContext(Dispatchers.IO) { store.save(root, snapshot) to store.read(root) }
-                adoptGroups(saved)
-                notice = if (synced) "已同步到游戏，约一秒后生效。首次使用新版请先更新悬浮窗并重启游戏。"
-                    else "已保存在 APK，连接 Shizuku / Root 并安装加载器后，重开应用即可同步。"
-            } catch (error: Exception) { notice = "已保存在 APK；同步失败：${error.message}。连接后会重试。" }
-            finally { busy = false }
+                val (synced, current) = withContext(Dispatchers.IO) { store.save(root, snapshot) to store.read(root) }
+                adopt(current)
+                Snackbars.show(
+                    if (synced) "已同步到游戏，大约一秒后生效。"
+                    else "已保存。连上 Shizuku 或 Root 后重新打开应用，会自动同步到游戏。",
+                )
+                then()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                saved = snapshot
+                Snackbars.show("已保存，但没能同步到游戏：${error.message}。连上后会重试。")
+                then()
+            } finally { busy = false }
         }
     }
-    Text("侧栏分组与统一大小", style = MaterialTheme.typography.titleLarge)
-    Text("六页侧栏与主框独立显示。透明度请在游戏悬浮窗侧栏的「设置」中调整。")
-    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OverlayPreview(value)
-        Text("统一大小 ${(value.width * 100).toInt()}%")
-        Slider(value.width, { value = value.copy(width = it, height = it) }, enabled = !busy, valueRange = 0.65f..1.6f)
-        OutlinedButton(enabled = !busy, onClick = { value = value.copy(width = 1f, height = 1f) }) { Text("恢复默认大小") }
-        Text("字体大小 ${(value.fontScale * 100).toInt()}%")
-        Slider(value.fontScale, { value = value.copy(fontScale = it) }, enabled = !busy, valueRange = 0.8f..1.4f)
-        Text(
-            if (value.idleSeconds <= 0f) "闲置淡出 已关闭"
-            else "闲置淡出 闲置 ${value.idleSeconds.toInt()} 秒后变淡"
-        )
-        Slider(value.idleSeconds, { value = value.copy(idleSeconds = it) }, enabled = !busy, valueRange = 0f..15f)
-        Text("闲置浓度 ${(value.idleOpacity * 100).toInt()}%")
-        Slider(value.idleOpacity, { value = value.copy(idleOpacity = it) }, enabled = !busy, valueRange = 0.15f..1f)
-        Text("自定义分组", style = MaterialTheme.typography.titleMedium)
-        Text("自定义分组会同步到游戏内「模组配置」页，用于按分类展示模组；未分配的模组归入「其他」。")
-        value.groups.forEachIndexed { index, group ->
-            val groupKey = groupKeys.getOrNull(index) ?: (-1L - index)
-            key(groupKey) {
-                OverlayGroupCard(
-                    index = index,
-                    group = group,
-                    expanded = expandedKey == groupKey,
-                    busy = busy,
-                    canMoveUp = index > 0,
-                    canMoveDown = index < value.groups.lastIndex,
-                    onToggle = { expandedKey = if (expandedKey == groupKey) null else groupKey },
-                    onRename = { text ->
-                        value = value.copy(groups = value.groups.toMutableList().apply { set(index, group.copy(name = text.take(30))) })
-                    },
-                    onMoveUp = {
-                        reorder(
-                            value.groups.toMutableList().apply { add(index - 1, removeAt(index)) },
-                            groupKeys.toMutableList().apply { add(index - 1, removeAt(index)) },
-                        )
-                    },
-                    onMoveDown = {
-                        reorder(
-                            value.groups.toMutableList().apply { add(index + 1, removeAt(index)) },
-                            groupKeys.toMutableList().apply { add(index + 1, removeAt(index)) },
-                        )
-                    },
-                    onDelete = {
-                        if (expandedKey == groupKey) expandedKey = null
-                        reorder(
-                            value.groups.filterIndexed { i, _ -> i != index },
-                            groupKeys.filterIndexed { i, _ -> i != index },
-                        )
-                    },
-                    modifier = Modifier.reorderPlacement(armedUntil = reorderArmedUntil, enabled = !reducedMotion),
+
+    val leave: () -> Unit = { if (dirty) asking = true else onBack() }
+    BackHandler(enabled = dirty) { asking = true }
+
+    Box(Modifier.fillMaxSize()) {
+        ToysPage(bottomInset, extraBottom = if (dirty) 84.dp else 20.dp) {
+            ToysTopBar("游戏内悬浮窗", onBack = leave) {
+                var open by remember { mutableStateOf(false) }
+                Box {
+                    ToysIconButton(R.drawable.ic_more, "更多操作", { open = true }, Modifier.offset(x = 12.dp))
+                    ToysMenu(
+                        open, { open = false },
+                        listOf(
+                            ToysMenuItem("恢复默认大小", enabled = !busy) { value = value.copy(width = 1f, height = 1f, fontScale = 1f) },
+                            ToysMenuItem("重新读取", enabled = !busy) { scope.launch { load() } },
+                        ),
+                        alignEnd = true,
+                    )
+                }
+            }
+
+            OverlayPreview(value)
+
+            ToysGroup {
+                ToysSliderRow(
+                    "窗口大小", value.width, percent(value.width), 0.65f..1.6f,
+                    { value = value.copy(width = it, height = it) }, enabled = !busy,
+                )
+                ToysSliderRow(
+                    "文字大小", value.fontScale, percent(value.fontScale), 0.8f..1.4f,
+                    { value = value.copy(fontScale = it) }, enabled = !busy,
                 )
             }
-        }
-        OutlinedTextField(newName, { newName = it.take(30) }, enabled = !busy, label = { Text("新分组名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedButton(enabled = !busy && value.groups.size < 8 && newName.isNotBlank(), onClick = {
-            val addedKey = freshKeys(1).single()
-            groupKeys = groupKeys + addedKey
-            value = value.copy(groups = value.groups + OverlayGroup(newName.trim())); newName = ""
-        }) { Text("添加分组（最多 8 个）") }
-        val available = (mods + value.groups.flatMap { group -> group.mods.map { it to it } }).distinctBy { it.first }.sortedBy { it.second }
-        if (available.isEmpty()) Text("连接加载器后点「重新读取」，即可为已安装模组分组。")
-        available.forEach { (id, name) ->
-            val assigned = value.groups.indexOfFirst { id in it.mods }
-            Column {
-                Text(name, style = MaterialTheme.typography.bodyLarge)
-                Text(id, style = MaterialTheme.typography.bodySmall)
-                Box {
-                    OutlinedButton(enabled = !busy, onClick = { menu = id }) { Text(value.groups.getOrNull(assigned)?.name ?: "其他") }
-                    DropdownMenu(expanded = menu == id, onDismissRequest = { menu = null }) {
-                        (listOf(-1) + value.groups.indices).forEach { index ->
-                            DropdownMenuItem(text = { Text(value.groups.getOrNull(index)?.name ?: "其他") }, onClick = {
-                                value = value.copy(groups = value.groups.mapIndexed { i, group ->
-                                    group.copy(mods = group.mods.filterNot { it == id } + if (i == index) listOf(id) else emptyList())
-                                }); menu = null
-                            })
+
+            ToysGroup {
+                val idle = value.idleSeconds > 0f
+                ToysSliderRow(
+                    "闲置多久变淡", value.idleSeconds, if (idle) "${value.idleSeconds.toInt()} 秒" else "不变淡", 0f..15f,
+                    { value = value.copy(idleSeconds = it.roundToInt().toFloat()) }, enabled = !busy,
+                )
+                MotionExpandable(idle) {
+                    ToysSliderRow(
+                        "变淡后的浓度", value.idleOpacity, percent(value.idleOpacity), 0.15f..1f,
+                        { value = value.copy(idleOpacity = it) }, enabled = !busy,
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "模组分组，对应悬浮窗里的「模组配置」页",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                value.groups.forEachIndexed { index, group ->
+                    val groupKey = groupKeys.getOrNull(index) ?: (-1L - index)
+                    key(groupKey) {
+                        OverlayGroupCard(
+                            group = group,
+                            expanded = expandedKey == groupKey,
+                            busy = busy,
+                            canMoveUp = index > 0,
+                            canMoveDown = index < value.groups.lastIndex,
+                            onToggle = { expandedKey = if (expandedKey == groupKey) null else groupKey },
+                            onRename = { text ->
+                                value = value.copy(groups = value.groups.toMutableList().apply { set(index, group.copy(name = text.take(30))) })
+                            },
+                            onMoveUp = {
+                                reorder(
+                                    value.groups.toMutableList().apply { add(index - 1, removeAt(index)) },
+                                    groupKeys.toMutableList().apply { add(index - 1, removeAt(index)) },
+                                )
+                            },
+                            onMoveDown = {
+                                reorder(
+                                    value.groups.toMutableList().apply { add(index + 1, removeAt(index)) },
+                                    groupKeys.toMutableList().apply { add(index + 1, removeAt(index)) },
+                                )
+                            },
+                            onDelete = {
+                                if (expandedKey == groupKey) expandedKey = null
+                                reorder(
+                                    value.groups.filterIndexed { i, _ -> i != index },
+                                    groupKeys.filterIndexed { i, _ -> i != index },
+                                )
+                            },
+                            modifier = Modifier.reorderPlacement(armedUntil = reorderArmedUntil, enabled = !reducedMotion),
+                        )
+                    }
+                }
+                val available = remember(mods, value.groups) {
+                    (mods + value.groups.flatMap { group -> group.mods.map { it to it } }).distinctBy { it.first }.sortedBy { it.second }
+                }
+                ToysGroup {
+                    ToysRow(
+                        "添加分组",
+                        value = "${value.groups.size}/$MaxGroups",
+                        enabled = !busy && value.groups.size < MaxGroups,
+                        onClick = { adding = true },
+                    )
+                    if (available.isNotEmpty()) ToysExpandableRow(
+                        "给模组选分组", assignOpen, { assignOpen = it },
+                        subtitle = "没选的归到「其他」",
+                        value = "已选 ${value.groups.sumOf { it.mods.size }} 个",
+                    ) {
+                        available.forEach { (id, name) ->
+                            val assigned = value.groups.indexOfFirst { id in it.mods }
+                            ToysMenuRow(
+                                title = name,
+                                key = "mod:$id",
+                                value = value.groups.getOrNull(assigned)?.name ?: "其他",
+                                enabled = !busy,
+                                items = (listOf(-1) + value.groups.indices).map { target ->
+                                    ToysMenuItem(value.groups.getOrNull(target)?.name ?: "其他", selected = target == assigned) {
+                                        value = value.copy(groups = value.groups.mapIndexed { i, group ->
+                                            group.copy(mods = group.mods.filterNot { it == id } + if (i == target) listOf(id) else emptyList())
+                                        })
+                                    }
+                                },
+                            )
                         }
                     }
                 }
             }
+
+            Text(
+                "透明度在游戏里调：打开悬浮窗侧栏的「设置」。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(enabled = !busy, onClick = ::save) { Text("保存并同步") }
-            OutlinedButton(enabled = !busy, onClick = { scope.launch { load() } }) { Text("重新读取") }
-        }
-        if (notice.isNotEmpty()) Text(notice)
+        ToysFloatingBar(
+            visible = dirty,
+            text = "有未保存的更改",
+            actionLabel = if (busy) "保存中…" else "保存",
+            enabled = !busy,
+            onAction = { save() },
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset),
+        )
     }
+
+    if (adding) AddGroupDialog(
+        onAdd = { name ->
+            adding = false
+            groupKeys = groupKeys + freshKeys(1)
+            value = value.copy(groups = value.groups + OverlayGroup(name))
+        },
+        onDismiss = { adding = false },
+    )
+    if (asking) UnsavedChangesDialog(
+        onSave = { asking = false; save(then = onBack) },
+        onDiscard = { asking = false; saved?.let { value = it }; onBack() },
+        onKeepEditing = { asking = false },
+    )
+}
+
+private fun percent(value: Float): String = "${(value * 100).roundToInt()}%"
+
+@Composable
+private fun AddGroupDialog(onAdd: (String) -> Unit, onDismiss: () -> Unit) {
+    var name by rememberSaveable { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("添加分组") },
+        text = {
+            OutlinedTextField(name, { name = it.take(30) }, label = { Text("分组名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        },
+        confirmButton = { TextButton(onClick = { onAdd(name.trim()) }, enabled = name.isNotBlank()) { Text("添加") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }
 
 /** 用固定画布预览滑杆草稿，避免拖动时改变下方滑杆位置或写入游戏。 */
@@ -208,13 +362,9 @@ private fun OverlayPreview(options: OverlayOptions) {
     val idle = options.idleSeconds > 0f
     val opacity = if (idle) options.idleOpacity else 1f
     Column(
-        Modifier.fillMaxWidth().clip(ToysShape.Medium)
-            .background(scheme.surfaceContainerHigh).padding(12.dp),
+        Modifier.fillMaxWidth().toysPanel().padding(16.dp),
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("悬浮窗预览", style = MaterialTheme.typography.labelLarge)
-            Text(if (idle) "闲置后" else "常显", style = MaterialTheme.typography.labelMedium, color = scheme.primary)
-        }
+        Text(if (idle) "预览，闲置后的样子" else "预览", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
         Box(Modifier.fillMaxWidth().height(108.dp), contentAlignment = Alignment.Center) {
             Surface(
                 modifier = Modifier.width(168.dp * options.width).height(60.dp * options.height).alpha(opacity),
@@ -244,7 +394,6 @@ private fun OverlayPreview(options: OverlayOptions) {
  */
 @Composable
 private fun OverlayGroupCard(
-    index: Int,
     group: OverlayGroup,
     expanded: Boolean,
     busy: Boolean,
@@ -259,7 +408,7 @@ private fun OverlayGroupCard(
 ) {
     val scheme = MaterialTheme.colorScheme
     val container by animateColorAsState(
-        targetValue = if (expanded) scheme.secondaryContainer.copy(alpha = 0.55f) else scheme.surfaceContainerLow,
+        targetValue = if (expanded) scheme.secondaryContainer else scheme.surfaceContainerLow,
         animationSpec = tween(ToysMotion.Enter),
         label = "group-container",
     )
@@ -275,24 +424,24 @@ private fun OverlayGroupCard(
                     .fillMaxWidth()
                     .clip(shape)
                     .clickable(onClickLabel = if (expanded) "收起分组" else "展开分组", onClick = onToggle)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .heightIn(min = 58.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "分组 ${index + 1} · ${group.mods.size} 个模组",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = scheme.onSurfaceVariant,
-                    )
-                    Text(
                         group.name.ifBlank { "未命名分组" },
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Text(
+                    "${group.mods.size} 个模组",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant,
+                )
                 Icon(
                     painter = painterResource(R.drawable.ic_chevron_right),
                     contentDescription = null,
@@ -303,21 +452,22 @@ private fun OverlayGroupCard(
             }
             MotionExpandable(expanded = expanded) {
                 Column(
-                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedTextField(
                         group.name,
                         onRename,
                         enabled = !busy,
-                        label = { Text("分组 ${index + 1}") },
+                        label = { Text("分组名称") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(enabled = !busy && canMoveUp, onClick = onMoveUp) { Text("上移") }
-                        TextButton(enabled = !busy && canMoveDown, onClick = onMoveDown) { Text("下移") }
-                        TextButton(enabled = !busy, onClick = onDelete) { Text("删除分组") }
+                        ToysPillButton("上移", onMoveUp, enabled = !busy && canMoveUp, tonal = false)
+                        ToysPillButton("下移", onMoveDown, enabled = !busy && canMoveDown, tonal = false)
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onDelete, enabled = !busy, colors = ButtonDefaults.textButtonColors(contentColor = scheme.error)) { Text("删除") }
                     }
                 }
             }
@@ -375,6 +525,9 @@ private class PlacementHolder {
     var lastTarget: IntOffset? = null
     var immediate: IntOffset? = null
 }
+
+/** 悬浮窗里最多显示的分组数。 */
+private const val MaxGroups = 8
 
 /** 重排动画的有效窗口（毫秒）。 */
 private const val ReorderArmMillis = 450L

@@ -45,7 +45,7 @@ internal class GameResourceMods(private val context: Context, private val pkg: S
     /** 移除一个替换包。启用中的 MOD 先禁用，避免游戏里的替换与库里的内容对不上。 */
     fun removeBundle(id: String, fileName: String) = synchronized(lock) {
         val using = enabledIn(id)
-        check(using.isEmpty()) { "这个资源 MOD 正在 ${using.joinToString("、")} 中启用，请先禁用再移除替换包" }
+        check(using.isEmpty()) { "这个资源 MOD 正在 ${using.joinToString("、")} 中启用，请先停用再移除替换包" }
         library.removeBundle(id, fileName)
         dropConversions(id)
     }
@@ -53,7 +53,7 @@ internal class GameResourceMods(private val context: Context, private val pkg: S
     /** 删除资源 MOD：先在所有启用它的资源目录里禁用（恢复原版资源），再删掉导入副本与转换缓存。 */
     fun deletePack(id: String, progress: (String) -> Unit) = synchronized(lock) {
         for (name in enabledIn(id)) {
-            progress("正在 $name 中禁用")
+            progress("正在 $name 中停用")
             setEnabled(name, id, false, progress)
         }
         library.delete(id)
@@ -128,7 +128,7 @@ internal class GameResourceMods(private val context: Context, private val pkg: S
             val bundles = converter.prepare(pack, originals.keys, base, baseHash, progress)
             val matches = bundles.associateWith { file ->
                 val stem = file.nameWithoutExtension
-                check(stem !in occupied) { "$stem 已被其他资源 MOD 替换，请先禁用冲突项" }
+                check(stem !in occupied) { "$stem 已被其他资源 MOD 替换，请先停用冲突的那个" }
                 val match = positions[stem]?.singleOrNull()
                 check(match != null && originals[stem]?.singleOrNull() == ids[match]) {
                     "在 $name 中无法唯一定位 $stem.bundle，请选择与游戏版本匹配的 MOD"

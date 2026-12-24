@@ -12,24 +12,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,36 +29,43 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.remember
+import androidx.compose.ui.unit.Dp
+import com.hiynet.aspatoys.ui.components.ToysGroup
+import com.hiynet.aspatoys.ui.components.ToysGroupScope
+import com.hiynet.aspatoys.ui.components.ToysMenuItem
+import com.hiynet.aspatoys.ui.components.ToysMenuRow
+import com.hiynet.aspatoys.ui.components.ToysPage
+import com.hiynet.aspatoys.ui.components.ToysPillButton
+import com.hiynet.aspatoys.ui.components.ToysRow
+import com.hiynet.aspatoys.ui.components.ToysSwitchRow
+import com.hiynet.aspatoys.ui.components.ToysTopBar
+import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
 import com.hiynet.aspatoys.ui.motion.filmReveal
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.data.background.HomeBackgroundRepository
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
-import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.format.Formats
-import com.hiynet.aspatoys.ui.motion.RollingReel
-import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.toysPanel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** 主页背景：上面是现在的样子，下面换图片、换视频和显示方式。 */
 @Composable
-fun HomeBackgroundScreen(
+internal fun HomeBackgroundScreen(
     controller: HomeBackgroundController,
     loaderVersion: Int,
     onOpenMarketMod: (String) -> Unit,
     onOpenLoader: () -> Unit,
-    onBack: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
+    onBack: () -> Unit,
+    bottomInset: Dp,
 ) {
     LaunchedEffect(loaderVersion) { controller.enter() }
     var restoreConfirm by rememberSaveable { mutableStateOf(false) }
-    var pendingPickerKind by rememberSaveable { mutableStateOf<String?>(null) }
     var legacyPickerKind by rememberSaveable { mutableStateOf<String?>(null) }
     // 刚导入了图片：下一张出现在预览里的图要显影（预览位可能是导入后才出现的，见 PreviewImage）。
     var revealArmed by remember { mutableStateOf(false) }
@@ -112,288 +108,90 @@ fun HomeBackgroundScreen(
     }
 
     val status = controller.status
-    val scheme = MaterialTheme.colorScheme
+    val enabled = !controller.busy
+    val openMod = { onOpenMarketMod(HomeBackgroundRepository.ModId) }
 
-    Column(modifier.fillMaxSize().testTag("homebg.screen")) {
-        LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            item {
-                CustomizeSubHeader(
-                    title = "主页背景",
-                    subtitle = "替换游戏主页的背景图片或视频。",
-                    onBack = onBack,
-                    busy = controller.busy,
-                    onRefresh = { controller.refresh() },
-                )
-            }
+    CustomizeFrame(controller.busy, controller.progress, controller.notice, controller::clearNotice, bottomInset, Modifier.testTag("homebg.screen")) {
+        ToysPage(bottomInset) {
+            ToysTopBar("主页背景", onBack = onBack) { RefreshAction(controller.busy) { controller.refresh() } }
 
             if (!status.loaderReady) {
-                item {
-                    Column(Modifier.fillMaxWidth().toysPanel().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("加载器通道未就绪", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            status.unavailableReason.ifBlank { "请先安装 CesiumLoader 并授予 Shizuku / Root 权限。" },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = scheme.onSurfaceVariant,
-                        )
-                        Button(onClick = onOpenLoader) { Text("去加载器页") }
-                    }
-                }
-            } else if (!status.modInstalled) {
-                item {
-                    Column(Modifier.fillMaxWidth().toysPanel().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("需要安装「自定义主页背景」模组", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "替换游戏主页图片或视频依赖市场中的 HomeBackgroundMod。安装后再回到这里即可一键导入背景视频或图片。",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = scheme.onSurfaceVariant,
-                        )
-                        Button(
-                            onClick = { onOpenMarketMod(HomeBackgroundRepository.ModId) },
-                            modifier = Modifier.testTag("homebg.install_from_market"),
-                        ) {
-                            Text("前往市场安装")
-                        }
-                    }
-                }
-            } else {
-                if (!status.modEnabled) {
-                    item {
-                        Column(Modifier.fillMaxWidth().toysPanel().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("模组当前已停用", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "模组目前位于 disabled_mods，游戏不会加载自定义背景。启用或导入新背景时会自动移回启用目录。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
-                            )
-                            Button(onClick = controller::enableMod, enabled = !controller.busy) { Text("一键启用模组") }
-                        }
-                    }
-                }
-
-                if (status.needsVideoUpgrade) {
-                    item {
-                        Column(
-                            Modifier.fillMaxWidth().toysPanel().padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                "当前模组版本（${status.installedVersion.ifBlank { "未知" }}）视频解码较卡",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = scheme.error,
-                            )
-                            Text(
-                                "旧版安卓视频背景在主线程做 CPU 软转码，可能导致卡顿掉帧。建议更新到 ${HomeBackgroundRepository.MinSmoothVideoVersion}+ 版本（后台硬解 + GPU 着色器直出）。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
-                            )
-                            OutlinedButton(onClick = { onOpenMarketMod(HomeBackgroundRepository.ModId) }) {
-                                Text("前往市场更新")
-                            }
-                        }
-                    }
-                }
-
-                item {
-                    StatusCard(status = status, revealArmed = revealArmed, onRevealUsed = { revealArmed = false })
-                }
-
-                item {
-                    Column(Modifier.fillMaxWidth().toysPanel().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("导入背景", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(
-                                onClick = { pendingPickerKind = "image" },
-                                enabled = !controller.busy,
-                                modifier = Modifier.weight(1f).testTag("homebg.pick_image"),
-                            ) {
-                                Text("选择图片背景")
-                            }
-                            Button(
-                                onClick = { pendingPickerKind = "video" },
-                                enabled = !controller.busy,
-                                modifier = Modifier.weight(1f).testTag("homebg.pick_video"),
-                            ) {
-                                Text("选择视频背景")
-                            }
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text("视频转码规格：", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-                            FilterChip(
-                                selected = controller.videoMaxHeight == 720,
-                                onClick = { controller.selectVideoResolution(720) },
-                                enabled = !controller.busy,
-                                label = { Text("720p 流畅推荐") },
-                            )
-                            FilterChip(
-                                selected = controller.videoMaxHeight == 1080,
-                                onClick = { controller.selectVideoResolution(1080) },
-                                enabled = !controller.busy,
-                                label = { Text("1080p 高清") },
-                            )
-                        }
-                        Text(
-                            "工具箱会自动将视频压成无音轨、保留原帧率（最高 60fps）的 H.264 MP4 再写入加载器；图片会自动转为 8-bit PNG 并清除旧视频。视频替换需完全重启游戏生效。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = scheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                item {
-                    Column(Modifier.fillMaxWidth().toysPanel().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("显示模式", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            HomeBackgroundRepository.ScaleMode.entries.forEach { mode ->
-                                FilterChip(
-                                    selected = status.scaleMode == mode,
-                                    onClick = { controller.setScaleMode(mode) },
-                                    enabled = !controller.busy,
-                                    label = { Text(mode.label) },
-                                    modifier = Modifier.testTag("homebg.scale.${mode.configValue}"),
-                                )
-                            }
-                        }
-                        RollingReel(
-                            targetState = status.scaleMode,
-                            direction = { from, to -> if (to.ordinal >= from.ordinal) 1 else -1 },
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.TopStart,
-                            label = "homebg-scale-desc",
-                        ) { mode ->
-                            Text(
-                                mode.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
-                            )
-                        }
-                        if (!status.supportsScaleMode) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    "显示模式切换及超宽屏满屏适配需 HomeBackgroundMod ${HomeBackgroundRepository.MinScaleModeVersion}+ 生效。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.error,
-                                )
-                                OutlinedButton(onClick = { onOpenMarketMod(HomeBackgroundRepository.ModId) }) {
-                                    Text("前往市场更新")
-                                }
-                            }
-                        }
-                    }
-                }
-
-                item {
-                    Column(Modifier.fillMaxWidth().toysPanel().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("隐藏官方主题动画", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    "停用游戏自带主页 CRI 动态背景，避免挡住自定义背景并节省电量。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = scheme.onSurfaceVariant,
-                                )
-                            }
-                            Switch(
-                                checked = status.hideThemeVideo,
-                                onCheckedChange = { controller.setHideThemeVideo(it) },
-                                enabled = !controller.busy,
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = { restoreConfirm = true },
-                            enabled = !controller.busy && status.modEnabled,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("恢复游戏默认背景")
-                        }
-                    }
-                }
+                BlockedGroup("现在改不了", status.unavailableReason.ifBlank { "先装好加载器，并授权 Shizuku 或 Root。" }, "去加载器", onOpenLoader)
+                return@ToysPage
             }
-
-            item { Spacer(Modifier.height(8.dp)) }
-        }
-
-        if (controller.busy && !Operations.busy) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
-        }
-        controller.notice?.let { message ->
-            Row(
-                Modifier.fillMaxWidth().background(scheme.surfaceContainerLow).padding(start = 20.dp, end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    message,
-                    Modifier.weight(1f).padding(vertical = 8.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (controller.failed) scheme.error else scheme.onSurface,
-                )
-                TextButton(onClick = controller::clearNotice) { Text("关闭") }
-            }
-        }
-    }
-
-    pendingPickerKind?.let { kind ->
-        val isVideo = kind == "video"
-        AlertDialog(
-            onDismissRequest = { pendingPickerKind = null },
-            title = { Text(if (isVideo) "选择视频背景" else "选择图片背景") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        if (isVideo) "请选择要从哪里挑选视频文件。" else "请选择要从哪里挑选图片文件。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant,
+            if (!status.modInstalled) {
+                ToysGroup {
+                    ToysRow(
+                        "先装一个模组",
+                        subtitle = "换主页背景靠市场里的「自定义主页背景」。装好后回到这里选图片或视频。",
+                        subtitleMaxLines = 4,
+                        trailing = { ToysPillButton("去安装", openMod, Modifier.testTag("homebg.install_from_market")) },
                     )
-                    Button(
-                        onClick = {
-                            pendingPickerKind = null
-                            launchGallery(kind)
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("homebg.source.gallery"),
-                    ) {
-                        Text("从相册选择")
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            pendingPickerKind = null
-                            if (isVideo) videoFilePicker.launch(arrayOf("video/*"))
-                            else imageFilePicker.launch(arrayOf("image/*"))
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("homebg.source.file"),
-                    ) {
-                        Text("从文件选择")
-                    }
                 }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { pendingPickerKind = null }) { Text("取消") }
-            },
-        )
+                return@ToysPage
+            }
+
+            BackgroundPreview(status, revealArmed) { revealArmed = false }
+
+            if (!status.modEnabled) ToysGroup {
+                BlockedRow("自定义背景已停用", "游戏现在用官方背景，之前选的文件都还在。", "启用", controller::enableMod, enabled)
+            }
+
+            ToysGroup(title = "换背景") {
+                SourceRow("选图片", "homebg.pick_image", enabled, { launchGallery("image") }, { imageFilePicker.launch(arrayOf("image/*")) })
+                SourceRow("选视频", "homebg.pick_video", enabled, { launchGallery("video") }, { videoFilePicker.launch(arrayOf("video/*")) },
+                    subtitle = "会转成没有声音的 MP4，重启游戏后生效。")
+                ToysRow(
+                    "视频清晰度",
+                    subtitle = if (controller.videoMaxHeight == 720) "更流畅" else "更清楚，也更吃性能",
+                    rollingSubtitle = true,
+                    trailing = {
+                        SlidingPillSegmentedRow(
+                            options = listOf(720, 1080),
+                            selected = controller.videoMaxHeight,
+                            onSelect = controller::selectVideoResolution,
+                            enabled = enabled,
+                            equalWidth = false,
+                        ) { height, _ -> Text("${height}p", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+                    },
+                )
+                if (status.needsVideoUpgrade) ToysRow(
+                    "视频可能会卡",
+                    subtitle = "现在的模组是 ${status.installedVersion.ifBlank { "旧版本" }}，更新到 ${HomeBackgroundRepository.MinSmoothVideoVersion} 以上会流畅很多。",
+                    subtitleMaxLines = 3,
+                    trailing = { ToysPillButton("去更新", openMod) },
+                )
+            }
+
+            ToysGroup(title = "显示") {
+                ToysMenuRow(
+                    "填充方式",
+                    subtitle = if (status.supportsScaleMode) status.scaleMode.description
+                    else "模组要更新到 ${HomeBackgroundRepository.MinScaleModeVersion} 以上才生效。",
+                    value = status.scaleMode.label,
+                    enabled = enabled,
+                    rollingSubtitle = true,
+                    modifier = Modifier.testTag("homebg.scale"),
+                    items = HomeBackgroundRepository.ScaleMode.entries.map { mode ->
+                        ToysMenuItem(mode.label, selected = mode == status.scaleMode) { controller.setScaleMode(mode) }
+                    },
+                )
+                ToysSwitchRow(
+                    "隐藏官方主题动画", status.hideThemeVideo, controller::setHideThemeVideo,
+                    subtitle = "不挡住自定义背景，也更省电。", enabled = enabled,
+                )
+            }
+
+            if (status.modEnabled) ToysGroup {
+                ToysRow("恢复游戏默认背景", subtitle = "选过的文件会留着，随时能换回来。", enabled = enabled, trailing = {}, onClick = { restoreConfirm = true })
+            }
+        }
     }
 
     if (restoreConfirm) {
         ConfirmDialog(
             title = "恢复游戏默认主页背景？",
-            lines = listOf(
-                "会将 HomeBackgroundMod 移至停用目录。",
-                "你导入的图片和视频文件仍会保留在目录中，随时可以重新启用。",
-                "完全重启游戏后恢复官方背景。",
-            ),
+            lines = listOf("会停用「自定义主页背景」模组，选过的图片和视频都保留。", "完全重启游戏后生效。"),
             confirmLabel = "恢复默认",
             onConfirm = { restoreConfirm = false; controller.restoreDefault() },
             onDismiss = { restoreConfirm = false },
@@ -401,43 +199,41 @@ fun HomeBackgroundScreen(
     }
 }
 
+/** 选图片或视频：点开选从相册还是从文件里挑。 */
 @Composable
-private fun StatusCard(status: HomeBackgroundRepository.Status, revealArmed: Boolean = false, onRevealUsed: () -> Unit = {}) {
-    val scheme = MaterialTheme.colorScheme
-    val modeLabel = when (status.mode) {
-        "video" -> "视频背景"
-        "image" -> "图片背景"
-        "none" -> "已启用（暂无背景文件）"
-        else -> "未生效（已停用）"
-    }
-    Column(Modifier.fillMaxWidth().toysPanel().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("当前状态：$modeLabel", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "模组版本：v${status.installedVersion.ifBlank { "未知" }}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                )
-            }
-        }
+private fun ToysGroupScope.SourceRow(
+    title: String,
+    tag: String,
+    enabled: Boolean,
+    onGallery: () -> Unit,
+    onFile: () -> Unit,
+    subtitle: String? = null,
+) = ToysMenuRow(
+    title,
+    items = listOf(ToysMenuItem("从相册选", onClick = onGallery), ToysMenuItem("从文件选", onClick = onFile)),
+    subtitle = subtitle,
+    enabled = enabled,
+    modifier = Modifier.testTag(tag),
+)
 
-        when (status.mode) {
-            "video" -> {
-                Text(
-                    "视频文件：${status.videoFile}（${Formats.bytes(status.videoSize)}）",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                )
-            }
-            "image" -> {
-                Text(
-                    "图片文件：${status.imageFile}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                )
-                PreviewImage(status.imagePreviewFile, revealArmed, onRevealUsed)
-            }
+/** 现在的背景。视频不解码画面，只写文件名和大小。 */
+@Composable
+private fun BackgroundPreview(status: HomeBackgroundRepository.Status, revealArmed: Boolean, onRevealUsed: () -> Unit) {
+    Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).toysPanel(), contentAlignment = Alignment.Center) {
+        if (status.mode == "image") {
+            PreviewImage(status.imagePreviewFile, revealArmed, onRevealUsed)
+            return@Box
+        }
+        Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                when (status.mode) {
+                    "video" -> "现在是视频背景"
+                    "none" -> "还没有选背景"
+                    else -> "现在是游戏默认背景"
+                },
+                style = MaterialTheme.typography.titleSmall,
+            )
+            if (status.mode == "video") HintText("${status.videoFile}，${Formats.bytes(status.videoSize)}")
         }
     }
 }
@@ -461,11 +257,7 @@ private fun PreviewImage(file: File?, revealArmed: Boolean, onRevealUsed: () -> 
     val film = rememberReplaceReveal(key, loaded?.takeIf { it.second != null }?.first, revealArmed, onRevealUsed)
     val img = loaded?.second ?: return
     Box(
-        Modifier
-            .fillMaxWidth()
-            .aspectRatio(16f / 9f)
-            .clip(ToysShape.Small)
-            .background(MaterialTheme.colorScheme.secondaryContainer),
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.secondaryContainer),
     ) {
         Image(
             bitmap = img,

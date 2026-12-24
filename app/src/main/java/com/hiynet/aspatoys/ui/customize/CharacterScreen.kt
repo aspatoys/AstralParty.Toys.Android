@@ -1,5 +1,23 @@
 package com.hiynet.aspatoys.ui.customize
 
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.runtime.key
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import com.hiynet.aspatoys.R
+import com.hiynet.aspatoys.ui.components.ToysGroup
+import com.hiynet.aspatoys.ui.components.ToysGroupScope
+import com.hiynet.aspatoys.ui.components.ToysMenuItem
+import com.hiynet.aspatoys.ui.components.ToysPage
+import com.hiynet.aspatoys.ui.components.ToysPillButton
+import com.hiynet.aspatoys.ui.components.ToysRow
+import com.hiynet.aspatoys.ui.components.ToysRowText
+import com.hiynet.aspatoys.ui.components.ToysSwitchRow
+import com.hiynet.aspatoys.ui.components.ToysTopBar
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.animation.AnimatedContent
@@ -7,27 +25,16 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
@@ -44,8 +51,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.data.characters.CharacterBinding
 import com.hiynet.aspatoys.data.characters.CharacterLayout
@@ -53,9 +58,10 @@ import com.hiynet.aspatoys.data.characters.CharacterManifest
 import com.hiynet.aspatoys.data.characters.CharacterSkinFormat
 import com.hiynet.aspatoys.data.characters.CharacterSkins
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
+import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
+import com.hiynet.aspatoys.ui.motion.toysShuttle
 import com.hiynet.aspatoys.ui.theme.ToysShape
-import com.hiynet.aspatoys.ui.theme.toysPanel
-import com.hiynet.aspatoys.ui.theme.toysSelected
+import kotlinx.coroutines.launch
 
 private val ZipTypes = arrayOf("application/zip", "application/octet-stream", "*/*")
 
@@ -64,8 +70,9 @@ private data class CharacterPage(val schemeId: String?, val manifest: CharacterM
     val key get() = "$depth:${schemeId.orEmpty()}:${manifest?.id.orEmpty()}"
 }
 
+/** 旧版角色：方案 → 方案里的人物 → 自定义皮肤包，三层页面。 */
 @Composable
-fun CharacterScreen(controller: CharacterController, onBack: (() -> Unit)? = null, modifier: Modifier = Modifier) {
+internal fun CharacterScreen(controller: CharacterController, onBack: () -> Unit, bottomInset: Dp) {
     LaunchedEffect(Unit) { controller.enter() }
     val schemeId = controller.openScheme
     val packageId = controller.openPackage
@@ -74,30 +81,29 @@ fun CharacterScreen(controller: CharacterController, onBack: (() -> Unit)? = nul
     }
     val pages = rememberSaveableStateHolder()
     val reduced = rememberReducedMotion()
-    Column(modifier.fillMaxSize()) {
+    CustomizeFrame(controller, bottomInset) {
         AnimatedContent(
             targetState = CharacterPage(schemeId, controller.manifest(packageId)),
             contentKey = { it.key },
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            transitionSpec = { customizeTransition(targetState.depth > initialState.depth, reduced) },
+            modifier = Modifier.fillMaxSize(),
+            transitionSpec = { toysShuttle(forward = targetState.depth > initialState.depth, reduced = reduced) },
             label = "character-pages",
         ) { page ->
             pages.SaveableStateProvider(page.key) {
                 when {
-                    page.manifest != null -> PackageEditor(controller, page.manifest, Modifier.fillMaxSize())
-                    page.schemeId != null -> SchemeDetail(controller, page.schemeId, Modifier.fillMaxSize())
-                    else -> SchemeList(controller, onBack, Modifier.fillMaxSize())
+                    page.manifest != null -> PackageEditor(controller, page.manifest, bottomInset)
+                    page.schemeId != null -> SchemeDetail(controller, page.schemeId, bottomInset)
+                    else -> SchemeList(controller, onBack, bottomInset)
                 }
             }
         }
-        CustomizeFooter(controller)
     }
 }
 
 // ====================================================================== 方案列表
 
 @Composable
-private fun SchemeList(controller: CharacterController, onBack: (() -> Unit)?, modifier: Modifier) {
+private fun SchemeList(controller: CharacterController, onBack: () -> Unit, bottomInset: Dp) {
     var createOpen by rememberSaveable { mutableStateOf(false) }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var exportId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -107,40 +113,33 @@ private fun SchemeList(controller: CharacterController, onBack: (() -> Unit)?, m
         val id = exportId; if (uri != null && id != null) controller.exportScheme(id, uri); exportId = null
     }
     val settings = controller.settings
-    LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            CustomizeSubHeader(
-                title = "旧版角色",
-                subtitle = "把人物换成其他官方皮肤，或用自己的立绘、动画与文案。",
-                onBack = onBack,
-                busy = controller.busy,
-                onRefresh = controller::refresh,
+    ToysPage(bottomInset) {
+        ToysTopBar("旧版角色", onBack = onBack) {
+            RefreshAction(controller.busy, controller::refresh)
+            val usable = !controller.busy && settings != null
+            MoreMenu(
+                listOf(
+                    ToysMenuItem("新建方案", enabled = usable) { createOpen = true },
+                    ToysMenuItem("导入方案 ZIP", enabled = usable) { importPicker.launch(ZipTypes) },
+                ),
+                icon = R.drawable.ic_add,
+                label = "新建或导入方案",
+                modifier = Modifier.offset(x = 12.dp),
             )
         }
-        controller.problem?.let { item { CustomizePanel { HintText(it) } } }
+        controller.problem?.let { ToysGroup { ToysRow("现在改不了", subtitle = it, subtitleMaxLines = 4) } }
         if (settings != null) {
-            item { RuntimePanel(controller, settings) }
-            item {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(onClick = { createOpen = true }, enabled = !controller.busy, modifier = Modifier.weight(1f)) { Text("新建方案") }
-                    OutlinedButton(onClick = { importPicker.launch(ZipTypes) }, enabled = !controller.busy, modifier = Modifier.weight(1f)) { Text("导入方案 ZIP") }
+            RuntimeGroup(controller, settings)
+            ToysGroup(title = "方案，同时只能启用一个") {
+                if (controller.schemes.isEmpty()) ToysRow("还没有方案", subtitle = "点右上角的加号新建，或导入 Win 版的方案。")
+                controller.schemes.forEach { profile ->
+                    SchemeRow(controller, profile, settings.activeSchemeId == profile.id,
+                        onMeta = { metaId = profile.id },
+                        onExport = { exportId = profile.id; exportPicker.launch("${profile.id}.zip") },
+                        onDelete = { deleteId = profile.id })
                 }
-            }
-            item { HintText("一个方案是一组人物皮肤搭配；同一时间只启用一个方案。添加或修改人物后，完全退出并重启游戏才会生效。") }
-            if (controller.schemes.isEmpty() && !controller.busy) item {
-                CustomizePanel {
-                    PanelTitle("还没有角色方案", "新建一个方案，先给搭配起个名字，之后再添加人物皮肤；也可以导入 Win 版导出的方案 ZIP。")
-                }
-            }
-            items(controller.schemes, key = { it.id }) { profile ->
-                SchemeCard(controller, profile, settings.activeSchemeId == profile.id,
-                    onOpen = { controller.showScheme(profile.id) },
-                    onMeta = { metaId = profile.id },
-                    onExport = { exportId = profile.id; exportPicker.launch("${profile.id}.zip") },
-                    onDelete = { deleteId = profile.id })
             }
         }
-        item { Spacer(Modifier.height(8.dp)) }
     }
     if (createOpen) {
         var name by remember { mutableStateOf("") }
@@ -163,62 +162,67 @@ private fun SchemeList(controller: CharacterController, onBack: (() -> Unit)?, m
     }
 }
 
+/** 角色皮肤模组的状态：缺了就装，旧了就更新。 */
 @Composable
-private fun RuntimePanel(controller: CharacterController, settings: CharacterSkins.Settings) {
-    CustomizePanel {
-        val mod = settings.mod
-        val active = settings.activeSchemeId.takeIf { it.isNotEmpty() }
-        PanelTitle("角色皮肤模组", when {
-            !mod.installed -> "未安装 · 先安装角色皮肤模组，方案才能在游戏里生效"
-            !mod.enabled -> "CharacterSkinMod ${mod.version} · 已停用"
-            else -> "CharacterSkinMod ${mod.version} · " + (active?.let { "启用方案「${controller.schemeName(it)}」" } ?: "未启用方案")
-        })
-        if (!controller.runtimeBundled) HintText("这个安装包没有打包角色皮肤模组，请更新应用。", error = true)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (controller.updateRequired) Button(onClick = controller::installRuntime, enabled = !controller.busy) {
-                Text(if (mod.installed) "更新到 ${controller.bundledVersion}" else "安装")
-            }
-            if (active != null) OutlinedButton(onClick = controller::deactivate, enabled = !controller.busy) { Text("停用方案") }
+private fun RuntimeGroup(controller: CharacterController, settings: CharacterSkins.Settings) {
+    val mod = settings.mod
+    val enabled = !controller.busy
+    val status = settings.status
+    ToysGroup {
+        when {
+            !controller.runtimeBundled -> ToysRow("用不了角色皮肤", subtitle = "这个安装包里没有角色皮肤模组，请更新应用。")
+            controller.updateRequired -> BlockedRow(
+                if (mod.installed) "角色皮肤模组有新版本" else "还没装角色皮肤模组",
+                if (mod.installed) "现在是 ${mod.version}，可更新到 ${controller.bundledVersion}。" else "应用里自带一份，装上后方案才会生效。",
+                if (mod.installed) "更新" else "安装", controller::installRuntime, enabled,
+            )
+            else -> ToysRow("角色皮肤模组", subtitle = if (mod.enabled) "已启用" else "已停用，启用任意方案会一起打开。", value = mod.version)
         }
-        settings.status?.let { status ->
-            val state = when (status.state) { "Applied" -> "已生效"; "Failed" -> "应用失败"; "Disabled" -> "未启用"; else -> status.state }
-            HintText("上次游戏内状态：$state" + (if (status.activeSchemeId.isNotEmpty()) " · 方案 ${status.activeSchemeId}" else "") +
-                (if (status.error.isNotEmpty()) " · ${status.error}" else ""), error = status.state == "Failed")
-            if (status.warnings.isNotEmpty()) HintText("警告：" + status.warnings.take(3).joinToString("；"))
-        }
+        if (status != null && status.state == "Failed") ToysRow(
+            "上次在游戏里没换成",
+            subtitle = status.error.ifEmpty { status.warnings.take(3).joinToString("；") }.ifEmpty { "没有更多信息。" },
+            subtitleMaxLines = 5,
+        ) else if (status != null && status.warnings.isNotEmpty()) ToysRow(
+            "上次在游戏里有警告", subtitle = status.warnings.take(3).joinToString("；"), subtitleMaxLines = 5,
+        )
     }
 }
 
 @Composable
-private fun SchemeCard(controller: CharacterController, profile: CharacterSkins.SchemeProfile, active: Boolean,
-                       onOpen: () -> Unit, onMeta: () -> Unit, onExport: () -> Unit, onDelete: () -> Unit) {
-    var menu by remember { mutableStateOf(false) }
+private fun ToysGroupScope.SchemeRow(
+    controller: CharacterController, profile: CharacterSkins.SchemeProfile, active: Boolean,
+    onMeta: () -> Unit, onExport: () -> Unit, onDelete: () -> Unit,
+) {
     val scheme = profile.scheme
-    Column(Modifier.fillMaxWidth().toysPanel()
-        .toysSelected(active)
-        .clickable(enabled = !controller.busy && scheme != null, onClick = onOpen).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(scheme?.name?.ifBlank { null } ?: "未命名方案", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (active) Badge("已启用")
-        }
-        if (scheme != null) HintNumber(scheme.author.takeIf { it.isNotBlank() }?.let { "作者 $it · " }.orEmpty(), "${scheme.rules.size}", " 个人物 · ${profile.id}")
-        else HintText(profile.id)
-        profile.error?.let { HintText(it, error = true) }
-        if (scheme != null && scheme.rules.isNotEmpty()) HintText(scheme.rules.take(6).joinToString("、") { controller.catalog.heroName(it.heroId) } + if (scheme.rules.size > 6) " 等" else "")
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (!active) Button(onClick = { controller.activate(profile.id) }, enabled = !controller.busy && profile.error == null) { Text("启用") }
-            TextButton(onClick = onOpen, enabled = !controller.busy && scheme != null) { Text("打开") }
-            Spacer(Modifier.weight(1f))
-            Column {
-                TextButton(onClick = { menu = true }, enabled = !controller.busy) { Text("更多") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    if (scheme != null) DropdownMenuItem(text = { Text("编辑方案信息…") }, onClick = { menu = false; onMeta() })
-                    if (scheme != null) DropdownMenuItem(text = { Text("导出方案 ZIP") }, onClick = { menu = false; onExport() })
-                    DropdownMenuItem(text = { Text("删除方案…") }, onClick = { menu = false; onDelete() })
-                }
+    val enabled = !controller.busy
+    ToysRow(
+        title = scheme?.name?.ifBlank { null } ?: "未命名方案",
+        key = profile.id,
+        subtitle = when {
+            profile.error != null -> profile.error
+            scheme == null || scheme.rules.isEmpty() -> "还没有人物"
+            else -> scheme.rules.take(4).joinToString("、") { controller.catalog.heroName(it.heroId) } + if (scheme.rules.size > 4) " 等 ${scheme.rules.size} 个人物" else ""
+        },
+        enabled = enabled,
+        onClick = { if (scheme != null) controller.showScheme(profile.id) },
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(
+                    checked = active,
+                    onCheckedChange = { if (it) controller.activate(profile.id) else controller.deactivate() },
+                    enabled = enabled && profile.error == null,
+                    modifier = Modifier.semantics { contentDescription = "启用这个方案" },
+                )
+                MoreMenu(
+                    listOfNotNull(
+                        if (scheme != null) ToysMenuItem("改名称和简介", enabled = enabled, onClick = onMeta) else null,
+                        if (scheme != null) ToysMenuItem("导出 ZIP", enabled = enabled, onClick = onExport) else null,
+                        ToysMenuItem("删除方案", danger = true, enabled = enabled, onClick = onDelete),
+                    ),
+                )
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -239,38 +243,42 @@ private fun SchemeMetaDialog(name0: String, author0: String, desc0: String, onDi
 // ====================================================================== 方案详情
 
 @Composable
-private fun SchemeDetail(controller: CharacterController, schemeId: String, modifier: Modifier) {
+private fun SchemeDetail(controller: CharacterController, schemeId: String, bottomInset: Dp) {
     val scheme = controller.scheme(schemeId)
     var ruleDialog by remember { mutableStateOf<CharacterBinding?>(null) }
     var addOpen by remember { mutableStateOf(false) }
     var removeRule by remember { mutableStateOf<CharacterBinding?>(null) }
     val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) controller.importPackage(schemeId, it) }
     val active = controller.settings?.activeSchemeId == schemeId
-    LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { TextButton(onClick = { controller.showScheme(null) }) { Text("‹ 方案列表") } }
-        if (scheme == null) { item { HintText("方案读取失败，请返回刷新。", error = true) }; return@LazyColumn }
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(scheme.name.ifBlank { "未命名方案" }, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    if (active) Badge("已启用")
-                }
-                if (scheme.description.isNotBlank()) HintText(scheme.description)
-                HintText("添加或修改人物后，完全退出并重启游戏才会生效")
+    val enabled = !controller.busy
+    ToysPage(bottomInset) {
+        ToysTopBar(scheme?.name?.ifBlank { null } ?: "未命名方案", onBack = { controller.showScheme(null) }, subtitle = scheme?.description) {
+            MoreMenu(
+                listOf(
+                    ToysMenuItem("添加人物皮肤", enabled = enabled && scheme != null) { addOpen = true },
+                    ToysMenuItem("导入皮肤包 ZIP", enabled = enabled && scheme != null) { importPicker.launch(ZipTypes) },
+                ),
+                icon = R.drawable.ic_add,
+                label = "添加人物皮肤",
+                modifier = Modifier.offset(x = 12.dp),
+            )
+        }
+        if (scheme == null) {
+            ToysGroup { ToysRow("方案读不出来", subtitle = "返回后点「刷新」再试。") }
+            return@ToysPage
+        }
+        ToysGroup {
+            ToysSwitchRow(
+                "启用这个方案", active, { if (it) controller.activate(schemeId) else controller.deactivate() },
+                subtitle = "改动要完全重启游戏才生效。", enabled = enabled,
+            )
+        }
+        ToysGroup(title = "人物") {
+            if (scheme.rules.isEmpty()) ToysRow("还没有人物", subtitle = "点右上角的加号，选一个人物和要换的外观。")
+            scheme.rules.forEach { rule ->
+                RuleRow(controller, rule, onEdit = { ruleDialog = rule }, onOpenPackage = { controller.showPackage(rule.customPackageId) }, onRemove = { removeRule = rule })
             }
         }
-        item {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { addOpen = true }, enabled = !controller.busy) { Text("添加人物皮肤") }
-                OutlinedButton(onClick = { importPicker.launch(ZipTypes) }, enabled = !controller.busy) { Text("导入皮肤包 ZIP") }
-                if (!active) OutlinedButton(onClick = { controller.activate(schemeId) }, enabled = !controller.busy) { Text("启用此方案") }
-            }
-        }
-        if (scheme.rules.isEmpty()) item { CustomizePanel { HintText("这个方案还没有人物。点「添加人物皮肤」选人物与外观，或导入别人分享的皮肤包 ZIP。") } }
-        items(scheme.rules, key = { it.id }) { rule ->
-            RuleCard(controller, rule, onEdit = { ruleDialog = rule }, onOpenPackage = { controller.showPackage(rule.customPackageId) }, onRemove = { removeRule = rule })
-        }
-        item { Spacer(Modifier.height(8.dp)) }
     }
     if (addOpen) RuleDialog(controller, schemeId, null) { addOpen = false }
     ruleDialog?.let { rule -> RuleDialog(controller, schemeId, rule) { ruleDialog = null } }
@@ -285,33 +293,35 @@ private fun SchemeDetail(controller: CharacterController, schemeId: String, modi
 }
 
 @Composable
-private fun RuleCard(controller: CharacterController, rule: CharacterBinding, onEdit: () -> Unit, onOpenPackage: () -> Unit, onRemove: () -> Unit) {
+private fun RuleRow(controller: CharacterController, rule: CharacterBinding, onEdit: () -> Unit, onOpenPackage: () -> Unit, onRemove: () -> Unit) {
     val cat = controller.catalog
     val manifest = controller.manifest(rule.customPackageId)
     val pkgError = rule.customPackageId.takeIf { it.isNotEmpty() }?.let { id -> controller.packages[id]?.error ?: if (controller.packages[id] == null) "找不到皮肤包" else null }
-    Row(Modifier.fillMaxWidth().toysPanel().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    val enabled = !controller.busy
+    Row(
+        Modifier.fillMaxWidth().clip(ToysShape.Medium).clickable(enabled = enabled, onClick = if (manifest != null) onOpenPackage else onEdit).padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         val thumb = manifest?.let { controller.thumbnail(it) }
-        AsyncPreview(thumb?.let { "${manifest.id}|$it" }, Modifier.size(64.dp), cat.heroName(rule.heroId).take(2), ContentScale.Crop) {
+        AsyncPreview(thumb?.let { "${manifest.id}|$it" }, Modifier.size(52.dp), cat.heroName(rule.heroId).take(2), ContentScale.Crop) {
             thumb?.let { controller.packageImage(manifest.id, it) }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(cat.heroName(rule.heroId), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            HintText(if (rule.targetSkinItemId == 0) "替换这个人物的全部原皮肤" else "替换「${cat.skinLabel(rule.targetSkinItemId)}」")
-            val source = when {
-                rule.customPackageId.isNotEmpty() && rule.officialSourceSkinItemId != 0 -> "自定义 + 官方基础「${cat.skinLabel(rule.officialSourceSkinItemId)}」"
-                rule.customPackageId.isNotEmpty() -> "自定义皮肤「${manifest?.name ?: rule.customPackageId}」"
-                else -> "官方皮肤「${cat.skinLabel(rule.officialSourceSkinItemId)}」"
-            }
-            HintText(source)
-            pkgError?.let { HintText(it, error = true) }
+        val source = when {
+            rule.customPackageId.isNotEmpty() && rule.officialSourceSkinItemId != 0 -> "自定义加「${cat.skinLabel(rule.officialSourceSkinItemId)}」"
+            rule.customPackageId.isNotEmpty() -> "「${manifest?.name ?: rule.customPackageId}」"
+            else -> "「${cat.skinLabel(rule.officialSourceSkinItemId)}」"
         }
-        Column(horizontalAlignment = Alignment.End) {
-            if (manifest != null) TextButton(onClick = onOpenPackage, enabled = !controller.busy) { Text("编辑皮肤包") }
-            Row {
-                TextButton(onClick = onEdit, enabled = !controller.busy) { Text("修改") }
-                TextButton(onClick = onRemove, enabled = !controller.busy) { Text("移除") }
-            }
-        }
+        val target = if (rule.targetSkinItemId == 0) "全部皮肤" else "「${cat.skinLabel(rule.targetSkinItemId)}」"
+        ToysRowText(cat.heroName(rule.heroId), pkgError ?: "${target}换成$source", error = pkgError != null)
+        MoreMenu(
+            listOfNotNull(
+                if (manifest != null) ToysMenuItem("编辑皮肤包", enabled = enabled, onClick = onOpenPackage) else null,
+                ToysMenuItem("改人物和来源", enabled = enabled, onClick = onEdit),
+                ToysMenuItem("移除", danger = true, enabled = enabled, onClick = onRemove),
+            ),
+            label = "修改${cat.heroName(rule.heroId)}",
+        )
     }
 }
 
@@ -375,7 +385,7 @@ private fun RuleDialog(controller: CharacterController, schemeId: String, rule: 
 // ====================================================================== 皮肤包编辑
 
 @Composable
-private fun PackageEditor(controller: CharacterController, manifest: CharacterManifest, modifier: Modifier) {
+private fun PackageEditor(controller: CharacterController, manifest: CharacterManifest, bottomInset: Dp) {
     var tab by rememberSaveable { mutableStateOf("图片") }
     var pendingSlot by remember { mutableStateOf<String?>(null) }
     var framesAction by remember { mutableStateOf<String?>(null) }
@@ -392,52 +402,44 @@ private fun PackageEditor(controller: CharacterController, manifest: CharacterMa
     }
     val exportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { if (it != null) controller.exportPackage(manifest.id, it) }
     val cat = controller.catalog
-    LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { controller.showPackage(null) }) { Text("‹ 返回方案") }
-                Spacer(Modifier.weight(1f))
-                var menu by remember { mutableStateOf(false) }
-                Column {
-                    TextButton(onClick = { menu = true }, enabled = !controller.busy) { Text("更多") }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("编辑皮肤包信息…") }, onClick = { menu = false; metaOpen = true })
-                        DropdownMenuItem(text = { Text("导出皮肤包 ZIP") }, onClick = { menu = false; exportPicker.launch("${manifest.id}.zip") })
-                        DropdownMenuItem(text = { Text("删除皮肤包…") }, onClick = { menu = false; deleteOpen = true })
+    ToysPage(bottomInset) {
+        ToysTopBar(
+            manifest.name.ifBlank { manifest.id },
+            onBack = { controller.showPackage(null) },
+            subtitle = "${cat.heroName(manifest.heroId)}，${cat.skinLabel(manifest.skinItemId)}。没换的部分用游戏原版，改动要重启游戏才生效。",
+        ) {
+            MoreMenu(
+                listOf(
+                    ToysMenuItem("改名称和简介", enabled = !controller.busy) { metaOpen = true },
+                    ToysMenuItem("导出 ZIP", enabled = !controller.busy) { exportPicker.launch("${manifest.id}.zip") },
+                    ToysMenuItem("删除皮肤包", danger = true, enabled = !controller.busy) { deleteOpen = true },
+                ),
+                modifier = Modifier.offset(x = 12.dp),
+            )
+        }
+        SlidingPillSegmentedRow(
+            options = listOf("图片", "动画", "文案", "布局"),
+            selected = tab,
+            onSelect = { tab = it },
+            modifier = Modifier.fillMaxWidth(),
+        ) { label, _ -> Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+        when (tab) {
+            "图片" -> ToysGroup {
+                val slots = CharacterSkinFormat.ImageSlots + manifest.images.keys.filter { it.startsWith("asset:") }
+                slots.forEach { slot -> ImageSlotRow(controller, manifest, slot, onPick = { pendingSlot = slot; imagePicker.launch(arrayOf("image/*")) }) }
+            }
+            "动画" -> {
+                HintText("一次选多张 PNG 或 JPG，按文件名排成一段动作。", Modifier.padding(horizontal = 4.dp))
+                ToysGroup {
+                    val actions = CharacterSkinFormat.Actions.map { it.first } + manifest.animations.keys.filter { key -> CharacterSkinFormat.Actions.none { it.first == key } }
+                    actions.forEach { action ->
+                        ActionRow(controller, manifest, action, onImport = { pendingFramesAction = action; framesPicker.launch(arrayOf("image/png", "image/jpeg")) })
                     }
                 }
             }
+            "文案" -> CharacterSkinFormat.TextSlots.forEach { slot -> key(slot) { TextSlotRow(controller, manifest, slot) } }
+            else -> LayoutPanel(controller, manifest)
         }
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(manifest.name.ifBlank { manifest.id }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                HintText("${cat.heroName(manifest.heroId)} · ${cat.skinLabel(manifest.skinItemId)}" + if (manifest.author.isNotBlank()) " · 作者 ${manifest.author}" else "")
-                HintText("留空的槽位沿用游戏原版素材。图片按原版尺寸铺满居中裁切；完全退出并重启游戏后生效。")
-            }
-        }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("图片", "动画", "文案", "布局").forEach { label -> FilterChip(selected = tab == label, onClick = { tab = label }, label = { Text(label) }) }
-            }
-        }
-        when (tab) {
-            "图片" -> {
-                val slots = CharacterSkinFormat.ImageSlots + manifest.images.keys.filter { it.startsWith("asset:") }
-                items(slots, key = { "slot:$it" }) { slot ->
-                    ImageSlotRow(controller, manifest, slot, onPick = { pendingSlot = slot; imagePicker.launch(arrayOf("image/*")) })
-                }
-            }
-            "动画" -> {
-                item { HintText("战斗内小人的逐帧动作。一次选多张 PNG/JPG，按文件名排序作为帧序列；没给的动作保留游戏原版。") }
-                val actions = CharacterSkinFormat.Actions.map { it.first } + manifest.animations.keys.filter { key -> CharacterSkinFormat.Actions.none { it.first == key } }
-                items(actions, key = { "action:$it" }) { action ->
-                    ActionRow(controller, manifest, action, onImport = { pendingFramesAction = action; framesPicker.launch(arrayOf("image/png", "image/jpeg")) })
-                }
-            }
-            "文案" -> items(CharacterSkinFormat.TextSlots, key = { "text:$it" }) { slot -> TextSlotRow(controller, manifest, slot) }
-            else -> item { LayoutPanel(controller, manifest) }
-        }
-        item { Spacer(Modifier.height(8.dp)) }
     }
     framesAction?.let { action ->
         var fps by remember { mutableStateOf("15") }
@@ -456,7 +458,7 @@ private fun PackageEditor(controller: CharacterController, manifest: CharacterMa
     if (metaOpen) SchemeMetaDialog(manifest.name, manifest.author, manifest.description, { metaOpen = false }) { n, a, d -> metaOpen = false; controller.updatePackageMeta(manifest.id, n, a, d) }
     if (deleteOpen) ConfirmDialog(
         title = "删除皮肤包「${manifest.name.ifBlank { manifest.id }}」？",
-        lines = listOf("皮肤包会移到皮肤目录的 .deleted 文件夹", "想留个备份，先在「更多」里「导出皮肤包 ZIP」"),
+        lines = listOf("皮肤包会移到皮肤目录的 .deleted 文件夹。", "想留一份的话，先用菜单里的「导出 ZIP」备份。"),
         footnote = "还被方案引用的皮肤包不能删除，请先在方案里移除那条规则。",
         confirmLabel = "删除", danger = true, onConfirm = { deleteOpen = false; controller.deletePackage(manifest.id) }, onDismiss = { deleteOpen = false },
     )
@@ -466,37 +468,39 @@ private fun PackageEditor(controller: CharacterController, manifest: CharacterMa
 private fun ImageSlotRow(controller: CharacterController, manifest: CharacterManifest, slot: String, onPick: () -> Unit) {
     val path = manifest.images[slot]
     val size = controller.catalog.slotSize(manifest.heroId, manifest.skinItemId, slot)
-    Row(Modifier.fillMaxWidth().toysPanel(ToysShape.Medium).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        AsyncPreview(path?.let { "${manifest.id}|$it" }, Modifier.size(72.dp), "原版", reveal = true) { path?.let { controller.packageImage(manifest.id, it) } }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(CharacterSkinFormat.slotLabel(slot), style = MaterialTheme.typography.titleSmall)
-                if (path != null) Badge("已自定义") else Badge("使用原版", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            HintText(CharacterSkinFormat.SlotDescriptions[slot] ?: "角色皮肤图片槽位，留空则沿用游戏原版素材。")
-            HintText(if (size?.verified == true) "原版尺寸 ${size.width}×${size.height}" else "原版尺寸未知，按原图比例导入")
-        }
-        Column(horizontalAlignment = Alignment.End) {
-            TextButton(onClick = onPick, enabled = !controller.busy) { Text("替换") }
-            if (path != null) TextButton(onClick = { controller.clearImage(manifest.id, slot) }, enabled = !controller.busy) { Text("恢复原版") }
-        }
+    val enabled = !controller.busy
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        AsyncPreview(path?.let { "${manifest.id}|$it" }, Modifier.size(64.dp), "原版", reveal = true) { path?.let { controller.packageImage(manifest.id, it) } }
+        ToysRowText(
+            CharacterSkinFormat.slotLabel(slot),
+            listOfNotNull(CharacterSkinFormat.SlotDescriptions[slot], if (size?.verified == true) "${size.width}×${size.height}" else null).joinToString("，"),
+            subtitleMaxLines = 3,
+        )
+        SlotActions(path != null, enabled, onPick) { controller.clearImage(manifest.id, slot) }
     }
 }
 
 @Composable
 private fun ActionRow(controller: CharacterController, manifest: CharacterManifest, action: String, onImport: () -> Unit) {
     val animation = manifest.animations[action]
-    Row(Modifier.fillMaxWidth().toysPanel(ToysShape.Medium).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    val enabled = !controller.busy
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
         val first = animation?.frames?.firstOrNull()
-        AsyncPreview(first?.let { "${manifest.id}|$it" }, Modifier.size(56.dp), "原版") { first?.let { controller.packageImage(manifest.id, it) } }
-        Column(Modifier.weight(1f)) {
-            Text("${CharacterSkinFormat.actionLabel(action)}（$action）", style = MaterialTheme.typography.titleSmall)
-            HintText(animation?.let { "${it.frames.size} 帧 · ${"%.0f".format(it.fps)} fps · ${if (it.loop) "循环" else "单次"}" } ?: "使用原版动画")
-        }
-        Column(horizontalAlignment = Alignment.End) {
-            TextButton(onClick = onImport, enabled = !controller.busy) { Text("导入帧") }
-            if (animation != null) TextButton(onClick = { controller.clearAction(manifest.id, action) }, enabled = !controller.busy) { Text("清除") }
-        }
+        AsyncPreview(first?.let { "${manifest.id}|$it" }, Modifier.size(52.dp), "原版") { first?.let { controller.packageImage(manifest.id, it) } }
+        ToysRowText(
+            CharacterSkinFormat.actionLabel(action),
+            animation?.let { "${it.frames.size} 帧，每秒 ${"%.0f".format(it.fps)} 帧，${if (it.loop) "循环" else "播一次"}" } ?: "原版动画",
+        )
+        SlotActions(animation != null, enabled, onImport) { controller.clearAction(manifest.id, action) }
+    }
+}
+
+/** 换成自己的；换过之后多一个「恢复原版」。 */
+@Composable
+private fun SlotActions(changed: Boolean, enabled: Boolean, onReplace: () -> Unit, onReset: () -> Unit) {
+    Column(horizontalAlignment = Alignment.End) {
+        ToysPillButton(if (changed) "重选" else "替换", onReplace, enabled = enabled)
+        if (changed) ToysPillButton("恢复原版", onReset, enabled = enabled, tonal = false)
     }
 }
 
@@ -505,16 +509,13 @@ private fun TextSlotRow(controller: CharacterController, manifest: CharacterMani
     val saved = manifest.texts[slot]
     var text by remember(manifest.id, saved) { mutableStateOf(saved ?: "") }
     CustomizePanel {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(CharacterSkinFormat.slotLabel(slot), style = MaterialTheme.typography.titleSmall)
-            if (saved != null) Badge("已自定义") else Badge("使用原版", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        Text(CharacterSkinFormat.slotLabel(slot), style = MaterialTheme.typography.titleSmall)
         OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth(), minLines = if (slot in setOf("Biography", "Lines", "SkinLong")) 3 else 1,
             placeholder = { Text("留空沿用官方文案") })
         if (slot !in setOf("SkinLong", "SkinShort")) HintText("同一方案里同一人物的多条规则，这项文案必须一致。")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (text != (saved ?: "")) Button(onClick = { controller.setText(manifest.id, slot, text.ifEmpty { null }) }, enabled = !controller.busy && text.length <= 32000) { Text("保存") }
-            if (saved != null) TextButton(onClick = { controller.setText(manifest.id, slot, null) }, enabled = !controller.busy) { Text("恢复官方文案") }
+            if (text != (saved ?: "")) ToysPillButton("保存", { controller.setText(manifest.id, slot, text.ifEmpty { null }) }, enabled = !controller.busy && text.length <= 32000)
+            if (saved != null) ToysPillButton("恢复官方文案", { controller.setText(manifest.id, slot, null) }, enabled = !controller.busy, tonal = false)
         }
     }
 }
@@ -531,12 +532,15 @@ private fun LayoutPanel(controller: CharacterController, manifest: CharacterMani
     var hudX by remember(manifest) { mutableStateOf(l.hudOffsetX.toString()) }
     var hudY by remember(manifest) { mutableStateOf(l.hudOffsetY.toString()) }
     CustomizePanel {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().toggleable(useOriginal, role = Role.Switch, onValueChange = { useOriginal = it }),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Column(Modifier.weight(1f)) {
-                Text("沿用原帧锚点与像素密度", style = MaterialTheme.typography.bodyMedium)
-                HintText("推荐开启：自定义帧按对应原帧的 pivot / PPU 摆放，不用手动对齐")
+                Text("沿用原版的位置和大小", style = MaterialTheme.typography.titleSmall)
+                HintText("推荐开着，不用自己对齐。")
             }
-            Switch(useOriginal, { useOriginal = it })
+            Switch(useOriginal, null)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             NumberField("锚点 X (0~1)", pivotX, { pivotX = it }, Modifier.weight(1f))
@@ -552,10 +556,10 @@ private fun LayoutPanel(controller: CharacterController, manifest: CharacterMani
             NumberField("HUD 纵向偏移", hudY, { hudY = it }, Modifier.weight(1f))
         }
         val values = listOf(pivotX, pivotY, ppu, scale, hudScale, hudX, hudY).map { it.toFloatOrNull() }
-        Button(onClick = {
+        ToysPillButton("保存布局", {
             val (px, py, p, s, hs, hx, hy) = values.map { it!! }
             controller.setLayout(manifest.id, useOriginal, CharacterLayout(px, py, p, s, hs, hx, hy))
-        }, enabled = !controller.busy && values.all { it != null }) { Text("保存布局") }
+        }, enabled = !controller.busy && values.all { it != null })
     }
 }
 

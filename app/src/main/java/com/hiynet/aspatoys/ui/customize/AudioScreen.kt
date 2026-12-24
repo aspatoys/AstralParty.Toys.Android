@@ -1,36 +1,36 @@
 package com.hiynet.aspatoys.ui.customize
 
-import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.round
+import com.hiynet.aspatoys.R
+import com.hiynet.aspatoys.ui.components.ToysExpandableRow
+import com.hiynet.aspatoys.ui.components.ToysFilterButton
+import com.hiynet.aspatoys.ui.components.ToysGroup
+import com.hiynet.aspatoys.ui.components.ToysLazyList
+import com.hiynet.aspatoys.ui.components.ToysLazyRow
+import com.hiynet.aspatoys.ui.components.ToysMenuItem
+import com.hiynet.aspatoys.ui.components.ToysMenuRow
+import com.hiynet.aspatoys.ui.components.ToysPillButton
+import com.hiynet.aspatoys.ui.components.ToysRow
+import com.hiynet.aspatoys.ui.components.ToysRowText
+import com.hiynet.aspatoys.ui.components.ToysSearchField
+import com.hiynet.aspatoys.ui.components.ToysSliderRow
+import com.hiynet.aspatoys.ui.components.ToysSwitchRow
+import com.hiynet.aspatoys.ui.components.ToysTopBar
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,34 +42,26 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.data.audio.AudioCatalog
 import com.hiynet.aspatoys.data.audio.AudioSchemes
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
-import com.hiynet.aspatoys.ui.theme.ToysShape
-import com.hiynet.aspatoys.ui.theme.toysPanel
-import com.hiynet.aspatoys.ui.theme.toysSelected
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.motion.ValidatedField
+import kotlinx.coroutines.launch
 
 private val AudioTypes = arrayOf("audio/*", "application/ogg", "video/mp4", "application/octet-stream")
 
+/** 旧版音效：上面选方案和总开关，下面按分类列出音效，逐条替换或静音。 */
 @Composable
-fun AudioScreen(controller: AudioController, onBack: (() -> Unit)? = null, modifier: Modifier = Modifier) {
+internal fun AudioScreen(controller: AudioController, onBack: () -> Unit, bottomInset: Dp) {
     LaunchedEffect(Unit) { controller.enter() }
     DisposableEffect(Unit) { onDispose { controller.stopPreview() } }
-    var category by rememberSaveable { mutableStateOf("全部") }
-    var status by rememberSaveable { mutableStateOf("全部") }
+    var category by rememberSaveable { mutableStateOf(All) }
+    var status by rememberSaveable { mutableStateOf(All) }
     var character by rememberSaveable { mutableStateOf("") }
     var search by rememberSaveable { mutableStateOf("") }
     var createOpen by rememberSaveable { mutableStateOf(false) }
@@ -90,8 +82,8 @@ fun AudioScreen(controller: AudioController, onBack: (() -> Unit)? = null, modif
 
     val settings = controller.settings
     val rows = controller.rows.filter { row ->
-        (category == "全部" || row.item.categoryLabel == category) &&
-            (status == "全部" || (status == "已改动" && row.rule != null) || (status == "已静音" && row.action == "mute")) &&
+        (category == All || row.item.categoryLabel == category) &&
+            (status == All || (status == "已改动" && row.rule != null) || (status == "已静音" && row.action == "mute")) &&
             (character.isEmpty() || row.item.characterName == character) &&
             (search.isBlank() || search.trim().let { q ->
                 row.item.label.contains(q, true) || row.item.name.contains(q, true) || "#${row.item.id}".contains(q) || row.item.characterName.contains(q, true)
@@ -99,78 +91,71 @@ fun AudioScreen(controller: AudioController, onBack: (() -> Unit)? = null, modif
     }
     val changed = controller.rows.count { it.rule != null }
 
-    Column(modifier.fillMaxSize()) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item {
-                CustomizeSubHeader(
-                    title = "旧版音效",
-                    subtitle = "替换游戏里的音效、语音与背景音乐，方案可与 Win 版互相导入。",
-                    onBack = onBack,
-                    busy = controller.busy,
-                    onRefresh = controller::refresh,
+    val usable = !controller.busy && settings?.mod?.installed == true
+    val selected = controller.selected
+    val headers = buildList<@Composable () -> Unit> {
+        add {
+            ToysTopBar("旧版音效", onBack = onBack) {
+                RefreshAction(controller.busy, controller::refresh)
+                MoreMenu(
+                    listOf(
+                        ToysMenuItem("新建空白方案", enabled = usable) { createOpen = true },
+                        ToysMenuItem("导入方案 ZIP", enabled = usable) { importPicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                    ),
+                    icon = R.drawable.ic_add,
+                    label = "新建或导入方案",
+                    modifier = Modifier.offset(x = 12.dp),
                 )
             }
-            controller.problem?.let { item { CustomizePanel { HintText(it) } } }
-            if (settings != null) {
-                item { ModPanel(controller, settings) }
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = { createOpen = true }, enabled = !controller.busy && settings.mod.installed, modifier = Modifier.weight(1f)) { Text("新建空白方案") }
-                        OutlinedButton(onClick = { importPicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }, enabled = !controller.busy && settings.mod.installed, modifier = Modifier.weight(1f)) { Text("导入方案 ZIP") }
-                    }
-                }
-                item {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        controller.profiles.forEach { profile -> SchemeChip(profile, profile.id == controller.selectedId, !controller.busy) { controller.select(profile.id) } }
-                    }
-                }
-                controller.selected?.let { profile -> item {
-                    SelectedScheme(controller, profile, changed,
-                        onMeta = { metaOpen = true }, onDuplicate = { duplicateOpen = true },
-                        onExport = { exportPicker.launch("${profile.id}.zip") }, onDelete = { deleteOpen = true },
-                        onBatch = { batchPicker.launch(AudioTypes) })
-                } }
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            (listOf("全部") + AudioCatalog.Categories.map { it.second }).forEach { label ->
-                                FilterChip(selected = category == label, onClick = { category = label; if (label != "角色语音") character = "" }, label = { Text(label) })
-                            }
-                        }
-                        SlidingPillSegmentedRow(
-                            options = listOf("全部", "已改动", "已静音"),
-                            selected = status,
-                            onSelect = { status = it },
-                        ) { label, _ -> Text(label, style = MaterialTheme.typography.labelLarge) }
-                        if (category == "角色语音") {
-                            PickerField("角色", listOf("" to "全部角色") + controller.voiceCharacters.map { it to it }, character, { character = it }, Modifier.fillMaxWidth())
-                        }
-                        val focusManager = LocalFocusManager.current
-                        val keyboardController = LocalSoftwareKeyboardController.current
-                        OutlinedTextField(
-                            search,
-                            { search = it },
-                            label = { Text("音效名、#编号、角色") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = {
-                                focusManager.clearFocus()
-                                keyboardController?.hide()
-                            }),
-                            modifier = Modifier.fillMaxWidth(),
+        }
+        controller.problem?.let { add { ToysGroup { ToysRow("现在改不了", subtitle = it, subtitleMaxLines = 4) } } }
+        if (settings != null) {
+            add { AudioModGroup(controller, settings) }
+            if (selected != null) add {
+                SchemeGroup(
+                    controller, selected, changed,
+                    onMeta = { metaOpen = true }, onDuplicate = { duplicateOpen = true },
+                    onExport = { exportPicker.launch("${selected.id}.zip") }, onDelete = { deleteOpen = true },
+                    onBatch = { batchPicker.launch(AudioTypes) },
+                )
+            }
+            add {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ToysSearchField(search, { search = it }, "搜索音效名、编号或角色")
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ToysFilterButton(
+                            label = if (category == All) "全部分类" else category,
+                            description = "分类",
+                            active = category != All,
+                            items = (listOf(All) + AudioCatalog.Categories.map { it.second }).map { label ->
+                                ToysMenuItem(label, selected = label == category) { category = label; if (label != VoiceCategory) character = "" }
+                            },
+                        )
+                        if (category == VoiceCategory) ToysFilterButton(
+                            label = character.ifEmpty { "全部角色" },
+                            description = "角色",
+                            active = character.isNotEmpty(),
+                            items = listOf(ToysMenuItem("全部角色", character.isEmpty()) { character = "" }) +
+                                controller.voiceCharacters.map { name -> ToysMenuItem(name, selected = name == character) { character = name } },
+                        )
+                        ToysFilterButton(
+                            label = if (status == All) "全部状态" else status,
+                            description = "状态",
+                            active = status != All,
+                            items = listOf(All, "已改动", "已静音").map { label -> ToysMenuItem(label, selected = label == status) { status = label } },
                         )
                     }
-                }
-                if (rows.isEmpty() && !controller.busy) item { HintText("没有符合条件的音效。", Modifier.padding(vertical = 12.dp)) }
-                items(rows, key = { it.key }) { row ->
-                    AudioRow(controller, row,
-                        onReplace = { pendingRow = row; audioPicker.launch(AudioTypes) },
-                        onVolume = { volumeRow = row })
+                    if (rows.isEmpty() && !controller.busy) HintText("没有找到，换个条件试试。", Modifier.padding(horizontal = 4.dp))
                 }
             }
-            item { Spacer(Modifier.height(8.dp)) }
         }
-        CustomizeFooter(controller)
+    }
+    CustomizeFrame(controller, bottomInset) {
+        ToysLazyList(if (settings == null) emptyList() else rows, { it.key }, bottomInset, headers = headers) { row, rowModifier, onActive ->
+            AudioRow(controller, row, rowModifier, onActive,
+                onReplace = { pendingRow = row; audioPicker.launch(AudioTypes) },
+                onVolume = { volumeRow = row })
+        }
     }
 
     if (createOpen) SchemeMetaDialog("新建音效方案", "创建", askId = true, onDismiss = { createOpen = false }) { id, name, author, desc ->
@@ -189,7 +174,7 @@ fun AudioScreen(controller: AudioController, onBack: (() -> Unit)? = null, modif
     if (deleteOpen) controller.selected?.let { p ->
         ConfirmDialog(
             title = "删除音效方案「${p.name}」？",
-            lines = listOf("方案目录和其中的替换音频会从游戏目录里删除。", "删除后找不回来，想留备份请先「导出方案 ZIP」。"),
+            lines = listOf("方案目录和其中的替换音频会从游戏目录里删除。", "删除后找不回来，想留一份就先导出 ZIP。"),
             footnote = if (p.active) "这是正在使用的方案，删除后切回官方原版。" else null,
             confirmLabel = "删除", danger = true,
             onConfirm = { deleteOpen = false; controller.delete(p.id) }, onDismiss = { deleteOpen = false },
@@ -208,132 +193,120 @@ fun AudioScreen(controller: AudioController, onBack: (() -> Unit)? = null, modif
     }
 }
 
+/** 音效模组的开关；三条音量收在「音量」里。 */
 @Composable
-private fun ModPanel(controller: AudioController, settings: AudioSchemes.Settings) {
-    CustomizePanel {
-        val mod = settings.mod
-        PanelTitle("音效模组", when {
-            !mod.installed -> "AudioSkinMod 未安装（随加载器内置，可在这里补装）"
-            !mod.enabled -> "AudioSkinMod ${mod.version} · 已停用"
-            else -> "AudioSkinMod ${mod.version} · 当前方案「${controller.profileName(settings.activeScheme)}」" + if (!settings.enabled) " · 替换已关闭" else ""
-        })
+private fun AudioModGroup(controller: AudioController, settings: AudioSchemes.Settings) {
+    val mod = settings.mod
+    val enabled = !controller.busy
+    var volumesOpen by rememberSaveable { mutableStateOf(false) }
+    ToysGroup {
         if (!mod.installed) {
-            Button(onClick = controller::installMod, enabled = !controller.busy) { Text("安装音效模组") }
-            return@CustomizePanel
+            BlockedRow("还没装音效模组", "应用里自带一份，装上就能用。", "安装", controller::installMod, enabled)
+            return@ToysGroup
         }
         if (!mod.enabled) {
-            Button(onClick = controller::enableMod, enabled = !controller.busy) { Text("启用音效模组") }
-            return@CustomizePanel
+            BlockedRow("音效模组已停用", "启用后，选中的方案才会生效。", "启用", controller::enableMod, enabled)
+            return@ToysGroup
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("音效替换总开关", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Switch(settings.enabled, { controller.setEnabled(it) }, enabled = !controller.busy)
+        ToysSwitchRow("替换音效", settings.enabled, controller::setEnabled, subtitle = "关掉后播放游戏原声。", enabled = enabled)
+        ToysExpandableRow("音量", volumesOpen, { volumesOpen = it }) {
+            var sfx by remember(settings) { mutableFloatStateOf(settings.sfxVolume.toFloat()) }
+            var bgm by remember(settings) { mutableFloatStateOf(settings.bgmVolume.toFloat()) }
+            var voice by remember(settings) { mutableFloatStateOf(settings.voiceVolume.toFloat()) }
+            var loop by remember(settings) { mutableStateOf(settings.bgmLoop) }
+            fun step(value: Float) = (Math.round(value * 20) / 20f).coerceIn(0f, 2f)
+            ToysSliderRow("音效", sfx, times(sfx), 0f..2f, { sfx = step(it) }, enabled = enabled)
+            ToysSliderRow("背景音乐", bgm, times(bgm), 0f..2f, { bgm = step(it) }, enabled = enabled)
+            ToysSliderRow("角色语音", voice, times(voice), 0f..2f, { voice = step(it) }, enabled = enabled)
+            ToysSwitchRow("背景音乐循环播放", loop, { loop = it }, enabled = enabled)
+            val dirty = sfx.toDouble() != settings.sfxVolume || bgm.toDouble() != settings.bgmVolume || voice.toDouble() != settings.voiceVolume || loop != settings.bgmLoop
+            if (dirty) ToysPillButton(
+                "保存",
+                { controller.saveChannels(sfx.toDouble(), bgm.toDouble(), voice.toDouble(), loop) },
+                Modifier.padding(start = 12.dp, bottom = 12.dp),
+                enabled = enabled,
+            )
         }
-        var sfx by remember(settings) { mutableFloatStateOf(settings.sfxVolume.toFloat()) }
-        var bgm by remember(settings) { mutableFloatStateOf(settings.bgmVolume.toFloat()) }
-        var voice by remember(settings) { mutableFloatStateOf(settings.voiceVolume.toFloat()) }
-        var loop by remember(settings) { mutableStateOf(settings.bgmLoop) }
-        listOf(Triple("音效", sfx) { v: Float -> sfx = v }, Triple("背景音乐", bgm) { v: Float -> bgm = v }, Triple("角色语音", voice) { v: Float -> voice = v }).forEach { (label, value, set) ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(label, Modifier.width(72.dp), style = MaterialTheme.typography.bodySmall)
-                Slider(value, { set((Math.round(it * 20) / 20f).coerceIn(0f, 2f)) }, Modifier.weight(1f), valueRange = 0f..2f)
-                Text("%.2f×".format(value), Modifier.widthIn(min = 48.dp), style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("替换后的背景音乐循环播放", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-            Switch(loop, { loop = it }, enabled = !controller.busy)
-        }
-        val dirty = sfx.toDouble() != settings.sfxVolume || bgm.toDouble() != settings.bgmVolume || voice.toDouble() != settings.voiceVolume || loop != settings.bgmLoop
-        if (dirty) OutlinedButton(onClick = { controller.saveChannels(sfx.toDouble(), bgm.toDouble(), voice.toDouble(), loop) }, enabled = !controller.busy) { Text("保存通道设置") }
+    }
+}
+
+private fun times(value: Float): String = "%.2f×".format(value)
+
+/** 当前打开的方案：切换、使用、批量替换。 */
+@Composable
+private fun SchemeGroup(
+    controller: AudioController, profile: AudioSchemes.Profile, changed: Int,
+    onMeta: () -> Unit, onDuplicate: () -> Unit, onExport: () -> Unit, onDelete: () -> Unit, onBatch: () -> Unit,
+) {
+    val enabled = !controller.busy
+    ToysGroup(title = "方案") {
+        ToysMenuRow(
+            title = profile.name,
+            key = "scheme",
+            subtitle = when {
+                profile.isDefault -> "游戏原声，只能试听。要改就新建一个方案。"
+                profile.active -> "正在使用，改动 $changed 条，重启游戏后生效。"
+                else -> "改动 $changed 条，还没有使用。"
+            },
+            enabled = enabled,
+            items = controller.profiles.map { item ->
+                ToysMenuItem(item.name, selected = item.id == profile.id, note = "使用中".takeIf { item.active }) { controller.select(item.id) }
+            },
+        )
+        if (!profile.active) ToysRow("使用这个方案", enabled = enabled, trailing = {}, onClick = { controller.setActive(profile.id) })
+        if (controller.editable) ToysRow(
+            "批量替换", subtitle = "一次选多个音频，按文件名对应：以编号开头，或者和音效同名。",
+            enabled = enabled, onClick = onBatch,
+        )
+        ToysMenuRow(
+            "管理这个方案",
+            enabled = enabled,
+            items = listOfNotNull(
+                if (profile.isDefault) null else ToysMenuItem("改名称和简介", onClick = onMeta),
+                ToysMenuItem("复制成新方案", onClick = onDuplicate),
+                ToysMenuItem("导出 ZIP", onClick = onExport),
+                if (profile.isDefault) null else ToysMenuItem("删除方案", danger = true, onClick = onDelete),
+            ),
+        )
     }
 }
 
 @Composable
-private fun SchemeChip(profile: AudioSchemes.Profile, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    Column(Modifier.widthIn(min = 132.dp, max = 200.dp).toysPanel(ToysShape.Medium)
-        .toysSelected(selected, ToysShape.Medium)
-        .clickable(enabled = enabled, onClick = onClick).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(profile.name, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (profile.active) Badge("使用中")
-        }
-        Text(if (profile.isDefault) "官方原版，只能试听" else "${profile.rules} 条改动" + if (profile.author.isNotBlank()) " · ${profile.author}" else "",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
-@Composable
-private fun SelectedScheme(controller: AudioController, profile: AudioSchemes.Profile, changed: Int,
-                           onMeta: () -> Unit, onDuplicate: () -> Unit, onExport: () -> Unit, onDelete: () -> Unit, onBatch: () -> Unit) {
-    var menu by remember { mutableStateOf(false) }
-    CustomizePanel {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(profile.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                HintNumber(profile.author.takeIf { it.isNotBlank() }?.let { "作者 $it · " }.orEmpty(), "$changed", " 条改动 · ${profile.id}")
-                if (profile.description.isNotBlank()) HintText(profile.description)
-            }
-            Spacer(Modifier.width(8.dp))
-            Column {
-                TextButton(onClick = { menu = true }, enabled = !controller.busy) { Text("更多") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    if (!profile.isDefault) DropdownMenuItem(text = { Text("编辑方案信息…") }, onClick = { menu = false; onMeta() })
-                    DropdownMenuItem(text = { Text("复制为新方案…") }, onClick = { menu = false; onDuplicate() })
-                    DropdownMenuItem(text = { Text("导出方案 ZIP（分享给别人）") }, onClick = { menu = false; onExport() })
-                    if (!profile.isDefault) DropdownMenuItem(text = { Text("删除方案…") }, onClick = { menu = false; onDelete() })
-                }
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (profile.active) Badge("当前方案 · 重启游戏生效")
-            else Button(onClick = { controller.setActive(profile.id) }, enabled = !controller.busy) { Text("使用这个方案") }
-            if (controller.editable) OutlinedButton(onClick = onBatch, enabled = !controller.busy) { Text("批量替换…") }
-        }
-        if (profile.isDefault) HintText("官方原版不能修改。要替换音效，先「新建空白方案」或在「更多」里复制一份。")
-        else HintText("替换音频支持 wav / mp3 / ogg / m4a / flac 等格式，会在手机上转换成模组可读的 WAV。批量替换按文件名对应：以编号开头（如 10101_xxx.mp3）或与事件名相同。")
-    }
-}
-
-@Composable
-private fun AudioRow(controller: AudioController, row: AudioController.Row, onReplace: () -> Unit, onVolume: () -> Unit) {
-    var menu by remember { mutableStateOf(false) }
+private fun AudioRow(
+    controller: AudioController, row: AudioController.Row, modifier: Modifier, onActive: (Boolean) -> Unit,
+    onReplace: () -> Unit, onVolume: () -> Unit,
+) {
     val rule = row.rule
-    Row(Modifier.fillMaxWidth().toysPanel(ToysShape.Medium).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(row.item.label, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                HintText("#${row.item.id} · ${row.item.categoryLabel}")
-                when (row.action) {
-                    "replace" -> Badge("自定义音频" + if ((rule?.volume ?: 1f) != 1f) " · %.2f×".format(rule?.volume) else "")
-                    "mute" -> Badge("已静音", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
-                    "redirect" -> Badge("改播 #${rule?.redirectId}")
-                }
-            }
-        }
-        if (row.action == "replace") TextButton(onClick = { controller.preview(row) }, enabled = !controller.busy || controller.playing == row.key) {
-            RollingReel(
-                targetState = controller.playing == row.key,
-                direction = { _, playing -> if (playing) 1 else -1 },
-                contentAlignment = Alignment.Center,
-                label = "audio-preview-btn",
-            ) { playing ->
-                Text(if (playing) "停止" else "试听", maxLines = 1)
-            }
-        }
-        if (controller.editable) {
-            TextButton(onClick = onReplace, enabled = !controller.busy) { Text("替换") }
-            Column {
-                TextButton(onClick = { menu = true }, enabled = !controller.busy, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("⋯") }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text(if (row.action == "mute") "取消静音" else "静音") }, onClick = { menu = false; controller.setMute(row, row.action != "mute") })
-                    if (row.action == "replace") DropdownMenuItem(text = { Text("音量倍率…") }, onClick = { menu = false; onVolume() })
-                    if (rule != null) DropdownMenuItem(text = { Text("恢复原版") }, onClick = { menu = false; controller.revert(row) })
-                }
-            }
-        }
+    val enabled = !controller.busy
+    ToysLazyRow(modifier, onActive) {
+        ToysRowText(
+            row.item.label,
+            when (row.action) {
+                "replace" -> "已替换" + if ((rule?.volume ?: 1f) != 1f) "，音量 ${times(rule!!.volume)}" else ""
+                "mute" -> "已静音"
+                "redirect" -> "改播 #${rule?.redirectId}"
+                else -> "#${row.item.id}，${row.item.categoryLabel}"
+            },
+            titleMaxLines = 2,
+        )
+        if (row.action == "replace") ToysPillButton(
+            if (controller.playing == row.key) "停止" else "试听", { controller.preview(row) },
+            enabled = enabled || controller.playing == row.key, tonal = false,
+        )
+        if (controller.editable) MoreMenu(
+            listOfNotNull(
+                ToysMenuItem("换成自己的音频", enabled = enabled, onClick = onReplace),
+                ToysMenuItem(if (row.action == "mute") "取消静音" else "静音", enabled = enabled) { controller.setMute(row, row.action != "mute") },
+                if (row.action == "replace") ToysMenuItem("调音量", enabled = enabled, onClick = onVolume) else null,
+                if (rule != null) ToysMenuItem("恢复原声", enabled = enabled) { controller.revert(row) } else null,
+            ),
+            label = "修改${row.item.label}",
+        )
     }
 }
+
+private const val All = "全部"
+private const val VoiceCategory = "角色语音"
 
 /** 新建 / 复制 / 编辑方案信息共用的表单。 */
 @Composable

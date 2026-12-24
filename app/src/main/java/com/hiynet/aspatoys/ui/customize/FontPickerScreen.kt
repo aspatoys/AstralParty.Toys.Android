@@ -4,18 +4,51 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
-import com.hiynet.aspatoys.ui.motion.RollingNumber
+import com.hiynet.aspatoys.ui.components.ToysChoiceRow
+import com.hiynet.aspatoys.ui.components.ToysFilterToggle
+import com.hiynet.aspatoys.ui.components.ToysGroup
+import com.hiynet.aspatoys.ui.components.ToysMenuItem
+import com.hiynet.aspatoys.ui.components.ToysRow
+import com.hiynet.aspatoys.ui.components.ToysSearchField
+import com.hiynet.aspatoys.ui.components.ToysSwitchRow
+import com.hiynet.aspatoys.ui.components.ToysTopBar
+import com.hiynet.aspatoys.ui.components.rememberPageInsets
+import com.hiynet.aspatoys.ui.motion.MotionExpandable
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -25,17 +58,19 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hiynet.aspatoys.ui.theme.toysPanel
+import com.hiynet.aspatoys.ui.theme.toysSelected
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalFoundationApi::class)
+/** 游戏字体：默认、跟随手机，或者从手机里的字体中挑一种。 */
 @Composable
 internal fun FontPickerScreen(
     root: String,
     onOpenMarketMod: (String) -> Unit,
-    onBack: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
+    onBack: () -> Unit,
+    bottomInset: Dp,
 ) {
     val context = LocalContext.current.applicationContext
     val catalog = remember { PhoneFonts(context) }
@@ -48,13 +83,15 @@ internal fun FontPickerScreen(
     var chinese by rememberSaveable { mutableStateOf(canCheckCoverage) }
     var titles by rememberSaveable(root) { mutableStateOf(true) }
     var selection by remember(root) { mutableStateOf<GameFontPicker.Selection?>(null) }
-    var message by remember(root) { mutableStateOf("") }
+    var message by remember(root) { mutableStateOf<String?>(null) }
+    /** 读不到游戏里的字体设置的原因，例如没授权。 */
+    var problem by remember(root) { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var refresh by remember { mutableIntStateOf(0) }
     LaunchedEffect(root, refresh) {
         withContext(Dispatchers.IO) { runCatching { game.current(root) } }
-            .onSuccess { selection = it; titles = it.titles }.onFailure { message = it.message.orEmpty() }
+            .onSuccess { selection = it; titles = it.titles; problem = null }.onFailure { problem = it.message ?: "读取失败。" }
     }
     LaunchedEffect(catalog, refresh) {
         loading = true
@@ -78,6 +115,17 @@ internal fun FontPickerScreen(
             } finally { busy = false }
         }
     }
+    fun saveTitles(next: Boolean) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { runCatching { game.setTitles(root, next) } }
+                    .onSuccess { titles = next }
+                    .onFailure { message = it.message.orEmpty() }
+            } finally { busy = false }
+        }
+    }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && !busy) {
             busy = true
@@ -89,7 +137,7 @@ internal fun FontPickerScreen(
                         check(list.any { it.id.startsWith("$source#") }) { "无法读取导入的字面" }
                         list to list.first { it.id.startsWith("$source#") }.name
                     } }.onSuccess {
-                        faces = it.first; chinese = false; query = it.second; message = "已导入，点选字面即可应用"
+                        faces = it.first; chinese = false; query = it.second; message = "已导入，点一下就能应用。"
                     }.onFailure { message = "导入失败：${it.message}" }
                 } finally { busy = false }
             }
@@ -132,98 +180,126 @@ internal fun FontPickerScreen(
     val visible = remember(faces, query, chinese) {
         faces.filter { (!chinese || it.chinese) && (it.aliases.contains(query.trim(), true) || it.name.contains(query.trim(), true)) }
     }
-    Column(modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        CustomizeSubHeader(
-            title = "游戏字体",
-            subtitle = "选择游戏字体，或导入手机上的字体文件。",
-            onBack = if (picked.isNotEmpty()) ({ pickedRaw = emptySet() }) else onBack,
-            busy = busy || loading,
-            onRefresh = { refresh++ },
-        )
-        LazyVerticalGrid(GridCells.Adaptive(152.dp), Modifier.weight(1f),
-            contentPadding = PaddingValues(bottom = 88.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (selection?.installed == false) {
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("需要安装「手机字体（安卓）」模组", style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    "替换游戏字体依赖市场中的 ${GameFontPicker.ModId}；未安装时游戏保持默认字体。安装后完全重启游戏，再回到这里点选字体即可。下方可先预览本机字体。",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                                Button({ onOpenMarketMod(GameFontPicker.ModId) }) { Text("前往市场安装") }
-                            }
+    val current = selection
+    val usable = !busy && current?.installed == true
+    val insets = rememberPageInsets(bottomInset)
+    CustomizeFrame(busy || loading, if (loading) "正在读取字体" else "正在处理", message, { message = null }, bottomInset) {
+        Column(Modifier.fillMaxSize().padding(bottom = insets.viewport)) {
+            // 多选时批量操作钉在最上面，滚动到哪里都点得到。
+            MotionExpandable(picked.isNotEmpty()) {
+                SelectionTopBar(picked.size, onClear = { pickedRaw = emptySet() }, Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp)) {
+                    TextButton(
+                        { pendingDelete = picked.map { it.substringBeforeLast('#') }.distinct() },
+                        enabled = !busy && !loading,
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    ) { Text("删除") }
+                }
+            }
+            LazyVerticalGrid(
+                GridCells.Adaptive(152.dp),
+                Modifier.weight(1f),
+                contentPadding = insets.listPadding(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        ToysTopBar("游戏字体", onBack = onBack) {
+                            MoreMenu(
+                                listOf(
+                                    ToysMenuItem("导入字体文件", enabled = canImport && !busy && !loading) { importer.launch(arrayOf("*/*")) },
+                                    ToysMenuItem("重新读取", enabled = !busy && !loading) { refresh++ },
+                                ),
+                                modifier = Modifier.offset(x = 12.dp),
+                            )
                         }
-                    } else if (selection?.installed == true && !selection!!.enabled) {
-                        Text("字体模组当前未生效：点选字体或「跟随主题」会自动启用。", style = MaterialTheme.typography.bodySmall)
-                    }
-                    OutlinedTextField(query, { query = it }, singleLine = true, label = { Text("搜索中文名、英文名或文件名") },
-                        modifier = Modifier.fillMaxWidth())
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (canCheckCoverage) FilterChip(chinese, { chinese = !chinese }, { Text("支持中文") })
-                        FilterChip(titles, {
-                            val next = !titles
-                            busy = true
-                            scope.launch {
-                                try {
-                                    withContext(Dispatchers.IO) { runCatching { game.setTitles(root, next) } }
-                                        .onSuccess { titles = next; message = "已保存标题和数字设置" }
-                                        .onFailure { message = it.message.orEmpty() }
-                                } finally { busy = false }
+                        problem?.let { ToysGroup { ToysRow("现在改不了", subtitle = it, subtitleMaxLines = 4) } }
+                        if (current?.installed == false) BlockedGroup(
+                            "先装一个模组",
+                            "换字体靠市场里的「手机字体（安卓）」。装好并重启游戏后，回到这里点一种字体。现在可以先看看预览。",
+                            "去安装",
+                        ) { onOpenMarketMod(GameFontPicker.ModId) }
+                        ToysGroup {
+                            ToysChoiceRow("游戏默认", current?.id == "default", { apply("default") }, enabled = usable)
+                            ToysChoiceRow("跟随手机字体", current?.id == "theme", { apply("theme") }, subtitle = "用手机主题里正在用的字体。", enabled = usable)
+                            if (current != null && current.id != "default" && current.id != "theme") {
+                                ToysChoiceRow(current.label, true, {}, key = "current", subtitle = "从下面选的")
                             }
-                        }, { Text("替换标题 / 数字") }, enabled = !busy)
-                    }
-                    Row {
-                        TextButton({ importer.launch(arrayOf("*/*")) }, enabled = canImport && !busy && !loading) { Text("导入字体") }
-                        TextButton({ apply("theme") }, enabled = !busy) { Text("跟随主题") }
-                        TextButton({ apply("default") }, enabled = !busy) { Text("恢复默认") }
-                    }
-                    if (!canImport) HintText("读取和导入字体需要 Android 10 或更高版本。")
-                    else if (!canCheckCoverage) HintText("此系统无法检测中文覆盖范围，请查看字体预览。")
-                    if (importedIds.isNotEmpty() && picked.isEmpty()) HintText("长按导入的字面可多选删除。")
-                    if (busy || loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
-                    if (visible.isEmpty() && !loading) Text("没有匹配的字面，可调整关键词或中文筛选。")
-                }
-            }
-            stickyHeader(key = "selection-bar") {
-                SelectionTopBar(picked.size, onClear = { pickedRaw = emptySet() }, idle = {
-                    Text("当前配置 · ${selection?.label ?: "未读取"}", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall)
-                    Text("　显示 ", style = MaterialTheme.typography.bodySmall)
-                    RollingNumber("${visible.size}", style = MaterialTheme.typography.bodySmall)
-                    Text(" 个字面", style = MaterialTheme.typography.bodySmall)
-                }) {
-                    TextButton({
-                        pendingDelete = picked.map { it.substringBeforeLast('#') }.distinct()
-                    }, enabled = !busy && !loading && picked.isNotEmpty(),
-                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("删除导入") }
-                }
-            }
-            items(visible, key = { it.id }) { face ->
-                val isPicked = face.id in picked
-                val outline by animateColorAsState(if (isPicked) MaterialTheme.colorScheme.primary else Color.Transparent, label = "font-outline")
-                Card(Modifier.fillMaxWidth().semantics { if (face.imported) selected = isPicked }.clip(CardDefaults.shape).border(2.dp, outline, CardDefaults.shape).combinedClickable(
-                    enabled = !busy && !loading,
-                    onLongClick = if (face.imported) ({ togglePick(face.id) }) else null,
-                    onClick = { if (picked.isNotEmpty()) { if (face.imported) togglePick(face.id) } else apply("manual", face) },
-                )) {
-                    Box(Modifier.fillMaxWidth()) {
-                    if (picked.isNotEmpty() && face.imported) DrawnCheck(isPicked, Modifier.align(Alignment.TopEnd).padding(8.dp))
-                    Column(Modifier.padding(12.dp)) {
-                        val family = remember(face) { FontFamily(face.preview) }
-                        Text("星引擎Party", fontFamily = family, fontSize = 22.sp)
-                        Text("星币 ×3 · Lv.12", fontFamily = family)
-                        Spacer(Modifier.height(8.dp))
-                        Text(face.name, style = MaterialTheme.typography.labelLarge)
-                        Text(listOfNotNull(if (selection?.id == face.id) "已选" else null,
-                            if (face.imported) "已导入" else null, if (canCheckCoverage && !face.chinese) "中文需回退" else null, "字重 ${face.font.style.weight}",
-                            "字面 ${face.font.ttcIndex}").joinToString(" · "), style = MaterialTheme.typography.labelSmall)
-                    }
+                            ToysSwitchRow("标题和数字也换", titles, ::saveTitles, enabled = !busy)
+                        }
+                        ToysSearchField(query, { query = it }, "搜索字体")
+                        Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            HintText(
+                                when {
+                                    !canImport -> "读取和导入字体需要 Android 10 以上。"
+                                    loading -> "正在读取…"
+                                    visible.isEmpty() -> "没有找到，换个词试试。"
+                                    importedIds.isNotEmpty() -> "${visible.size} 种，长按导入的可以删除"
+                                    else -> "${visible.size} 种"
+                                },
+                                Modifier.weight(1f),
+                            )
+                            if (canCheckCoverage) ToysFilterToggle("只看支持中文的", chinese) { chinese = it }
+                        }
                     }
                 }
+                items(visible, key = { it.id }) { face ->
+                    FontCard(
+                        face = face,
+                        chosen = current?.id == face.id,
+                        picked = face.id in picked,
+                        selecting = picked.isNotEmpty(),
+                        enabled = !busy && !loading,
+                        coverageKnown = canCheckCoverage,
+                        onPick = { togglePick(face.id) },
+                        onApply = { apply("manual", face) },
+                    )
+                }
             }
+        }
+    }
+}
+
+/** 一种字体的样张。点一下应用；长按导入的字体进入多选。 */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FontCard(
+    face: PhoneFace,
+    chosen: Boolean,
+    picked: Boolean,
+    selecting: Boolean,
+    enabled: Boolean,
+    coverageKnown: Boolean,
+    onPick: () -> Unit,
+    onApply: () -> Unit,
+) {
+    val family = remember(face) { FontFamily(face.preview) }
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .toysPanel()
+            .toysSelected(chosen || picked)
+            .semantics { selected = chosen || picked }
+            .combinedClickable(
+                enabled = enabled,
+                onLongClick = if (face.imported) onPick else null,
+                onClick = { if (!selecting) onApply() else if (face.imported) onPick() },
+            ),
+    ) {
+        if (selecting && face.imported) DrawnCheck(picked, Modifier.align(Alignment.TopEnd).padding(10.dp))
+        Column(Modifier.padding(14.dp)) {
+            Text("星引擎Party", fontFamily = family, fontSize = 22.sp, maxLines = 1)
+            Text("星币 ×3  Lv.12", fontFamily = family, maxLines = 1)
+            Spacer(Modifier.height(10.dp))
+            Text(face.name, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            HintText(
+                listOfNotNull(
+                    "正在用".takeIf { chosen },
+                    "自己导入的".takeIf { face.imported },
+                    "没有中文".takeIf { coverageKnown && !face.chinese },
+                    "字重 ${face.font.style.weight}",
+                ).joinToString("，"),
+            )
         }
     }
 }

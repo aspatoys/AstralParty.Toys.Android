@@ -3,21 +3,22 @@ package com.hiynet.aspatoys.ui.settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.produceState
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.Dp
+import com.hiynet.aspatoys.ui.components.Snackbars
+import com.hiynet.aspatoys.ui.components.ToysGroup
+import com.hiynet.aspatoys.ui.components.ToysPage
+import com.hiynet.aspatoys.ui.components.ToysRow
+import com.hiynet.aspatoys.ui.components.ToysTopBar
 import com.hiynet.aspatoys.ui.motion.FilmRevealImage
-import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.motion.rememberFilmRevealState
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,25 +30,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.data.settings.AppSettings
 import com.hiynet.aspatoys.data.settings.BackgroundImages
-import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.rememberBackgroundImage
+import com.hiynet.aspatoys.ui.theme.toysPanel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** 应用背景：上面是现在的样子，下面两行操作。 */
 @Composable
-internal fun BackgroundSettings(settings: AppSettings) {
+internal fun BackgroundSettings(settings: AppSettings, bottomInset: Dp, onBack: () -> Unit) {
     val context = LocalContext.current
     val images = remember(context, settings) { BackgroundImages(context, settings) }
     val selected by rememberBackgroundImage(settings)
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    var notice by remember { mutableStateOf<String?>(null) }
-    var failed by remember { mutableStateOf(false) }
     /** 刚导入成功的图片名：它的预览图读好后从灰度显影成彩色（demo-07）；其余时候预览直接是彩色。 */
     var revealFor by remember { mutableStateOf<String?>(null) }
     val preview by produceState<Pair<String, ImageBitmap>?>(null, selected) {
@@ -57,82 +56,65 @@ internal fun BackgroundSettings(settings: AppSettings) {
         }.getOrNull()
     }
     val reveal = rememberFilmRevealState(trigger = preview?.takeIf { it.first == revealFor }?.second)
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            busy = true
-            scope.launch {
-                try {
-                    images.importImage(uri)
-                    revealFor = settings.backgroundImage
-                    failed = false
-                    notice = "背景已更换，重新打开应用后仍会保留。"
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    failed = true
-                    notice = error.message ?: "图片无法读取，请选择其他图片。"
-                } finally {
-                    busy = false
-                }
+
+    fun run(block: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                block()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Snackbars.show(error.message ?: "这张图片读不出来，换一张试试。")
+            } finally {
+                busy = false
             }
         }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("当前使用", style = MaterialTheme.typography.bodyMedium)
-            RollingReel(
-                targetState = selected.isNotEmpty(),
-                direction = { _, to -> if (to) 1 else -1 },
-                label = "bg-mode-status",
-            ) { custom ->
-                Text(if (custom) "自选" else "默认", style = MaterialTheme.typography.bodyMedium)
-            }
-            Text("背景", style = MaterialTheme.typography.bodyMedium)
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) run {
+            images.importImage(uri)
+            revealFor = settings.backgroundImage
+            Snackbars.show("背景已更换。")
         }
-        Text("选择图片作为应用背景，保留原有主题色与背景模糊效果。支持最大 30 MB 的图片。",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        preview?.let { (_, bitmap) ->
-            FilmRevealImage(
-                bitmap = bitmap,
+    }
+
+    ToysPage(bottomInset) {
+        ToysTopBar("应用背景", onBack = onBack)
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(16f / 9f).toysPanel(),
+            contentAlignment = Alignment.Center,
+        ) {
+            val shown = preview
+            if (shown != null) FilmRevealImage(
+                bitmap = shown.second,
                 contentDescription = "当前背景预览",
                 state = reveal,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .clip(ToysShape.Medium),
+                modifier = Modifier.fillMaxSize(),
+            )
+            else Text(
+                if (selected.isEmpty()) "现在是默认背景" else "正在读取…",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Button(
-            onClick = { picker.launch(arrayOf("image/*")) },
-            enabled = !busy,
-            modifier = Modifier.fillMaxWidth().testTag("appearance.background.pick"),
-        ) {
-            RollingReel(
-                targetState = busy,
-                direction = { _, to -> if (to) 1 else -1 },
-                contentAlignment = Alignment.Center,
-                label = "bg-pick-btn",
-            ) { saving ->
-                Text(if (saving) "正在保存背景…" else "更换背景", maxLines = 1)
-            }
-        }
-        OutlinedButton(
-            onClick = {
-                busy = true
-                scope.launch {
-                    try {
-                        images.reset()
-                        failed = false
-                        notice = "已恢复默认背景。"
-                    } finally { busy = false }
-                }
-            },
-            enabled = !busy && selected.isNotEmpty(),
-            modifier = Modifier.fillMaxWidth().testTag("appearance.background.reset"),
-        ) { Text("恢复默认背景") }
-        notice?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall,
-                color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+        ToysGroup {
+            ToysRow(
+                if (busy) "正在处理…" else "换一张图片",
+                key = "pick",
+                subtitle = "会自动模糊，不影响配色。最大 30 MB。",
+                enabled = !busy,
+                onClick = { picker.launch(arrayOf("image/*")) },
+                modifier = Modifier.testTag("appearance.background.pick"),
+            )
+            if (selected.isNotEmpty()) ToysRow(
+                "恢复默认背景",
+                enabled = !busy,
+                onClick = { run { images.reset(); Snackbars.show("已恢复默认背景。") } },
+                modifier = Modifier.testTag("appearance.background.reset"),
+            )
         }
     }
 }

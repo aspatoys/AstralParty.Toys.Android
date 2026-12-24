@@ -3,21 +3,11 @@ package com.hiynet.aspatoys.ui.customize
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.SideEffect
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,14 +29,11 @@ import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
-import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.MotionDurations
 import com.hiynet.aspatoys.ui.motion.MotionEasing
 import com.hiynet.aspatoys.ui.motion.RollingNumber
-import androidx.compose.ui.unit.IntOffset
 import com.hiynet.aspatoys.ui.theme.ToysShape
 
 /**
@@ -91,53 +78,26 @@ internal fun DrawnCheck(checked: Boolean, modifier: Modifier = Modifier) {
 }
 
 /**
- * 多选顶栏：没选东西时显示 [idle]（列表标题、统计之类）；选中任意一项后平滑态变成
- * 「N 已选 + 批量操作」，背景从面板色过渡到次要容器色（原版 demo-04 的 Recent files → N selected）。
- * 已选数量用按位滚动数字，增减方向自动感知。
+ * 多选时出现的操作条：「N 已选」加批量操作（demo-04）。已选数量按位滚动。
+ * 出现和收起由外面的 `MotionExpandable` 负责，收起途中 [count] 已经是 0，继续显示最后的数字。
  */
 @Composable
-internal fun SelectionTopBar(
-    count: Int,
-    onClear: () -> Unit,
-    modifier: Modifier = Modifier,
-    idle: @Composable RowScope.() -> Unit,
-    actions: @Composable RowScope.() -> Unit,
-) {
-    val reduced = rememberReducedMotion()
+internal fun SelectionTopBar(count: Int, onClear: () -> Unit, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val selecting = count > 0
-    var lastSelection by remember { mutableIntStateOf(count) }
-    SideEffect { if (selecting) lastSelection = count }
-    val background by animateColorAsState(
-        if (selecting) scheme.secondaryContainer else scheme.surfaceContainerLow, label = "selection-bar",
-    )
-    val content = if (selecting) scheme.onSecondaryContainer else scheme.onSurface
-    Box(modifier.fillMaxWidth().clip(ToysShape.Medium).background(background).heightIn(min = 48.dp)
-        .padding(horizontal = 12.dp, vertical = 4.dp), contentAlignment = Alignment.CenterStart) {
-        AnimatedContent(
-            targetState = selecting,
-            transitionSpec = {
-                if (reduced) fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-                else {
-                    // 进入多选：新顶栏从下往上推入；退出时反向。
-                    val dir = if (targetState) 1 else -1
-                    val slide = MotionSprings.Spec360x30.spec(IntOffset(1, 1))
-                    (slideInVertically(slide) { it / 2 * dir } + fadeIn(tween(MotionDurations.Fade))) togetherWith
-                        (slideOutVertically(slide) { -it / 2 * dir } + fadeOut(tween(MotionDurations.Swap)))
-                }
-            },
-            label = "selection-bar-content",
-        ) { active ->
-            val scroll = rememberScrollState()
-            val row = if (active) Modifier.fillMaxWidth().horizontalScroll(scroll) else Modifier.fillMaxWidth()
-            Row(row, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (active) {
-                    RollingNumber("${if (selecting) count else lastSelection}", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold), color = scheme.onSecondaryContainer)
-                    Text(" 已选", style = MaterialTheme.typography.titleMedium, color = content)
-                    if (selecting) actions()
-                    TextButton(onClick = onClear) { Text("取消") }
-                } else idle()
-            }
-        }
+    var shown by remember { mutableIntStateOf(count) }
+    SideEffect { if (count > 0) shown = count }
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(ToysShape.Medium)
+            .background(scheme.secondaryContainer)
+            .heightIn(min = 52.dp)
+            .padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RollingNumber("${if (count > 0) count else shown}", style = MaterialTheme.typography.titleSmall, color = scheme.onSecondaryContainer)
+        Text(" 个已选", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = scheme.onSecondaryContainer)
+        actions()
+        TextButton(onClick = onClear) { Text("取消") }
     }
 }

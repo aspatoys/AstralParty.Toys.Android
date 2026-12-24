@@ -4,10 +4,49 @@ import android.graphics.BitmapFactory
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.Dp
+import com.hiynet.aspatoys.R
+import com.hiynet.aspatoys.ui.components.ToysFilterButton
+import com.hiynet.aspatoys.ui.components.ToysGroup
+import com.hiynet.aspatoys.ui.components.ToysMenuItem
+import com.hiynet.aspatoys.ui.components.ToysPillButton
+import com.hiynet.aspatoys.ui.components.ToysPrimaryButton
+import com.hiynet.aspatoys.ui.components.ToysRow
+import com.hiynet.aspatoys.ui.components.ToysSearchField
+import com.hiynet.aspatoys.ui.components.ToysTopBar
+import com.hiynet.aspatoys.ui.components.rememberPageInsets
+import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.motion.filmReveal
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,9 +54,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -26,29 +62,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.data.cards.CardPackageStore
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
-import com.hiynet.aspatoys.ui.components.Operations
+import com.hiynet.aspatoys.ui.motion.toysShuttle
 import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.toysPanel
 import com.hiynet.aspatoys.ui.theme.toysSelected
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
-fun CardCustomizationScreen(
-    controller: CardCustomizationController,
-    onBack: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
-) {
+internal fun CardCustomizationScreen(controller: CardCustomizationController, onBack: () -> Unit, bottomInset: Dp) {
     LaunchedEffect(Unit) { controller.enter() }
     var create by rememberSaveable { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
@@ -77,82 +106,33 @@ fun CardCustomizationScreen(
     }
     val editing = controller.editing
     BackHandler(enabled = editing != null) { controller.closeEditor() }
-    Column(modifier.fillMaxSize().testTag("customize.screen")) {
-        if (editing == null) {
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                item {
-                    CustomizeSubHeader(
-                        title = "旧版卡牌",
-                        subtitle = "导入 Win 版卡牌方案，或为卡牌换一张图。",
-                        onBack = onBack,
-                        busy = controller.busy,
-                        onRefresh = controller::refresh,
-                    )
-                }
-                item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = { importPicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }, enabled = !controller.busy,
-                            modifier = Modifier.weight(1f).testTag("cards.import")) { Text("导入方案 ZIP") }
-                        OutlinedButton(onClick = { name = ""; create = true }, enabled = !controller.busy,
-                            modifier = Modifier.weight(1f).testTag("cards.create")) { Text("新建方案") }
-                    }
-                }
-                item {
-                    Text("支持 Win 版导出的图片方案和动态卡面序列。应用方案后请完全重启游戏。",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                controller.connectionProblem?.let { problem -> item {
-                    Text(problem, Modifier.fillMaxWidth().toysPanel().padding(14.dp), style = MaterialTheme.typography.bodySmall)
-                } }
-                item {
-                    // 会改游戏里的卡面，先确认。
-                    DefaultProfile(selected = controller.selected == CardPackageStore.GameDefault, enabled = !controller.busy && controller.connectionProblem == null) {
-                        restoreDefault = true
-                    }
-                }
-                items(controller.profiles.chunked(2), key = { pair -> pair.first().id }) { pair ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        pair.forEach { profile ->
-                            ProfileTile(profile, controller.cover(profile.id), controller.selected == profile.id, controller.pending(profile.id), !controller.busy,
-                                Modifier.weight(1f), onOpen = { controller.edit(profile.id) },
-                                onApply = { controller.apply(profile.id) },
-                                onExport = { exportId = profile.id; exportPicker.launch("${profile.id}.zip") },
-                                onDelete = { delete = profile.id })
-                        }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
-                    }
-                }
-                if (controller.profiles.isEmpty() && !controller.busy) item {
-                    Column(Modifier.fillMaxWidth().toysPanel().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("还没有自定义卡面", style = MaterialTheme.typography.titleMedium)
-                        Text("导入已有方案，或新建方案后为卡牌选择图片。未替换的卡面继续使用游戏默认图片。",
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                item { Spacer(Modifier.height(8.dp)) }
-            }
-        } else {
-            Editor(controller, editing, Modifier.weight(1f),
-                onReplace = { replace(editing, it) },
+    val reduced = rememberReducedMotion()
+    val listState = rememberLazyListState()
+    CustomizeFrame(controller.busy, controller.progress, controller.notice, controller::clearNotice, bottomInset, Modifier.testTag("customize.screen")) {
+        AnimatedContent(
+            targetState = editing,
+            transitionSpec = {
+                val shuttle = toysShuttle(forward = targetState != null, reduced = reduced)
+                // 编辑页一关卡面列表就清空了，直接撤掉，不拿空页面做退场。
+                if (targetState == null) shuttle.targetContentEnter togetherWith fadeOut(snap()) else shuttle
+            },
+            label = "card-pages",
+        ) { shown ->
+            if (shown != null) CardEditor(
+                controller, shown, bottomInset,
+                onReplace = { replace(shown, it) },
                 onRestore = { restore = it },
                 onAdd = { binding = ""; addCard = true },
-                onExport = { exportId = editing; exportPicker.launch("$editing.zip") })
-        }
-        // 走进度面板的操作（导入、应用、导出、删除）由面板 / 胶囊显示进度，这里不再重复一条。
-        if (controller.busy && !Operations.busy) {
-            LinearProgressIndicator(Modifier.fillMaxWidth().testTag("cards.progress"))
-            Text(controller.progress, Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall)
-        }
-        controller.notice?.let { message ->
-            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow).padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(message, Modifier.weight(1f).padding(vertical = 8.dp).testTag("cards.notice"), style = MaterialTheme.typography.bodySmall,
-                    color = if (controller.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
-                TextButton(onClick = controller::clearNotice) { Text("关闭") }
-            }
+                onExport = { exportId = shown; exportPicker.launch("$shown.zip") },
+            )
+            else ProfileList(
+                controller, onBack, bottomInset, listState,
+                onImport = { importPicker.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                onCreate = { name = ""; create = true },
+                onDefault = { restoreDefault = true },
+                onExport = { id -> exportId = id; exportPicker.launch("$id.zip") },
+                onDelete = { delete = it },
+            )
         }
     }
     if (create) AlertDialog(onDismissRequest = { create = false }, title = { Text("新建卡牌方案") }, text = {
@@ -165,9 +145,9 @@ fun CardCustomizationScreen(
             lines = listOf(
                 "删除这个方案在应用和游戏里的副本。",
                 "其他方案和游戏原图不受影响。",
-                "删除后找不回来。想留一份的话，先用「更多 → 导出 ZIP」备份。",
+                "删除后找不回来。想留一份的话，先用菜单里的「导出 ZIP」备份。",
             ),
-            footnote = if (inUse) "这个方案正在使用，要先「恢复默认」切回游戏默认卡面，才能删除。" else null,
+            footnote = if (inUse) "这个方案正在使用，要先切回游戏默认卡面，才能删除。" else null,
             confirmLabel = "删除",
             danger = true,
             onConfirm = { delete = null; controller.remove(id) },
@@ -206,96 +186,152 @@ fun CardCustomizationScreen(
 }
 
 @Composable
-private fun DefaultProfile(selected: Boolean, enabled: Boolean, onApply: () -> Unit) {
-    Row(Modifier.fillMaxWidth().toysPanel().toysSelected(selected).padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.weight(1f)) {
-            Text("游戏默认", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Text(if (selected) "已选择 · 使用游戏内置卡面" else "停用外部卡面，恢复游戏原图", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun ProfileList(
+    controller: CardCustomizationController,
+    onBack: () -> Unit,
+    bottomInset: Dp,
+    listState: LazyListState,
+    onImport: () -> Unit,
+    onCreate: () -> Unit,
+    onDefault: () -> Unit,
+    onExport: (String) -> Unit,
+    onDelete: (String) -> Unit,
+) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = rememberPageInsets(bottomInset).listPadding(),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        item {
+            ToysTopBar("旧版卡牌", onBack = onBack) {
+                RefreshAction(controller.busy, controller::refresh)
+                MoreMenu(
+                    listOf(
+                        ToysMenuItem("新建方案", enabled = !controller.busy, onClick = onCreate),
+                        ToysMenuItem("导入方案 ZIP", enabled = !controller.busy, onClick = onImport),
+                    ),
+                    icon = R.drawable.ic_add,
+                    label = "新建或导入方案",
+                    modifier = Modifier.offset(x = 12.dp).testTag("cards.add"),
+                )
+            }
         }
-        OutlinedButton(onClick = onApply, enabled = enabled, modifier = Modifier.testTag("cards.default")) { Text("恢复默认") }
+        item {
+            ToysGroup {
+                controller.connectionProblem?.let { ToysRow("现在不能应用到游戏", subtitle = it, subtitleMaxLines = 4) }
+                val isDefault = controller.selected == CardPackageStore.GameDefault
+                ToysRow(
+                    "游戏默认卡面",
+                    subtitle = if (isDefault) "正在使用" else "切回去后，你的方案都保留。",
+                    trailing = {
+                        // 会改游戏里的卡面，先确认。
+                        if (!isDefault) ToysPillButton(
+                            "恢复", onDefault, Modifier.testTag("cards.default"),
+                            enabled = !controller.busy && controller.connectionProblem == null,
+                        )
+                    },
+                )
+            }
+        }
+        if (controller.profiles.isEmpty() && !controller.busy) item {
+            ToysGroup { ToysRow("还没有卡牌方案", subtitle = "点右上角的加号，导入 Win 版的方案，或者新建一个再换图。", subtitleMaxLines = 3) }
+        }
+        items(controller.profiles.chunked(2), key = { pair -> pair.first().id }) { pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                pair.forEach { profile ->
+                    ProfileTile(
+                        profile, controller.cover(profile.id), controller.selected == profile.id, controller.pending(profile.id), !controller.busy,
+                        Modifier.weight(1f),
+                        onOpen = { controller.edit(profile.id) },
+                        onApply = { controller.apply(profile.id) },
+                        onExport = { onExport(profile.id) },
+                        onDelete = { onDelete(profile.id) },
+                    )
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
     }
 }
 
+/** 一个卡牌方案：封面、名称、应用；点封面进去换图。 */
 @Composable
-private fun ProfileTile(profile: CardPackageStore.Profile, cover: File?, selected: Boolean, pending: Boolean, enabled: Boolean, modifier: Modifier,
-                        onOpen: () -> Unit, onApply: () -> Unit, onExport: () -> Unit, onDelete: () -> Unit) {
-    var menu by remember { mutableStateOf(false) }
+private fun ProfileTile(
+    profile: CardPackageStore.Profile, cover: File?, selected: Boolean, pending: Boolean, enabled: Boolean, modifier: Modifier,
+    onOpen: () -> Unit, onApply: () -> Unit, onExport: () -> Unit, onDelete: () -> Unit,
+) {
     Column(modifier.toysPanel().toysSelected(selected)) {
-        Box(Modifier.fillMaxWidth().height(120.dp).clickable(enabled = enabled, onClick = onOpen), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().height(120.dp).clickable(enabled = enabled, onClickLabel = "编辑卡面", onClick = onOpen), contentAlignment = Alignment.Center) {
             CardPicture(cover, Modifier.fillMaxSize(), profile.name.take(1))
-            if (selected || pending) Surface(Modifier.align(Alignment.TopStart).padding(8.dp), shape = ToysShape.Small, color = MaterialTheme.colorScheme.primaryContainer) {
-                Text(if (pending) "待应用" else "已选择", Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelSmall)
-            }
+            if (selected || pending) Box(Modifier.align(Alignment.TopStart).padding(8.dp)) { Badge(if (pending) "待应用" else "正在用") }
         }
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(profile.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text("${profile.cards} 张卡面" + if (profile.author.isNotBlank()) " · ${profile.author}" else "", style = MaterialTheme.typography.bodySmall, maxLines = 2, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 6.dp)) {
+            Text(profile.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            HintText("${profile.cards} 张卡面")
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onApply, enabled = enabled, modifier = Modifier.weight(1f).testTag("cards.apply.${profile.id}")) { Text("应用", maxLines = 1) }
-                Box {
-                    TextButton(onClick = { menu = true }, enabled = enabled, contentPadding = PaddingValues(horizontal = 8.dp), modifier = Modifier.width(44.dp)) { Text("更多") }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("编辑卡面") }, onClick = { menu = false; onOpen() })
-                        DropdownMenuItem(text = { Text("导出 ZIP") }, onClick = { menu = false; onExport() })
-                        DropdownMenuItem(text = { Text("删除方案") }, onClick = { menu = false; onDelete() })
-                    }
-                }
+                ToysPillButton("应用", onApply, Modifier.testTag("cards.apply.${profile.id}"), enabled = enabled)
+                Spacer(Modifier.weight(1f))
+                MoreMenu(
+                    listOf(
+                        ToysMenuItem("编辑卡面", enabled = enabled, onClick = onOpen),
+                        ToysMenuItem("导出 ZIP", enabled = enabled, onClick = onExport),
+                        ToysMenuItem("删除方案", danger = true, enabled = enabled, onClick = onDelete),
+                    ),
+                    label = "${profile.name}的更多操作",
+                )
             }
         }
     }
 }
 
 @Composable
-private fun Editor(controller: CardCustomizationController, id: String, modifier: Modifier, onReplace: (String) -> Unit, onRestore: (String) -> Unit, onAdd: () -> Unit, onExport: () -> Unit) {
+private fun CardEditor(
+    controller: CardCustomizationController, id: String, bottomInset: Dp,
+    onReplace: (String) -> Unit, onRestore: (String) -> Unit, onAdd: () -> Unit, onExport: () -> Unit,
+) {
     var search by rememberSaveable(id) { mutableStateOf("") }
-    var category by rememberSaveable(id) { mutableStateOf("全部") }
+    var category by rememberSaveable(id) { mutableStateOf(AllCards) }
     val profile = controller.profiles.firstOrNull { it.id == id }
-    val categories = listOf("全部") + controller.editorCards.map { it.category }.distinct()
-    val cards = controller.editorCards.filter { (category == "全部" || it.category == category) && (it.name.contains(search, true) || it.key.contains(search, true)) }
-    Column(modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = controller::closeEditor) { Text("‹ 方案列表") }
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = onExport, enabled = !controller.busy) { Text("导出") }
-        }
-        Text(profile?.name ?: id, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        Text("点卡牌换图；未替换的卡面使用游戏原图。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { controller.apply(id) }, enabled = !controller.busy, modifier = Modifier.weight(1f)) { Text("应用到游戏") }
-            OutlinedButton(onClick = onAdd, enabled = !controller.busy) { Text("添加卡面") }
-        }
-        val focusManager = LocalFocusManager.current
-        val keyboardController = LocalSoftwareKeyboardController.current
-        OutlinedTextField(
-            search,
-            onValueChange = { search = it },
-            label = { Text("搜索卡牌名称 / ID") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = {
-                focusManager.clearFocus()
-                keyboardController?.hide()
-            }),
-            modifier = Modifier.fillMaxWidth().testTag("cards.search"),
-        )
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            categories.forEach { item -> FilterChip(selected = category == item, onClick = { category = item }, label = { Text(item) }) }
-        }
-        if (cards.isEmpty() && !controller.busy) Text("没有匹配的卡面，可使用「添加卡面」。", Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.bodyMedium)
-        LazyVerticalGrid(columns = GridCells.Adaptive(120.dp), modifier = Modifier.weight(1f).fillMaxWidth().testTag("cards.editor.grid"),
-            contentPadding = PaddingValues(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            gridItems(cards, key = { it.key }) { card ->
-                Column(Modifier.toysPanel().clickable(enabled = !controller.busy) { onReplace(card.binding) }.padding(8.dp)) {
-                    CardPicture(card.file, Modifier.fillMaxWidth().height(115.dp), if (card.file == null) "原图" else "")
-                    Text(card.name, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
-                    if (card.file != null) TextButton(onClick = { onRestore(card.binding) }, enabled = !controller.busy, contentPadding = PaddingValues(0.dp)) { Text("恢复原图", style = MaterialTheme.typography.labelMedium) }
-                    Text(if (card.animated) "动态卡面" else if (card.file != null) "已替换" else card.key, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val categories = listOf(AllCards) + controller.editorCards.map { it.category }.distinct()
+    val cards = controller.editorCards.filter { (category == AllCards || it.category == category) && (it.name.contains(search, true) || it.key.contains(search, true)) }
+    val insets = rememberPageInsets(bottomInset)
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(120.dp),
+        modifier = Modifier.fillMaxSize().padding(bottom = insets.viewport).testTag("cards.editor.grid"),
+        contentPadding = insets.listPadding(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                ToysTopBar(profile?.name ?: id, onBack = controller::closeEditor, subtitle = "点一张卡换图。没换的继续用游戏原图。") {
+                    MoreMenu(
+                        listOf(
+                            ToysMenuItem("按名称或 ID 添加", enabled = !controller.busy, onClick = onAdd),
+                            ToysMenuItem("导出 ZIP", enabled = !controller.busy, onClick = onExport),
+                        ),
+                        modifier = Modifier.offset(x = 12.dp),
+                    )
                 }
+                ToysPrimaryButton("应用到游戏", { controller.apply(id) }, enabled = !controller.busy)
+                ToysSearchField(search, { search = it }, "搜索卡牌名称或 ID", Modifier.testTag("cards.search"))
+                ToysFilterButton(category, "分类", category != AllCards, categories.map { name -> ToysMenuItem(name, selected = name == category) { category = name } })
+                if (cards.isEmpty() && !controller.busy) HintText("没有找到。右上角的菜单里可以按名称或 ID 添加。")
+            }
+        }
+        gridItems(cards, key = { it.key }) { card ->
+            Column(Modifier.toysPanel(ToysShape.Medium).clickable(enabled = !controller.busy) { onReplace(card.binding) }.padding(8.dp)) {
+                CardPicture(card.file, Modifier.fillMaxWidth().height(115.dp), if (card.file == null) "原图" else "")
+                Text(card.name, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                HintText(if (card.animated) "动态卡面" else if (card.file != null) "已换图" else "原图")
+                if (card.file != null) ToysPillButton("恢复原图", { onRestore(card.binding) }, enabled = !controller.busy, tonal = false)
             }
         }
     }
 }
+
+private const val AllCards = "全部"
 
 /** 卡面预览。同一张卡换图后灰度 → 彩色自下而上显影（demo-07），列表初次显示的卡面直接彩色。 */
 @Composable

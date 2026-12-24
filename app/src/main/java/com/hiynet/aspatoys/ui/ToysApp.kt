@@ -87,6 +87,7 @@ import com.hiynet.aspatoys.data.AppContainer
 import com.hiynet.aspatoys.installer.LoaderInstaller
 import com.hiynet.aspatoys.installer.ShizukuShell
 import com.hiynet.aspatoys.ui.loader.LoaderPage
+import com.hiynet.aspatoys.ui.market.MarketNavigation
 import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.SlidingHighlightBox
 import com.hiynet.aspatoys.ui.motion.SlidingHighlightDefaults
@@ -607,9 +608,8 @@ private fun DestinationContent(
             },
             label = "destination",
         ) { target ->
-            // 这几页自己把 bottomInset 加进滚动内容，列表能从底栏下面滚过去；其余页面整体停在底栏上方。
-            val scrollsUnderDock = target == Destination.OVERVIEW || target == Destination.MODS ||
-                target == Destination.LOADER || target == Destination.MARKET
+            // 各页自己把 bottomInset 加进滚动内容，从底栏下面滚过去；账号页还没改，整体停在底栏上方。
+            val scrollsUnderDock = target != Destination.ACCOUNT
             Box(if (scrollsUnderDock) Modifier else Modifier.padding(bottom = bottomInset)) {
             pages.SaveableStateProvider(target) {
                 when (target) {
@@ -666,6 +666,7 @@ private fun DestinationContent(
                         loaderVersion = container.loader.version,
                         onOpenMarketMod = onOpenMarketMod,
                         onOpenLoader = onOpenLoader,
+                        bottomInset = bottomInset,
                     )
 
                     Destination.ACCOUNT -> AccountScreen(
@@ -682,8 +683,8 @@ private fun DestinationContent(
                             market.reloadSettings()
                             if (container.workspace == container.settings.workspace) mods.reloadWorkspace()
                         },
-                        onReviewConsent = { market.reviewConsent() },
-                        onOpenAccount = onOpenAccount,
+                        onAcceptConsent = market::acceptConsent,
+                        bottomInset = bottomInset,
                     )
                 }
             }

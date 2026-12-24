@@ -28,6 +28,7 @@ import com.hiynet.aspatoys.ui.components.Operations
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -99,6 +100,9 @@ class ContentPatcherController(
         private set
     var connectionProblem by mutableStateOf<String?>(null)
         private set
+    /** 读过一次没有；没读过时界面说「正在读取」，不能说「还没有内容包」。 */
+    var loaded by mutableStateOf(false)
+        private set
     var busy by mutableStateOf(false)
         private set
     var progress by mutableStateOf("")
@@ -137,6 +141,24 @@ class ContentPatcherController(
     private var lastLoaderVersion = -1
     private var autoTransitionCheckedRoot = ""
     @Volatile private var panel: Operations.Operation? = null
+    private var peekJob: Job? = null
+
+    /**
+     * 「自定义」首页每次打开时调用：安静地重读一遍，市场里刚装的内容包也会出现。
+     * 只读不写，不做旧版迁移，也不出提示；读不到就保持原样。
+     */
+    fun peek() {
+        if (busy || peekJob?.isActive == true) return
+        peekJob = scope.launch {
+            try {
+                refreshNow()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                loaded = true
+            }
+        }
+    }
 
     fun enter() {
         val root = container.workspace.loaderRootPath
@@ -144,12 +166,12 @@ class ContentPatcherController(
             closeEditor()
             previewGeneration++
         }
-        if (lastRoot != root || lastLoaderVersion != container.loader.version || packs.isEmpty()) {
+        if (lastRoot != root || lastLoaderVersion != container.loader.version || packs.isEmpty() || autoTransitionCheckedRoot != root) {
             refresh(autoTransitionLegacy = true)
         }
     }
 
-    fun refresh(autoTransitionLegacy: Boolean = false) = operation("正在读取 Content Patcher 内容包") {
+    fun refresh(autoTransitionLegacy: Boolean = false) = operation("正在读取内容包") {
         if (!autoTransitionLegacy) previewGeneration++
         refreshNow(autoTransitionLegacy)
         val folder = editingFolder
@@ -207,7 +229,7 @@ class ContentPatcherController(
                 candidates = emptyList(),
                 activeLegacyMods = emptyList(),
                 assetHooksInstalled = null,
-                problem = "连接 Shizuku 或 Root 后可管理 Content Patcher 内容包。",
+                problem = "连接 Shizuku 或 Root 后可管理内容包。",
                 notice = null,
             )
             val sdkOk = fs.exists("$root/sdk/CesiumLoader.SDK.dll") || fs.exists("$root/CesiumLoader.SDK.dll")
@@ -217,7 +239,7 @@ class ContentPatcherController(
                 candidates = emptyList(),
                 activeLegacyMods = emptyList(),
                 assetHooksInstalled = null,
-                problem = "当前目录未安装加载器，请先到「概览 → 加载器」安装。",
+                problem = "当前目录还没装加载器。",
                 notice = null,
             )
             // 首次进入页面时，与 Windows Toys 一致：若已装 ContentPatcherMod 且检测到旧皮肤模组仍启用，自动切到 Content Patcher。
@@ -250,6 +272,7 @@ class ContentPatcherController(
         if (result.notice != null && notice == null) notice = result.notice
         lastRoot = root
         lastLoaderVersion = revision
+        loaded = true
     }
 
     private data class Snapshot(
@@ -280,7 +303,7 @@ class ContentPatcherController(
         enableUsmCardVideos: Boolean = settings.enableUsmCardVideos,
         fixCharacterFlicker: Boolean = settings.fixCharacterFlicker,
         debugLogging: Boolean = settings.debugLogging,
-    ) = operation("正在保存 Content Patcher 设置") {
+    ) = operation("正在保存设置") {
         val root = container.workspace.loaderRootPath
         val updated = withContext(Dispatchers.IO) {
             manager.saveSettings(
@@ -1232,6 +1255,8 @@ class ContentPatcherController(
     private fun operation(message: String, title: String? = null, block: suspend () -> Unit) {
         if (busy) return
         val sheet = if (title != null) Operations.start(title) ?: return else null
+        // 首页的后台读取可能还没完，别让它拿旧结果盖掉这次的。
+        peekJob?.cancel()
         sheet?.status(message)
         panel = sheet
         busy = true; progress = message; notice = null; failed = false

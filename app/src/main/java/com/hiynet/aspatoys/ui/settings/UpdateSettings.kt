@@ -1,35 +1,35 @@
 package com.hiynet.aspatoys.ui.settings
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.ui.draw.clip
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -38,11 +38,16 @@ import com.hiynet.aspatoys.BuildConfig
 import com.hiynet.aspatoys.data.updates.GitHubUpdates
 import com.hiynet.aspatoys.data.updates.Updates
 import com.hiynet.aspatoys.ui.components.Operations
-import com.hiynet.aspatoys.ui.components.rememberReducedMotion
-import com.hiynet.aspatoys.ui.theme.ToysMotion
-import com.hiynet.aspatoys.ui.motion.MotionSprings
+import com.hiynet.aspatoys.ui.components.ToysChoiceRow
+import com.hiynet.aspatoys.ui.components.ToysExpandableRow
+import com.hiynet.aspatoys.ui.components.ToysGroup
+import com.hiynet.aspatoys.ui.components.ToysPage
+import com.hiynet.aspatoys.ui.components.ToysPillButton
+import com.hiynet.aspatoys.ui.components.ToysRow
+import com.hiynet.aspatoys.ui.components.ToysSwitchRow
+import com.hiynet.aspatoys.ui.components.ToysTopBar
 import com.hiynet.aspatoys.ui.motion.ErrorCapsule
-import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
+import com.hiynet.aspatoys.ui.motion.MotionExpandable
 import com.hiynet.aspatoys.ui.motion.shake
 import com.hiynet.aspatoys.ui.theme.ToysShape
 
@@ -62,137 +67,142 @@ fun UpdateAutomation() {
     }
 }
 
+/** 软件更新：上面是当前版本和下一步能做的事，下面是自动更新和下载源。 */
 @Composable
-fun UpdateSettings() {
+internal fun UpdateSettings(bottomInset: Dp, onBack: () -> Unit) {
     val context = LocalContext.current
     val updates = remember { Updates.get(context) }
     val uri = LocalUriHandler.current
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-    var custom by remember { mutableStateOf(updates.customMirror) }
-    var error by remember { mutableStateOf("") }
+    var notesOpen by rememberSaveable { mutableStateOf(false) }
+
+    ToysPage(bottomInset) {
+        ToysTopBar("软件更新", onBack = onBack)
+
+        ToysGroup {
+            val newer = updates.appRelease?.takeIf { GitHubUpdates.newer(it.version, BuildConfig.VERSION_NAME) }
+            ToysRow(
+                title = BuildConfig.VERSION_NAME,
+                key = "version",
+                subtitle = updates.appStatus,
+                subtitleMaxLines = 4,
+                // 下载时百分比一直在变，那会儿不滚动。
+                rollingSubtitle = !updates.appBusy,
+                trailing = {
+                    when {
+                        updates.appBusy -> ToysPillButton("取消", updates::cancelApp, tonal = false)
+                        updates.ready -> ToysPillButton("安装", updates::installApp)
+                        newer != null -> ToysPillButton("下载", {
+                            Operations.runUpdateTask(
+                                "下载软件更新 ${newer.version}",
+                                onCancel = updates::cancelApp,
+                                notStarted = "没有开始：已经是最新版本，或者正在检查、下载。",
+                            ) { listener -> updates.downloadApp(listener) }
+                        })
+                        else -> ToysPillButton("检查更新", { updates.checkApp() })
+                    }
+                },
+            )
+            if (updates.appBusy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
+            val notes = updates.appRelease?.notes?.trim().orEmpty()
+            if (notes.isNotEmpty()) ToysExpandableRow("${updates.appRelease?.version} 改了什么", notesOpen, { notesOpen = it }, key = "notes") {
+                Text(
+                    notes.take(12_000),
+                    Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            ToysRow("历史版本", onClick = {
+                uri.openUri(
+                    if (updates.mirrorType == "cnb")
+                        "https://cnb.cool/${GitHubUpdates.CNB_ORG}/${GitHubUpdates.APP_REPO.substringAfter('/')}/-/releases"
+                    else "https://github.com/${GitHubUpdates.APP_REPO}/releases",
+                )
+            })
+        }
+
+        ToysGroup(title = "自动更新") {
+            ToysSwitchRow("自动检查", updates.autoCheck, { updates.preference("autoCheck", it) }, subtitle = "每次打开应用时在后台检查。")
+            ToysSwitchRow("自动下载", updates.autoDownload, { updates.preference("autoDownload", it) }, subtitle = "发现新版本就先下好。")
+            ToysSwitchRow("自动打开安装", updates.autoInstall, { updates.preference("autoInstall", it) }, subtitle = "下载好后弹出系统的安装界面。")
+        }
+
+        MirrorGroup(updates)
+
+        Text(
+            "安装时由系统确认，不会清空数据。第一次安装需要允许本应用安装未知应用。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+    }
+}
+
+/** 下载源四选一，或者填自己的镜像；应用和加载器的更新共用。 */
+@Composable
+private fun MirrorGroup(updates: Updates) {
+    val focus = LocalFocusManager.current
+    val enabled = !updates.appBusy && !updates.loaderBusy
+    val custom = updates.mirrorType == "custom"
+    var draft by rememberSaveable { mutableStateOf(updates.customMirror) }
+    var editing by rememberSaveable { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
     var errorCount by remember { mutableIntStateOf(0) }
-    Text("软件更新", style = MaterialTheme.typography.titleLarge)
-    Text("当前 ${BuildConfig.VERSION_NAME} · ${updates.appRelease?.version?.let { "GitHub 最新 $it" } ?: "尚未检查"}")
-    StatusCrossfade(updates.appStatus, LocalTextStyle.current)
-    if (updates.appBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(enabled = !updates.appBusy, onClick = { updates.checkApp() }) { Text("检查更新") }
-        OutlinedButton(enabled = !updates.appBusy && updates.appRelease?.let { GitHubUpdates.newer(it.version, BuildConfig.VERSION_NAME) } == true,
-            onClick = {
-                val version = updates.appRelease?.version.orEmpty()
-                Operations.runUpdateTask(
-                    "下载软件更新 $version",
-                    onCancel = updates::cancelApp,
-                    notStarted = "没有开始：已经是最新版本，或者正在检查 / 下载。",
-                ) { listener -> updates.downloadApp(listener) }
-            }) { Text("下载更新") }
-        Button(enabled = updates.ready && !updates.appBusy, onClick = { updates.installApp() }) { Text("安装更新") }
-        if (updates.appBusy) TextButton(onClick = { updates.cancelApp() }) { Text("取消下载 / 检查") }
-    }
-    Text("安装会交给 Android 系统确认。首次安装更新需允许本应用安装未知来源应用；不会卸载旧版或清空数据。")
-    UpdateToggle("自动检查更新", "每次打开应用时后台检查", updates.autoCheck) { updates.preference("autoCheck", it) }
-    UpdateToggle("自动下载更新", "发现新版本后下载并校验 APK", updates.autoDownload) { updates.preference("autoDownload", it) }
-    UpdateToggle("自动打开安装", "下载完成且应用在前台时打开系统安装界面", updates.autoInstall) { updates.preference("autoInstall", it) }
-    TextButton(onClick = {
-        val url = if (updates.mirrorType == "cnb")
-            "https://cnb.cool/${GitHubUpdates.CNB_ORG}/${GitHubUpdates.APP_REPO.substringAfter('/')}/-/releases/latest"
-        else
-            "https://github.com/${GitHubUpdates.APP_REPO}/releases/latest"
-        uri.openUri(url)
-    }) { Text(if (updates.mirrorType == "cnb") "CNB / 更新日志" else "GitHub / 更新日志") }
-    updates.appRelease?.notes?.takeIf(String::isNotBlank)?.let { Text(it.take(12_000), style = MaterialTheme.typography.bodySmall) }
-    HorizontalDivider()
-    Text("更新下载源", style = MaterialTheme.typography.titleMedium)
-    Text("与 Win 版相同的下载源选项，供软件和加载器更新共用。国内推荐 CNB 镜像。")
-    // 四个预设源改成滑动胶囊分段器（demo-05）；用自定义镜像时四项都不选中，胶囊淡出。
-    val mirrors = listOf("cnb" to "CNB 镜像", "direct" to "GitHub 直连", "gh-proxy" to "gh-proxy.com", "ghfast" to "ghfast.top")
-    SlidingPillSegmentedRow(
-        options = mirrors.map { it.first },
-        selected = updates.mirrorType,
-        onSelect = { type -> updates.mirror(type, updates.customMirror); error = "" },
-        enabled = !updates.appBusy && !updates.loaderBusy,
-        equalWidth = false,
-        modifier = Modifier.horizontalScroll(rememberScrollState()),
-    ) { type, _ ->
-        Text(mirrors.first { it.first == type }.second, style = MaterialTheme.typography.labelLarge, maxLines = 1)
-    }
-    val applyCustomMirror: () -> Unit = {
+
+    fun applyCustom() {
         runCatching {
-            require(validServerPrefix(custom, mirror = true)) { "请输入 HTTPS 镜像前缀，不含账号、查询参数或片段。" }
-            updates.mirror("custom", custom)
-        }.onSuccess { error = "" }.onFailure {
-            error = it.message.orEmpty().ifEmpty { "镜像地址无效。" }
+            require(validServerPrefix(draft, mirror = true)) { "要用 HTTPS 地址，不带账号和参数" }
+            updates.mirror("custom", draft)
+        }.onSuccess {
+            error = null
+            editing = false
+            focus.clearFocus()
+        }.onFailure {
+            error = it.message.orEmpty().ifEmpty { "这个镜像地址用不了" }
             errorCount++
         }
     }
-    OutlinedTextField(
-        custom,
-        { custom = it; error = "" },
-        label = { Text("自定义 HTTPS 镜像前缀") },
-        modifier = Modifier.fillMaxWidth().shake(errorCount),
-        singleLine = true,
-        isError = error.isNotEmpty(),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = {
-            applyCustomMirror()
-            focusManager.clearFocus()
-            keyboardController?.hide()
-        }),
-        enabled = !updates.appBusy && !updates.loaderBusy,
-    )
-    ErrorCapsule(error.ifEmpty { null })
-    OutlinedButton(enabled = !updates.appBusy && !updates.loaderBusy, onClick = applyCustomMirror) {
-        Text("使用自定义镜像")
+
+    ToysGroup(title = "下载源，应用和加载器共用") {
+        listOf(
+            Triple("cnb", "CNB 镜像", "国内访问快，推荐。"),
+            Triple("direct", "GitHub 直连", null),
+            Triple("gh-proxy", "gh-proxy.com", null),
+            Triple("ghfast", "ghfast.top", null),
+        ).forEach { (type, label, note) ->
+            ToysChoiceRow(label, updates.mirrorType == type, {
+                updates.mirror(type, updates.customMirror)
+                editing = false
+                error = null
+            }, subtitle = note, enabled = enabled)
+        }
+        ToysChoiceRow(
+            "自定义镜像",
+            custom,
+            // 填过能用的地址就直接切过去，同时展开方便改。
+            { if (validServerPrefix(updates.customMirror, mirror = true)) updates.mirror("custom", updates.customMirror); editing = true },
+            subtitle = updates.customMirror.takeIf { custom && it.isNotBlank() },
+            enabled = enabled,
+        )
+        MotionExpandable(editing) {
+            Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { draft = it; error = null },
+                        placeholder = { Text("https://…") },
+                        singleLine = true,
+                        enabled = enabled,
+                        isError = error != null,
+                        shape = ToysShape.Small,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { applyCustom() }),
+                        modifier = Modifier.fillMaxWidth().shake(errorCount).semantics { contentDescription = "自定义镜像地址" },
+                    )
+                    ErrorCapsule(error)
+                }
+                ToysPillButton("使用这个地址", ::applyCustom, enabled = enabled)
+            }
+        }
     }
 }
-
-@Composable
-private fun UpdateToggle(title: String, detail: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(ToysShape.Small)
-            .toggleable(value = value, role = Role.Switch, onValueChange = onChange)
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) { Text(title); Text(detail, style = MaterialTheme.typography.bodySmall) }
-        Switch(checked = value, onCheckedChange = null)
-    }
-}
-
-/**
- * 更新状态文字的态变过渡（demo-10）：换了一个阶段（检查中 → 最新 / 失败…）时新文字从下方滚入、旧文字上移淡出，
- * 失败类状态同时渐变成错误色。只有数字在变的进度（下载 37% → 38%）按同一阶段原地更新，不反复滚动。
- */
-@Composable
-private fun StatusCrossfade(text: String, style: TextStyle) {
-    val reducedMotion = rememberReducedMotion()
-    val scheme = MaterialTheme.colorScheme
-    val color by animateColorAsState(
-        targetValue = if ("失败" in text) scheme.error else scheme.onSurface,
-        animationSpec = tween(ToysMotion.Enter),
-        label = "update-status-tone",
-    )
-    AnimatedContent(
-        targetState = text,
-        contentKey = { it.filterNot(Char::isDigit) },
-        transitionSpec = {
-            if (reducedMotion) {
-                fadeIn(tween(ToysMotion.Fast)).togetherWith(fadeOut(tween(ToysMotion.Fast)))
-            } else {
-                (slideInVertically(StatusSpring) { it / 2 } + fadeIn(tween(ToysMotion.Enter)))
-                    .togetherWith(slideOutVertically(StatusSpring) { -it / 2 } + fadeOut(tween(ToysMotion.Fast)))
-            }.using(SizeTransform(clip = false))
-        },
-        label = "update-status",
-    ) { shown ->
-        Text(shown, style = style, color = color)
-    }
-}
-
-/** 状态文字滚动（demo-10 月份滚轮：500 / 36 / m.72）。 */
-private val StatusSpring = MotionSprings.Digit.spec(IntOffset.VisibilityThreshold)

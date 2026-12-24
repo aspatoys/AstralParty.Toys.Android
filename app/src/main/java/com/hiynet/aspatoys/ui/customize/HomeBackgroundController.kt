@@ -39,6 +39,10 @@ class HomeBackgroundController(
     var busy by mutableStateOf(false)
         private set
 
+    /** 小操作的进度文字；导入图片和视频走进度面板，不用它。 */
+    var progress by mutableStateOf("")
+        private set
+
     var notice by mutableStateOf<String?>(null)
         private set
 
@@ -130,14 +134,11 @@ class HomeBackgroundController(
                     lastRoot = container.workspace.loaderRootPath
                     lastLoaderVersion = container.loader.version
                 }
-                notice = "已更换主页背景图片（回到游戏主页或重启游戏后生效）。"
                 op.succeed("已更换主页背景图片，回到游戏主页或重启游戏后生效。")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                failed = true
-                notice = error.message ?: "设置图片失败。"
-                op.fail(notice!!)
+                op.fail(error.message ?: "设置图片失败。")
             } finally {
                 bitmap?.recycle()
                 rawTemp.delete()
@@ -187,7 +188,6 @@ class HomeBackgroundController(
                     lastRoot = container.workspace.loaderRootPath
                     lastLoaderVersion = container.loader.version
                 }
-                notice = "背景视频已导入（${targetHeight}p H.264），完全重启游戏后生效。"
                 op.succeed("背景视频已导入，完全重启游戏后生效。")
             } catch (cancelledEx: CancellationException) {
                 throw cancelledEx
@@ -195,9 +195,7 @@ class HomeBackgroundController(
                 if (cancelled.get()) {
                     op.cancelled("已取消导入视频。")
                 } else {
-                    failed = true
-                    notice = error.message ?: "导入视频失败。"
-                    op.fail(notice!!)
+                    op.fail(error.message ?: "导入视频失败。")
                 }
             } finally {
                 srcTemp.delete()
@@ -230,7 +228,8 @@ class HomeBackgroundController(
     private fun runSimple(progressLabel: String, action: () -> Unit) {
         if (busy) return
         busy = true
-        notice = progressLabel
+        progress = progressLabel
+        notice = null
         failed = false
         scope.launch {
             try {
@@ -244,6 +243,7 @@ class HomeBackgroundController(
                 failed = true
                 notice = error.message ?: "操作失败。"
             } finally {
+                progress = ""
                 busy = false
             }
         }
