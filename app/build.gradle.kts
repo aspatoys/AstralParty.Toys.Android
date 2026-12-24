@@ -205,7 +205,7 @@ val syncLoaderAssets = tasks.register("syncLoaderAssets") {
             "缺少内置悬浮窗：$buildModsHint"
         }
         val entry = File(repoRootDir, "mods/CesiumOverlayMod/ModEntry.cs").readText()
-        val overlayVersion = Regex("""const string OverlayVersion = "([0-9.]+)" """.trim())
+        val overlayVersion = Regex("const string OverlayVersion = \"([0-9.]+)\"")
             .find(entry)?.groupValues?.get(1) ?: error("无法读取悬浮窗版本")
         val overlayManifest = File(assetsCesium, "mods/CesiumOverlayMod/CesiumOverlayMod.json")
         val declaredVersion = Regex("\"version\"\\s*:\\s*\"([^\"]+)\"")
@@ -214,10 +214,12 @@ val syncLoaderAssets = tasks.register("syncLoaderAssets") {
             "内置悬浮窗清单版本为 $declaredVersion，应为 $overlayVersion：$buildModsHint"
         }
         val overlayBytes = File(assetsCesium, "mods/CesiumOverlayMod/CesiumOverlayMod.dll").readBytes()
-        val overlayUtf16 = String(overlayBytes, Charsets.UTF_16LE)
-        val overlayUtf8 = String(overlayBytes, Charsets.UTF_8)
-        require(overlayUtf16.contains("toys-overlay.txt") && overlayUtf8.contains("PollOptions") && overlayUtf8.contains("ModConfigLive")) {
-            "内置悬浮窗 DLL 不是 $overlayVersion 源码的产物（缺少 toys-overlay.txt / PollOptions / ModConfigLive）：$buildModsHint"
+        // User strings in the CLI metadata heap can start at odd byte offsets.
+        val binary = String(overlayBytes, Charsets.ISO_8859_1)
+        fun hasLiteral(value: String) = binary.contains(String(value.toByteArray(Charsets.UTF_16LE), Charsets.ISO_8859_1))
+        require(hasLiteral(overlayVersion) && hasLiteral("toys-overlay.txt") && hasLiteral("toys-keys.txt") &&
+            binary.contains("PollOptions") && binary.contains("ModConfigLive")) {
+            "内置悬浮窗 DLL 缺少 $overlayVersion 版本或设置读取逻辑：$buildModsHint"
         }
         val recovery = File(assetsCesium, "recovery/original.bundle")
         require(recovery.isFile) { "缺少离线恢复原包：先运行 python installer/prepare-recovery.py --bundle <原版__data>" }

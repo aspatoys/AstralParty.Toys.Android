@@ -26,6 +26,7 @@ namespace CesiumOverlayMod
             new OverlayPage("apps", "apps", "功能", "已加载模组与分组"),
             new OverlayPage("speed", "speed", "变速", "游戏全局倍速"),
             new OverlayPage("config", "tune", "模组配置", "开关与参数"),
+            new OverlayPage("keys", "keyboard", "按键", "屏幕按键与备注"),
             new OverlayPage("settings", "settings", "设置", "外观与悬浮窗选项"),
             new OverlayPage("console", "terminal", "控制台", "运行日志与导出"),
             new OverlayPage("info", "info", "关于", "版本与说明"),
@@ -35,9 +36,10 @@ namespace CesiumOverlayMod
         internal const int AppsPage = 0;
         internal const int SpeedPage = 1;
         internal const int ConfigPage = 2;
-        internal const int SettingsPage = 3;
-        internal const int ConsolePage = 4;
-        internal const int InfoPage = 5;
+        internal const int KeysPage = 3;
+        internal const int SettingsPage = 4;
+        internal const int ConsolePage = 5;
+        internal const int InfoPage = 6;
     }
 
     internal static class ModCatalog

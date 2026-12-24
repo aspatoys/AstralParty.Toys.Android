@@ -20,7 +20,7 @@ namespace CesiumOverlayMod
             return id != "SpeedHackMod" && id != "FreeCameraMod" && id != "CesiumOverlayMod";
         }
 
-        private List<KeyBinding> KeyBindings(string id)
+        private List<KeyBinding> KeyBindings(string id, bool includeEmpty = false)
         {
             var result = new List<KeyBinding>();
             var mod = ModRegistry.Get(id);
@@ -29,7 +29,7 @@ namespace CesiumOverlayMod
             Action<string, string, string> add = (field, label, fallback) =>
             {
                 seen.Add(field);
-                result.Add(new KeyBinding(field, label, mod.Config.GetString(field, fallback)));
+                result.Add(new KeyBinding(field, label, mod.Config?.GetString(field, fallback) ?? fallback));
             };
             switch (id)
             {
@@ -55,7 +55,7 @@ namespace CesiumOverlayMod
                 {
                     if (seen.Contains(pair.Key) || !ModConfigLive.IsKeyField(pair.Key)) continue;
                     string chord = pair.Value as string;
-                    if (string.IsNullOrWhiteSpace(chord)) continue;
+                    if (chord == null || (!includeEmpty && string.IsNullOrWhiteSpace(chord))) continue;
                     string comment = ModConfigLive.GetComment(mod.Config, pair.Key);
                     string label = !string.IsNullOrEmpty(comment) ? ShortenLabel(comment, 18) : pair.Key;
                     seen.Add(pair.Key);
@@ -110,6 +110,7 @@ namespace CesiumOverlayMod
             var bindings = KeyBindings(id);
             if (bindings.Count == 0) return y;
             Text(body, "按键映射", Font(15), 0, y, body.width, Px(28), OverlayTheme.OnSurfaceVariant); y += Px(34);
+            Text(body, "可以在『按键』页放到屏幕上", Font(13), 0, y, body.width, Px(24)); y += Px(26);
             foreach (var item in bindings)
             {
                 var binding = item;

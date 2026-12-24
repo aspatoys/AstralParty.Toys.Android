@@ -181,8 +181,8 @@ private class OverlayArt(val logo: ImageBitmap?, val icons: List<ImageBitmap?>, 
     companion object {
         private const val Root = "cesium/mods/CesiumOverlayMod"
 
-        /** 顺序和游戏里长条上的六页一致，见 `OverlayPresentation.cs`。 */
-        private val Icons = listOf("apps", "speed", "tune", "settings", "terminal", "info")
+        /** 顺序和游戏里长条上的七页一致，见 `OverlayPresentation.cs`。 */
+        private val Icons = listOf("apps", "speed", "tune", "keyboard", "settings", "terminal", "info")
 
         fun load(context: Context): OverlayArt {
             fun image(path: String) = runCatching { context.assets.open(path).use(BitmapFactory::decodeStream)?.asImageBitmap() }.getOrNull()
@@ -229,20 +229,20 @@ private class OverlayPainter(
             color("surfaceContainerHigh"),
             alpha,
         )
-        val logo = lerp(geometry.blob * .58f, OverlayGeometry.Logo * unit, rise)
+        val logo = lerp(geometry.blob * .58f, OverlayGeometry.Logo * geometry.railUnit, rise)
         val logoX = lerp(geometry.blob / 2, geometry.railWidth / 2, rise)
-        val logoY = lerp(geometry.blob / 2, (OverlayGeometry.Pad + OverlayGeometry.Logo / 2) * unit, rise)
+        val logoY = lerp(geometry.blob / 2, (OverlayGeometry.Pad + OverlayGeometry.Logo / 2) * geometry.railUnit, rise)
         art?.logo?.let { picture(it, x + logoX - logo / 2, y + logoY - logo / 2, logo, alpha, null) }
         if (nav <= .01f) return
-        val cell = OverlayGeometry.Nav * unit
+        val cell = OverlayGeometry.Nav * geometry.railUnit
         val icons = art?.icons.orEmpty()
         icons.forEachIndexed { index, icon ->
-            val top = y + geometry.navTop(icons.size) + index * (OverlayGeometry.Nav + OverlayGeometry.NavGap) * unit
+            val top = y + geometry.navTop(icons.size) + index * (OverlayGeometry.Nav + OverlayGeometry.NavGap) * geometry.railUnit
             val start = x + (geometry.railWidth - cell) / 2
             val selected = index == ConfigPage
             if (selected) block(start, top, cell, cell, cell / 2, color("primaryContainer"), nav)
-            val inset = (cell - 24 * unit) / 2
-            if (icon != null) picture(icon, start + inset, top + inset, 24 * unit, nav, color(if (selected) "onPrimaryContainer" else "onSurfaceVariant"))
+            val inset = (cell - 24 * geometry.railUnit) / 2
+            if (icon != null) picture(icon, start + inset, top + inset, 24 * geometry.railUnit, nav, color(if (selected) "onPrimaryContainer" else "onSurfaceVariant"))
         }
     }
 

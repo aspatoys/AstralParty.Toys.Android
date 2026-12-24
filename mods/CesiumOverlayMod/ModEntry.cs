@@ -1,5 +1,5 @@
 // Material You floating window for CesiumLoader on Android: a draggable rounded blob that snaps
-// to the nearer side edge, expands into a vertical bar with six nav slots, and opens the matching
+// to the nearer side edge, expands into a vertical bar with seven nav slots, and opens the matching
 // page panel on the bar's side. Geometry, easing and timings mirror the HTML prototype
 // (see docs/overlay-material-design.md).
 using System;
@@ -113,6 +113,7 @@ namespace CesiumOverlayMod
             ModConfigLive.TickPendingSaves(now);
 
             TickNotice(now);
+            TickScreenKeys(now);
 
             if (now >= nextBuild)
             {
@@ -123,6 +124,7 @@ namespace CesiumOverlayMod
                 cachedModIds = AndroidApi.GetModIds();
                 cachedModIdsSig = unchecked(ModRegistry.Count * 397 ^ AndroidApi.Actions.Count);
                 cachedModIdsAt = now;
+                RefreshScreenBindings(changed);
                 if (root == null || root.isDisposed || root.parent != GRoot.inst
                     || width != GRoot.inst.width || height != GRoot.inst.height)
                 {
@@ -178,7 +180,11 @@ namespace CesiumOverlayMod
             return Mathf.Abs(blobAlpha - wanted) > .001f;
         }
 
-        public override void OnLateUpdate() { LocalSpeed.Tick(); }
+        public override void OnLateUpdate()
+        {
+            LocalSpeed.Tick();
+            textFocusedLastFrame = keyViews.Count != 0 && GRoot.inst?.focus is GTextInput;
+        }
 
         /// <summary>True while any pointer is down, used to postpone work that would rebuild the tree.</summary>
         private bool FingerDown
@@ -221,6 +227,7 @@ namespace CesiumOverlayMod
         public override void OnUnload()
         {
             ModConfigLive.TickPendingSaves(0f, force: true);
+            DisposeScreenKeys();
             VirtualKeyboard.Uninstall();
             LocalSpeed.Restore();
             motion.Clear();
@@ -249,7 +256,9 @@ namespace CesiumOverlayMod
             Hbar = PAD + LOGO_B + GAP1 + OverlayPresentation.Pages.Length * NAV
                 + (OverlayPresentation.Pages.Length - 1) * NAV_GAP + PAD;
             if (!Compact) Hbar += Px(72);
-            Hbar = Mathf.Min(Hbar, height - 2 * MARGIN);
+            float fit = Mathf.Clamp01((height - 2 * MARGIN) / Hbar);
+            Hbar *= fit;
+            PAD *= fit; LOGO_B *= fit; GAP1 *= fit; NAV *= fit; NAV_GAP *= fit;
             Rbar = Px(28);
             Wpanel = Mathf.Min(Px(400), width - Wbar - Px(36));
 
@@ -264,6 +273,7 @@ namespace CesiumOverlayMod
                 : height * .18f;
             bool hadExpanded = hadState && (mode == ShellMode.Expanded || mode == ShellMode.Busy);
 
+            DisposeScreenKeys();
             motion.Clear();
             // Dispose GPU textures owned by previous skins before tearing down the FairyGUI tree.
             // Icon textures in [textures] are static and intentionally reused across rebuilds.
@@ -276,6 +286,7 @@ namespace CesiumOverlayMod
             root.SetSize(width, height);
             GRoot.inst.AddChild(root);
 
+            BuildScreenKeys();
             backdrop = new GComponent { name = "overlay.backdrop", opaque = true };
             backdrop.SetSize(width, height);
             backdrop.onClick.Add((EventContext context) => { context.StopPropagation(); Collapse(); });
@@ -333,8 +344,8 @@ namespace CesiumOverlayMod
                 var icon = new GLoader { touchable = false, fill = FillType.ScaleFree };
                 var iconTex = Texture(page_.Icon, "icons/" + page_.Icon + ".png");
                 if (iconTex != null) icon.texture = iconTex;
-                icon.SetSize(Px(24), Px(24));
-                icon.SetXY((NAV - Px(24)) / 2f, (NAV - Px(24)) / 2f);
+                icon.SetSize(Px(24) * fit, Px(24) * fit);
+                icon.SetXY((NAV - Px(24) * fit) / 2f, (NAV - Px(24) * fit) / 2f);
                 item.AddChild(icon);
 
                 item.onTouchBegin.Add((EventContext context) => context.StopPropagation());
@@ -355,6 +366,7 @@ namespace CesiumOverlayMod
             openMod = null;
             openModPage = -1;
             ClearInlineEditor();
+            keyDraft = null;
 
             if (hadState && hadExpanded)
             {
@@ -663,6 +675,7 @@ namespace CesiumOverlayMod
             if (mode != ShellMode.Expanded && mode != ShellMode.Busy) return;
             ModConfigLive.TickPendingSaves(0f, force: true);
             ClearInlineEditor();
+            keyDraft = null;
             mode = ShellMode.Busy;
             openMod = null; openModPage = -1;
             MarkLayoutDirty();
@@ -689,7 +702,13 @@ namespace CesiumOverlayMod
             if (page == index && openModPage < 0) return;
             ModConfigLive.TickPendingSaves(0f, force: true);
             ClearInlineEditor();
+            keyDraft = null;
             page = index;
+            if (page == OverlayPresentation.KeysPage)
+            {
+                resetKeyScroll = true;
+                RefreshScreenBindings(false);
+            }
             openMod = null; openModPage = -1;
             AndroidApi.ShowNotice(string.Empty);
             PaintChrome();

@@ -21,12 +21,16 @@ class OverlayGeometryTest {
         assertEquals(1.5f, g.unit, .001f)
         assertEquals(97.2f, g.blob, .01f)
         assertEquals(144f, g.railWidth, .01f)
-        assertEquals(723f, g.railHeight, .01f)
+        assertEquals(819f, g.railHeight, .01f)
+        assertEquals(7, OverlayGeometry.Pages)
+        val compressed = OverlayGeometry.fitRailUnit(1.5f, 420f)
+        assertEquals(420f, (16 + 56 + 18 + 7 * 56 + 6 * 8 + 16) * compressed, .01f)
+        assertEquals(g.railHeight - 16 * g.unit, g.navTop(7) + (7 * 56 + 6 * 8) * g.railUnit, .01f)
         assertEquals(600f, g.panelWidth, .01f)
-        assertEquals(723f, g.panelHeight, .01f)
+        assertEquals(819f, g.panelHeight, .01f)
         // 默认大小时面板和长条等高，上下都对齐。
-        assertEquals(178.5f, g.railTop, .01f)
-        assertEquals(178.5f, g.panelTop, .01f)
+        assertEquals(130.5f, g.railTop, .01f)
+        assertEquals(130.5f, g.panelTop, .01f)
         assertEquals(1080 * .18f, g.restY, .01f)
         assertFalse(g.onRight)
     }
@@ -62,7 +66,7 @@ class OverlayGeometryTest {
         // 4:3 平板按宽度缩放，逻辑高度 1440。
         val g = OverlayGeometry.of(2048, 1536, options)
         assertEquals(1440f, g.screenHeight, .01f)
-        assertEquals(831f, g.railHeight, .01f)
+        assertEquals(927f, g.railHeight, .01f)
     }
 
     @Test

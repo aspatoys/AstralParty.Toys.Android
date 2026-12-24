@@ -48,6 +48,24 @@ namespace CesiumOverlayMod
             if (!Installed || !AcceptsKeys) { state.Clear(); return; }
             state.Advance(Time.frameCount);
         }
+        internal void Release(string source) => state.Release(source, Time.frameCount);
+
+        internal static string BlockedReason()
+        {
+            if (Instance == null || !Instance.Installed) return "其他模组已接管按键，请重启游戏";
+            return AcceptsKeys ? null : "请先结束文字输入";
+        }
+
+        internal static string PressScreen(string source, string chord, bool hold)
+        {
+            string reason = BlockedReason();
+            if (reason != null) return reason;
+            if (!TryParse(chord, out int[] keys)) return "按键无效，请重新选择";
+            if (hold) Instance.state.Press(source, keys, Time.frameCount, false);
+            else Instance.state.Press(source, keys, Time.frameCount, TapFrames());
+            return null;
+        }
+
         internal void Clear() { state.Clear(); }
         internal bool Holding(string source) { Tick(); return state.HasSource(source); }
         internal void Send(string source, string chord, bool hold)
@@ -92,7 +110,7 @@ namespace CesiumOverlayMod
                 if (value.Equals("Esc", StringComparison.OrdinalIgnoreCase)) value = "Escape";
                 if (value == "空格") value = "Space";
                 KeyCode key;
-                if (value.Length == 0 || char.IsDigit(value[0]) || !Enum.TryParse(value, true, out key) ||
+                if (value.Length == 0 || !char.IsLetter(value[0]) || value.Contains(",") || !Enum.TryParse(value, true, out key) ||
                     !Enum.IsDefined(typeof(KeyCode), key) || key == KeyCode.None || (int)key >= (int)KeyCode.Mouse0) return false;
                 if (!result.Contains((int)key)) result.Add((int)key);
             }

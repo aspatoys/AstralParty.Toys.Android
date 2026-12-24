@@ -40,8 +40,10 @@ internal class OverlayGeometry private constructor(
         return (center - height / 2).coerceIn(margin, max(margin, screenHeight - height - margin))
     }
 
+    val railUnit = fitRailUnit(unit, railHeight)
+
     /** 第一个图标的上边，相对长条顶端。 */
-    fun navTop(count: Int): Float = max((Pad + Logo + LogoGap) * unit, (railHeight - (count * Nav + (count - 1) * NavGap) * unit) / 2)
+    fun navTop(count: Int): Float = max((Pad + Logo + LogoGap) * railUnit, (railHeight - (count * Nav + (count - 1) * NavGap) * railUnit) / 2)
 
     companion object {
         const val Pad = 16f
@@ -50,7 +52,10 @@ internal class OverlayGeometry private constructor(
         const val Nav = 56f
         const val NavGap = 8f
         private const val Margin = 12f
-        private const val Pages = 6
+        internal const val Pages = 7
+
+        private const val RailUnits = 2 * Pad + Logo + LogoGap + Pages * Nav + (Pages - 1) * NavGap
+        internal fun fitRailUnit(unit: Float, height: Float) = min(unit, height / RailUnits)
 
         /** [displayWidth]、[displayHeight] 是手机屏幕的像素尺寸，横竖都行。 */
         fun of(displayWidth: Int, displayHeight: Int, options: OverlayOptions): OverlayGeometry {
@@ -64,7 +69,7 @@ internal class OverlayGeometry private constructor(
             val rail = max(blob, 96 * unit)
             // 平板上的长条更高一些。
             val extra = if (min(width, height) > 1200f) 72 * unit else 0f
-            val railHeight = min((Pad + Logo + LogoGap + Pages * Nav + (Pages - 1) * NavGap + Pad) * unit + extra, height - 2 * Margin * unit)
+            val railHeight = min(RailUnits * unit + extra, height - 2 * Margin * unit)
             val panel = min(400 * unit, width - rail - 36 * unit)
             val half = blob / 2
             val center = if (options.center >= 0f) options.center.coerceAtMost(1f) * height else height * .18f

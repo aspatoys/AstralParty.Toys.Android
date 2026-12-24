@@ -1,4 +1,4 @@
-// Options polling plus the six page bodies (including the live ModConfig editor and
+// Options polling plus the seven page bodies (including the live ModConfig editor and
 // multi-source Console log viewer). The panel is rebuilt into `body` whenever the visible
 // content would change; the shell (blob/panel/nav) is untouched while it scrolls.
 using System;
@@ -193,13 +193,15 @@ namespace CesiumOverlayMod
                     break;
                 case "speed": RenderSpeed(); break;
                 case "config": RenderConfig(); break;
+                case "keys": RenderScreenKeys(); break;
                 case "settings": RenderSettings(); break;
                 case "console": RenderConsole(); break;
                 case "info": RenderInfo(); break;
             }
 
             body.EnsureBoundsCorrect();
-            if (body.scrollPane != null) body.scrollPane.SetPosY(scroll, false);
+            if (body.scrollPane != null) body.scrollPane.SetPosY(page == OverlayPresentation.KeysPage && resetKeyScroll ? 0 : scroll, false);
+            resetKeyScroll = false;
         }
 
         private string BuildContentKey()
@@ -233,6 +235,9 @@ namespace CesiumOverlayMod
                         .Append("|saved:").Append(SpeedPanel.SavedSpeed.ToString("F2", CultureInfo.InvariantCulture));
                     break;
 
+                case OverlayPresentation.KeysPage:
+                    sb.Append('|').Append(keyRevision);
+                    break;
                 case OverlayPresentation.SettingsPage:
                     sb.Append("|idle:").Append(options.IdleSeconds.ToString("F1", CultureInfo.InvariantCulture))
                         .Append("|idleA:").Append(options.IdleOpacity.ToString("F2", CultureInfo.InvariantCulture))
@@ -547,6 +552,7 @@ namespace CesiumOverlayMod
             if (rows.Count > 0)
             {
                 Text(body, "按键映射", Font(13), 0, y, w, Px(22), OverlayTheme.OnSurfaceVariant); y += Px(26);
+                Text(body, "可以在『按键』页放到屏幕上", Font(13), 0, y, w, Px(24)); y += Px(26);
                 foreach (var entry in rows) y = RenderModRow(entry.Key, y, entry.Value);
             }
 
@@ -976,6 +982,8 @@ namespace CesiumOverlayMod
         private void ApplyLiveConfig(ModContext mod, string key, object value, bool deferDiskSave)
         {
             var outcome = ModConfigLive.ApplyScalar(mod, key, value, deferDiskSave, Time.realtimeSinceStartup);
+            if (ModConfigLive.IsKeyField(key) || key.Equals("enabled", StringComparison.OrdinalIgnoreCase))
+                RefreshScreenBindings(false);
             switch (outcome)
             {
                 case LiveSaveOutcome.Saved:
