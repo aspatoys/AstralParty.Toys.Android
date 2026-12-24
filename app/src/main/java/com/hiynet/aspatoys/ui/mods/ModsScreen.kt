@@ -9,12 +9,8 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -34,6 +30,7 @@ import com.hiynet.aspatoys.ui.components.ToysMenuItem
 import com.hiynet.aspatoys.ui.components.ToysPillButton
 import com.hiynet.aspatoys.ui.components.ToysRow
 import com.hiynet.aspatoys.ui.components.ToysTopBar
+import com.hiynet.aspatoys.ui.components.lazyRowsPanel
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.motion.MotionExpandable
 import com.hiynet.aspatoys.ui.motion.MotionSprings
@@ -354,7 +351,7 @@ private fun ModList(
         var active by remember { mutableStateOf<String?>(null) }
         SlidingHighlightBox(
             selectedKey = (active ?: controller.recentlyRestoredModId)?.takeIf { key -> rows.any { it.name == key } },
-            modifier = Modifier.fillMaxSize().clipToBounds().rowsPanel(listState, headers.size, rows.size),
+            modifier = Modifier.fillMaxSize().clipToBounds().lazyRowsPanel(listState, headers.size, rows.size),
             highlight = { Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.rowHighlight, ToysShape.Medium)) },
             spring = MotionSprings.Surface,
         ) {
@@ -412,29 +409,6 @@ private fun ModList(
                 )
             }
         }
-    }
-}
-
-/**
- * 把一段懒加载的行画成一整块面板：背景在绘制阶段按可见行的位置画，滚动时不触发重组。
- * 首行、末行滚出屏幕后，对应的圆角也跟着移出去。
- */
-@Composable
-private fun Modifier.rowsPanel(state: LazyListState, firstRow: Int, rowCount: Int): Modifier {
-    val color = MaterialTheme.colorScheme.surfaceContainerLow
-    if (rowCount == 0) return this
-    return drawBehind {
-        val layout = state.layoutInfo
-        val visible = layout.visibleItemsInfo.filter { it.index in firstRow until firstRow + rowCount }
-        val first = visible.firstOrNull() ?: return@drawBehind
-        val last = visible.last()
-        val radius = 20.dp.toPx()
-        val inset = 4.dp.toPx()
-        val origin = -layout.viewportStartOffset
-        val top = origin + first.offset - if (first.index == firstRow) inset else radius * 2
-        val bottom = origin + last.offset + last.size + if (last.index == firstRow + rowCount - 1) inset else radius * 2
-        val side = 20.dp.toPx()
-        drawRoundRect(color, Offset(side, top), Size(size.width - side * 2, bottom - top), CornerRadius(radius))
     }
 }
 

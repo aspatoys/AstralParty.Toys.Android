@@ -45,7 +45,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -375,8 +374,9 @@ fun MarketScreen(
 
         // 详情层画在同一棵组合树里（不再用 ModalBottomSheet / Dialog 另开窗口），
         // 列表卡片的封面和标题才能以共享元素的方式「长」进详情卡片头。
-        // 底栏画在这一层上面，所以面板停在底栏上方。
-        Box(Modifier.fillMaxSize().padding(bottom = bottomInset)) {
+        // 竖屏时面板和列表一样从底栏下面滚过去；横屏是居中的卡片，整张让开底部。
+        val sheetInset = if (wide) 0.dp else bottomInset
+        Box(Modifier.fillMaxSize().padding(bottom = bottomInset - sheetInset)) {
         DetailLayer(
             visible = detailOpen,
             wide = wide,
@@ -387,7 +387,7 @@ fun MarketScreen(
             val shown = rememberLatest(detail, keep = detailOpen)
             val header = rememberLatest(modHeader, keep = detailOpen)
             val requestedVersion = rememberLatest(controller.detailRequestedVersion, keep = detailOpen)
-            MarketDetailSheet(controller, shown, header, requestedVersion)
+            MarketDetailSheet(controller, shown, header, requestedVersion, sheetInset)
         }
 
         DetailLayer(
@@ -399,7 +399,7 @@ fun MarketScreen(
             val shown = rememberLatest(resDetail, keep = resDetailOpen)
             val header = rememberLatest(resHeader, keep = resDetailOpen)
             val requestedVersion = rememberLatest(controller.resourceDetailRequestedVersion, keep = resDetailOpen)
-            ResourceDetailSheet(controller, shown, header, requestedVersion)
+            ResourceDetailSheet(controller, shown, header, requestedVersion, sheetInset)
         }
         }
 
@@ -464,15 +464,15 @@ private fun MarketDetailSheet(
     detail: MarketModDetail?,
     header: CardHeader?,
     requestedVersion: String? = null,
+    bottomInset: Dp = 0.dp,
 ) {
     val context = LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .navigationBarsPadding()
             .padding(horizontal = 20.dp)
-            .padding(bottom = 28.dp),
+            .padding(bottom = bottomInset + 28.dp),
     ) {
         val error = controller.detailError
 
@@ -822,14 +822,14 @@ private fun ResourceDetailSheet(
     detail: ResourceDetail?,
     header: CardHeader?,
     requestedVersion: String? = null,
+    bottomInset: Dp = 0.dp,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .navigationBarsPadding()
             .padding(horizontal = 20.dp)
-            .padding(bottom = 28.dp),
+            .padding(bottom = bottomInset + 28.dp),
     ) {
         if (controller.resourceDetailError != null) {
             MessageBanner(controller.resourceDetailError!!)

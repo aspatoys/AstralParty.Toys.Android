@@ -1,5 +1,6 @@
 package com.hiynet.aspatoys.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
@@ -89,6 +90,7 @@ import com.hiynet.aspatoys.ui.loader.LoaderPage
 import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.SlidingHighlightBox
 import com.hiynet.aspatoys.ui.motion.SlidingHighlightDefaults
+import com.hiynet.aspatoys.ui.motion.motionSpec
 import com.hiynet.aspatoys.ui.motion.toysShuttle
 import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.dock
@@ -483,6 +485,12 @@ private fun WorkspaceApp(
                             ),
                     )
                     // 列表从底栏下面滚过去：越靠近屏幕底边越淡，底栏四周不会露出半截文字。
+                    // 市场详情的面板也从这里滚过去，那时换成面板的颜色。
+                    val fade by animateColorAsState(
+                        if (modal) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.background,
+                        motionSpec(MotionSprings.Smooth),
+                        label = "dock-fade",
+                    )
                     Box(
                         Modifier
                             .align(Alignment.BottomCenter)
@@ -490,9 +498,9 @@ private fun WorkspaceApp(
                             .height(navBottomDp + 96.dp)
                             .background(
                                 Brush.verticalGradient(
-                                    0f to MaterialTheme.colorScheme.background.copy(alpha = 0f),
-                                    0.7f to MaterialTheme.colorScheme.background.copy(alpha = 0.9f),
-                                    1f to MaterialTheme.colorScheme.background,
+                                    0f to fade.copy(alpha = 0f),
+                                    0.7f to fade.copy(alpha = 0.9f),
+                                    1f to fade,
                                 ),
                             ),
                     )
@@ -504,13 +512,15 @@ private fun WorkspaceApp(
                                     .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal),
                             ),
                     ) {
-                        MarketNavigation(modal, market::dismissDetails) {
-                            ToysDock(
-                                destination = navigation.tab,
-                                onSelect = select,
-                                flights = dockFlights,
-                            )
-                        }
+                        ToysDock(
+                            destination = navigation.tab,
+                            onSelect = { target ->
+                                // 详情开着时底栏照样能用：先收起详情，再去点的那一页；点「市场」就是回到列表。
+                                if (modal) market.dismissDetails()
+                                select(target)
+                            },
+                            flights = dockFlights,
+                        )
                     }
                     ToysSnackbarHost(
                         Modifier

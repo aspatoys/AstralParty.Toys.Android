@@ -396,7 +396,8 @@ internal fun MarketFooter(controller: MarketController) {
     when {
         error != null && !controller.errorAtTop -> MarketNotice(error, "重试", controller::retry)
         controller.listFinished -> FooterText("已经到底了")
-        else -> Row(
+        // 刷新失败时不会接着往下加载，重试按钮在列表最上面。
+        error == null -> Row(
             Modifier.fillMaxWidth().padding(16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
