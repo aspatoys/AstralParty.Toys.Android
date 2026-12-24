@@ -148,10 +148,11 @@ class DownloadSourcesTest {
         onMain { checker.start("") }
         await { !checker.running }
         onMain {
-            for (source in listOf(CNB, DIRECT, GH_PROXY)) assertTrue("$source", checker[source]!!.let { it.latencyMs != null && it.bytesPerSecond != null })
+            val working = DownloadSource.entries - GHFAST - CUSTOM
+            for (source in working) assertTrue("$source", checker[source]!!.let { it.latencyMs != null && it.bytesPerSecond != null })
             assertEquals(SourceCheck(error = "连不上"), checker[GHFAST])
             assertNull("没填自定义地址就不测", checker[CUSTOM])
-            assertTrue(checker.fastest in listOf(CNB, DIRECT, GH_PROXY))
+            assertTrue(checker.fastest in working)
             assertNull(checker.measuring)
         }
         assertEquals("测速要一个一个来", 0, overlaps.get())
