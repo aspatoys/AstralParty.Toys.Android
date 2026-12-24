@@ -1,12 +1,6 @@
 package com.hiynet.aspatoys.ui.components
 
 import android.content.Context
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -14,9 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.data.diagnostics.DiagnosticExporter
 import com.hiynet.aspatoys.data.settings.AppSettings
 import kotlinx.coroutines.CoroutineScope
@@ -59,24 +51,4 @@ fun rememberDiagnosticExport(settings: AppSettings): DiagnosticExport {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     return remember(context, settings) { DiagnosticExport(context, scope, settings) }
-}
-
-/** 一键打包设备环境、加载器状态与日志并拉起系统分享面板的按钮。 */
-@Composable
-fun DiagnosticExportButton(
-    settings: AppSettings,
-    modifier: Modifier = Modifier,
-    label: String = "导出诊断日志",
-    enabled: Boolean = true,
-) {
-    val export = rememberDiagnosticExport(settings)
-    OutlinedButton(modifier = modifier, enabled = enabled && !export.running, onClick = export::start) {
-        if (export.running) {
-            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-            Spacer(Modifier.width(8.dp))
-            Text("正在打包诊断日志…")
-        } else {
-            Text(label)
-        }
-    }
 }

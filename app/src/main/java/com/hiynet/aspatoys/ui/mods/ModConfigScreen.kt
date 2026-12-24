@@ -19,8 +19,10 @@ import com.hiynet.aspatoys.ui.components.ToysGroup
 import com.hiynet.aspatoys.ui.components.ToysIconButton
 import com.hiynet.aspatoys.ui.components.ToysMenu
 import com.hiynet.aspatoys.ui.components.ToysMenuItem
+import com.hiynet.aspatoys.ui.components.ToysPage
 import com.hiynet.aspatoys.ui.components.ToysRow
 import com.hiynet.aspatoys.ui.components.ToysTopBar
+import com.hiynet.aspatoys.ui.components.UnsavedChangesDialog
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.format.Formats
 import com.hiynet.aspatoys.ui.motion.GlidingSurfaceColumn
@@ -39,18 +41,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -98,22 +95,15 @@ fun ModConfigScreen(
         (if (state.disabled) "disabled_mods" else "mods") + "/${state.modId}/config.json"
 
     Box(modifier.fillMaxSize()) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            // 有保存条时多留一段，最后一项不会被它盖住。
-            .padding(top = 12.dp, bottom = bottomInset + if (state.dirty) 84.dp else 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
+    // 有保存条时多留一段，最后一项不会被它盖住。
+    ToysPage(bottomInset, extraBottom = if (state.dirty) 84.dp else 20.dp) {
         ToysTopBar(state.title, onBack = onDismiss, subtitle = state.entry.description) {
             ConfigMenu(controller, state, onDelete = { showDeleteConfirm = true })
         }
 
         if (state.loading) {
             SkeletonDetail()
-            return@Column
+            return@ToysPage
         }
 
         state.error?.let { MessageBanner(it) }
@@ -214,7 +204,7 @@ fun ModConfigScreen(
     // 切走时旧页面还在播离场动画，只让当前这份配置弹确认。
     if (controller.configEditor?.modId == state.modId) {
         when (controller.configPrompt) {
-            ConfigPrompt.CLOSE -> UnsavedConfigDialog(
+            ConfigPrompt.CLOSE -> UnsavedChangesDialog(
                 onSave = controller::saveAndCloseConfig,
                 onDiscard = controller::discardConfigChanges,
                 onKeepEditing = controller::dismissConfigPrompt,
@@ -300,18 +290,6 @@ private fun ModInfo(entry: ModEntry, configPath: String, onOpenMarket: ((String)
         }
         if (onOpenMarket != null) ToysRow("在市场查看", onClick = { onOpenMarket(entry.id.ifBlank { entry.name }) })
     }
-}
-
-/** 有未保存改动时返回：保存 / 不保存；点外面或再按返回就是继续编辑。 */
-@Composable
-private fun UnsavedConfigDialog(onSave: () -> Unit, onDiscard: () -> Unit, onKeepEditing: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onKeepEditing,
-        title = { Text("保存刚才的更改？") },
-        text = { Text("不保存的话，这次改动会丢掉。") },
-        confirmButton = { Button(onClick = onSave) { Text("保存") } },
-        dismissButton = { TextButton(onClick = onDiscard) { Text("不保存") } },
-    )
 }
 
 /**

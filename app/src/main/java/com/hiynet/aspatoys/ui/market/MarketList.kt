@@ -13,42 +13,28 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.market.MarketListItem
 import com.hiynet.aspatoys.data.market.ResourceListItem
 import com.hiynet.aspatoys.data.market.StickerKind
@@ -56,12 +42,12 @@ import com.hiynet.aspatoys.data.market.StickerTarget
 import com.hiynet.aspatoys.data.market.marketVersion
 import com.hiynet.aspatoys.ui.components.CoverThumb
 import com.hiynet.aspatoys.ui.components.Pill
+import com.hiynet.aspatoys.ui.components.ToysFilterButton
 import com.hiynet.aspatoys.ui.components.ToysGroup
-import com.hiynet.aspatoys.ui.components.ToysIconButton
-import com.hiynet.aspatoys.ui.components.ToysMenu
 import com.hiynet.aspatoys.ui.components.ToysMenuItem
 import com.hiynet.aspatoys.ui.components.ToysPillButton
 import com.hiynet.aspatoys.ui.components.ToysRow
+import com.hiynet.aspatoys.ui.components.ToysSearchField
 import com.hiynet.aspatoys.ui.motion.RollingNumber
 import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
@@ -93,32 +79,11 @@ internal fun MarketHeader(controller: MarketController) {
 
 @Composable
 private fun MarketSearchField(controller: MarketController) {
-    val focus = LocalFocusManager.current
-    val scheme = MaterialTheme.colorScheme
-    OutlinedTextField(
+    ToysSearchField(
         value = controller.query,
         onValueChange = controller::updateQuery,
-        singleLine = true,
-        shape = ToysShape.Medium,
-        placeholder = {
-            Text(if (controller.mode == MarketController.Mode.RESOURCES) "搜索资源或作者" else "搜索模组或作者", maxLines = 1)
-        },
-        leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
-        trailingIcon = if (controller.query.isEmpty()) null
-        else ({ ToysIconButton(R.drawable.ic_close, "清空搜索", { controller.updateQuery("") }) }),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(
-            onSearch = {
-                controller.submitSearch()
-                focus.clearFocus()
-            },
-        ),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = scheme.surfaceContainerLow,
-            unfocusedContainerColor = scheme.surfaceContainerLow,
-            unfocusedBorderColor = Color.Transparent,
-        ),
-        modifier = Modifier.fillMaxWidth(),
+        placeholder = if (controller.mode == MarketController.Mode.RESOURCES) "搜索资源或作者" else "搜索模组或作者",
+        onSearch = controller::submitSearch,
     )
 }
 
@@ -135,7 +100,7 @@ private val DefaultResourceTypes = listOf("content_pack", "card_skin", "characte
 private fun MarketFilters(controller: MarketController) {
     val resources = controller.mode == MarketController.Mode.RESOURCES
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterButton(
+        ToysFilterButton(
             label = SortOptions.firstOrNull { it.first == controller.sort }?.second ?: "排序",
             description = "排序",
             active = false,
@@ -144,7 +109,7 @@ private fun MarketFilters(controller: MarketController) {
         if (resources) {
             val types = controller.resourceTypes.map { it.type to it.displayName.ifBlank { resourceTypeLabel(it.type) } }
                 .ifEmpty { DefaultResourceTypes.map { it to resourceTypeLabel(it) } }
-            FilterButton(
+            ToysFilterButton(
                 label = types.firstOrNull { it.first == controller.resourceType }?.second ?: "全部类型",
                 description = "类型",
                 active = controller.resourceType.isNotEmpty(),
@@ -154,7 +119,7 @@ private fun MarketFilters(controller: MarketController) {
         }
         val tags = if (resources) controller.resourceTags else controller.tags
         if (tags.isNotEmpty() || controller.tag.isNotEmpty()) {
-            FilterButton(
+            ToysFilterButton(
                 label = controller.tag.ifEmpty { "全部标签" },
                 description = "标签",
                 active = controller.tag.isNotEmpty(),
@@ -162,40 +127,6 @@ private fun MarketFilters(controller: MarketController) {
                     tags.map { tag -> ToysMenuItem(tag, controller.tag == tag) { controller.updateTag(tag) } },
             )
         }
-    }
-}
-
-/** 点开是菜单的筛选按钮，当前选中的写在上面。[active] 表示正在过滤，换成主题色。 */
-@Composable
-private fun FilterButton(label: String, description: String, active: Boolean, items: List<ToysMenuItem>) {
-    var open by remember { mutableStateOf(false) }
-    val interactions = remember { MutableInteractionSource() }
-    val scheme = MaterialTheme.colorScheme
-    val content = if (active) scheme.onSecondaryContainer else scheme.onSurface
-    Box {
-        Row(
-            Modifier
-                .toysPressFeedback(interactions)
-                .clip(ToysShape.Small)
-                .background(if (active) scheme.secondaryContainer else scheme.surfaceContainerLow)
-                .clickable(interactions, indication = null, role = Role.DropdownList) { open = true }
-                .semantics(mergeDescendants = true) { contentDescription = "$description：$label" }
-                .heightIn(min = 40.dp)
-                .padding(start = 14.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                label,
-                style = MaterialTheme.typography.labelLarge,
-                color = content,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 160.dp),
-            )
-            Icon(painterResource(R.drawable.ic_expand_more), contentDescription = null, tint = content, modifier = Modifier.size(20.dp))
-        }
-        ToysMenu(open = open, onDismiss = { open = false }, items = items)
     }
 }
 

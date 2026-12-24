@@ -1,5 +1,12 @@
 package com.hiynet.aspatoys.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.InteractionSource
@@ -8,6 +15,7 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,9 +23,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,9 +55,12 @@ import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.ui.motion.GlidingSurfaceColumn
 import com.hiynet.aspatoys.ui.motion.GlidingSurfaceScope
 import com.hiynet.aspatoys.ui.motion.MotionExpandable
+import com.hiynet.aspatoys.ui.motion.MotionSprings
+import com.hiynet.aspatoys.ui.motion.RollingNumber
 import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.motion.rotateOnExpand
 import com.hiynet.aspatoys.ui.theme.AstralPartyToysTheme
+import com.hiynet.aspatoys.ui.theme.ToysMotion
 import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.rowHighlight
 import com.hiynet.aspatoys.ui.theme.toysPanel
@@ -199,6 +213,119 @@ fun ToysGroupScope.ToysSwitchRow(
                 onValueChange = onCheckedChange,
             ),
     )
+}
+
+/** 一组单选里的一项，整行可点，选中时行尾弹出对勾。几项放进同一个 [ToysGroup] 就是一组。 */
+@Composable
+fun ToysGroupScope.ToysChoiceRow(
+    title: String,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier,
+    key: Any = title,
+    subtitle: String? = null,
+    icon: Int? = null,
+    enabled: Boolean = true,
+) {
+    val interactions = remember { MutableInteractionSource() }
+    TrackActive(key, interactions)
+    RowLayout(
+        title = title,
+        subtitle = subtitle,
+        icon = icon,
+        enabled = enabled,
+        trailing = {
+            Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+                val reduced = rememberReducedMotion()
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = selected,
+                    enter = if (reduced) EnterTransition.None else scaleIn(MotionSprings.Bouncy.spec(), initialScale = 0.4f) + fadeIn(),
+                    exit = if (reduced) ExitTransition.None else fadeOut(tween(ToysMotion.Fast)),
+                    label = "choice-check",
+                ) {
+                    Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+        },
+        modifier = Modifier
+            .highlightAnchor(key)
+            .then(modifier)
+            .clip(ToysShape.Medium)
+            .selectable(
+                selected = selected,
+                interactionSource = interactions,
+                indication = null,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = onSelect,
+            ),
+    )
+}
+
+/** 点开是菜单的一行：当前值写在行尾，选完留在原地，不用再进一页。 */
+@Composable
+fun ToysGroupScope.ToysMenuRow(
+    title: String,
+    items: List<ToysMenuItem>,
+    modifier: Modifier = Modifier,
+    key: Any = title,
+    subtitle: String? = null,
+    icon: Int? = null,
+    value: String? = null,
+    enabled: Boolean = true,
+    rollingSubtitle: Boolean = false,
+) {
+    val group = this
+    var open by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth()) {
+        group.ToysRow(
+            title = title,
+            modifier = modifier,
+            key = key,
+            subtitle = subtitle,
+            icon = icon,
+            value = value,
+            enabled = enabled,
+            rollingSubtitle = rollingSubtitle,
+            onClick = { open = true },
+            trailing = {
+                Icon(
+                    painterResource(R.drawable.ic_expand_more),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    modifier = Modifier.size(20.dp),
+                )
+            },
+        )
+        ToysMenu(open = open, onDismiss = { open = false }, items = items, alignEnd = true)
+    }
+}
+
+/** 带滑杆的一行：标题在左，当前值在右，滑杆在下面。 */
+@Composable
+fun ToysSliderRow(
+    title: String,
+    value: Float,
+    valueText: String,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Column(modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.45f).padding(start = 12.dp, end = 12.dp, top = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            RollingNumber(valueText, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            enabled = enabled,
+            valueRange = range,
+            modifier = Modifier.semantics { contentDescription = title; stateDescription = valueText },
+        )
+    }
 }
 
 /**

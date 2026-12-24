@@ -703,10 +703,12 @@ private fun VersionRow(
 }
 
 @Composable
-private fun MarketConsentDialog(
+internal fun MarketConsentDialog(
     baseUrl: String,
     onAccept: () -> Unit,
     onDismiss: () -> Unit,
+    /** 已经同意过，只是回来再看一遍。 */
+    accepted: Boolean = false,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -753,11 +755,11 @@ private fun MarketConsentDialog(
             }
         },
         confirmButton = {
-            Button(onClick = onAccept) { Text("我已知晓并自愿承担风险") }
+            Button(onClick = onAccept) { Text(if (accepted) "知道了" else "我已知晓并自愿承担风险") }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("不同意，退出市场") }
-        },
+        dismissButton = if (accepted) null else ({
+            TextButton(onClick = onDismiss) { Text("不同意") }
+        }),
     )
 }
 
