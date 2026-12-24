@@ -4,9 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -21,18 +21,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -46,22 +43,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.apps.InstalledAppRepository
 import com.hiynet.aspatoys.data.apps.TargetApp
 import com.hiynet.aspatoys.data.apps.TargetApps
+import com.hiynet.aspatoys.ui.components.ToysPillButton
+import com.hiynet.aspatoys.ui.components.ToysSearchField
+import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
 import com.hiynet.aspatoys.ui.motion.shake
 import com.hiynet.aspatoys.ui.motion.ErrorCapsule
 import com.hiynet.aspatoys.ui.theme.ToysShape
+import com.hiynet.aspatoys.ui.theme.toysInset
 import com.hiynet.cesiumloader.core.AndroidPaths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -86,7 +85,7 @@ fun TargetAppPicker(
     if (!visible) return
     var manual by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -96,9 +95,9 @@ fun TargetAppPicker(
                 .padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("选择目标游戏", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text("选择目标游戏", style = MaterialTheme.typography.titleLarge)
             Text(
-                "加载器会装到所选应用的私有目录。同一时间只管理一个游戏，随时可以回来切换。",
+                "一次只管理一个游戏，不同渠道服的模组互不影响。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -109,8 +108,8 @@ fun TargetAppPicker(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 footer = {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onPickFolder) { Text("从文件夹选择") }
-                        TextButton(onClick = { manual = true }) { Text("手动输入包名") }
+                        ToysPillButton("从文件夹选", onPickFolder)
+                        ToysPillButton("手动输入包名", { manual = true }, tonal = false)
                     }
                 },
             )
@@ -152,32 +151,18 @@ fun TargetAppList(
 
     val visible = remember(apps, filter, query) { TargetApps.visible(apps.orEmpty(), filter, query) }
 
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            label = { Text("搜索应用名或包名") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = {
-                focusManager.clearFocus()
-                keyboardController?.hide()
-            }),
+        ToysSearchField(query, { query = it }, "搜索应用名或包名", onPanel = true)
+        SlidingPillSegmentedRow(
+            options = listOf(TargetApps.Filter.Recommended, TargetApps.Filter.All),
+            selected = filter,
+            onSelect = { filter = it },
             modifier = Modifier.fillMaxWidth(),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = filter == TargetApps.Filter.Recommended,
-                onClick = { filter = TargetApps.Filter.Recommended },
-                label = { Text("推荐") },
-            )
-            FilterChip(
-                selected = filter == TargetApps.Filter.All,
-                onClick = { filter = TargetApps.Filter.All },
-                label = { Text("全部应用（${apps?.size ?: 0}）") },
+        ) { option, _ ->
+            Text(
+                if (option == TargetApps.Filter.Recommended) "可能是游戏的" else "全部应用 ${apps?.size ?: 0}",
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
             )
         }
         when {
@@ -190,14 +175,14 @@ fun TargetAppList(
             }
 
             visible.isEmpty() -> Text(
-                "没有匹配的应用。切到「全部应用」，或者从文件夹选择 / 手动输入包名。",
+                "没有找到。看看「全部应用」，或者换个词。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         LazyColumn(
             modifier = Modifier.fillMaxWidth().weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             items(visible, key = { it.packageName }) { app ->
                 TargetAppRow(
@@ -221,93 +206,43 @@ private fun TargetAppRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val icon = rememberAppIcon(repository, app.packageName)
-    Surface(
-        modifier = Modifier.fillMaxWidth().clip(ToysShape.Small).clickable { onSelect(app.packageName) },
-        shape = ToysShape.Small,
-        color = if (selected) scheme.secondaryContainer else scheme.surfaceContainerLow,
-        border = if (selected) BorderStroke(1.dp, scheme.primary.copy(alpha = 0.55f)) else null,
+    val unsure = !app.installed || (selected && !app.knownChannel)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(ToysShape.Medium)
+            .background(if (selected) scheme.secondaryContainer else Color.Transparent)
+            .selectable(selected, role = Role.RadioButton) { onSelect(app.packageName) }
+            .heightIn(min = 60.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Surface(
-                shape = ToysShape.Small,
-                color = scheme.surfaceContainerHighest,
-                modifier = Modifier.size(38.dp),
-            ) {
-                if (icon != null) {
-                    Image(bitmap = icon, contentDescription = null, modifier = Modifier.fillMaxSize().padding(5.dp))
-                } else {
-                    Box(Modifier.fillMaxSize())
-                }
-            }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        app.displayLabel,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (selected) {
-                        Text(
-                            "当前",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = scheme.primary,
-                            maxLines = 1,
-                        )
-                    }
-                }
-                Text(
-                    app.packageName,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                // 最多四个徽标，窄屏一行放不下；用 FlowRow 自己换行，别顶出卡片外。
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    if (app.isDefault) TargetBadge("默认")
-                    if (!app.installed) TargetBadge("未安装", warn = true)
-                    if (app.hasLoader) TargetBadge("已装加载器")
-                    if (!app.knownChannel && app.installed) TargetBadge("未收录渠道", warn = true)
-                }
-            }
-            app.versionName.takeIf { it.isNotBlank() }?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = scheme.onSurfaceVariant,
-                    modifier = Modifier.width(56.dp),
-                )
-            }
+        Box(Modifier.size(38.dp).toysInset(ToysShape.Small)) {
+            if (icon != null) Image(bitmap = icon, contentDescription = null, modifier = Modifier.fillMaxSize().padding(4.dp))
         }
+        Column(Modifier.weight(1f)) {
+            Text(app.displayLabel, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(app.packageName, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val state = targetState(app, selected)
+            if (state.isNotEmpty()) Text(
+                state,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (unsure) scheme.error else scheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (selected) Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = scheme.primary, modifier = Modifier.size(22.dp))
     }
 }
 
-@Composable
-private fun TargetBadge(text: String, warn: Boolean = false) {
-    val scheme = MaterialTheme.colorScheme
-    Surface(
-        shape = ToysShape.Full,
-        color = if (warn) scheme.errorContainer else scheme.surfaceContainerHighest,
-    ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (warn) scheme.onErrorContainer else scheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-        )
-    }
-}
+/** 这个应用要留意什么；都正常就不写。列表里大多数应用都不是游戏，所以选中了才提醒「不认识的渠道」。 */
+internal fun targetState(app: TargetApp, selected: Boolean): String = listOfNotNull(
+    if (app.installed) null else "没有安装",
+    if (app.hasLoader) "已装加载器" else null,
+    if (selected && app.installed && !app.knownChannel) "不认识的渠道" else null,
+).joinToString("，")
 
 /**
  * 列表里没有（比如还没装出包名、或者被系统的可见性规则挡住）时的最后一条路。

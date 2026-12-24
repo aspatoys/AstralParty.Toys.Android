@@ -9,15 +9,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -119,32 +113,3 @@ fun Modifier.toysInset(shape: Shape = ToysShape.Medium): Modifier = this
 @Composable
 fun Modifier.toysSelected(selected: Boolean, shape: Shape = ToysShape.Large): Modifier =
     if (selected) border(2.dp, MaterialTheme.colorScheme.primary, shape) else this
-
-/** 一级页面标题。[subtitle] 只写这一页必须先知道的事，没有就不传。 */
-@Composable
-fun ToysPageHeading(
-    title: String,
-    subtitle: String? = null,
-    modifier: Modifier = Modifier,
-    target: (@Composable () -> Unit)? = null,
-) {
-    Column(modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineMedium)
-        if (!subtitle.isNullOrBlank()) {
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        target?.invoke()
-    }
-}
-
-/** 带标题的内容面板，放表单、说明这类不成行的内容；成行的内容用 `ToysGroup`。 */
-@Composable
-fun ToysSection(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().toysPanel().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        content()
-    }
-}

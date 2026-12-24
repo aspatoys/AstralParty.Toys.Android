@@ -121,7 +121,6 @@ import com.hiynet.aspatoys.data.market.ResourceVersion
 import com.hiynet.aspatoys.data.market.StickerKind
 import com.hiynet.aspatoys.data.market.StickerTarget
 import com.hiynet.aspatoys.data.mods.ModPlatforms
-import com.hiynet.aspatoys.data.settings.AppSettings
 import com.hiynet.aspatoys.ui.Destination
 import com.hiynet.aspatoys.ui.LocalDockFlights
 import com.hiynet.aspatoys.ui.components.CoverThumb
@@ -797,15 +796,6 @@ private fun ConsentGateBox(onReview: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         Button(onClick = onReview) { Text("查看说明") }
     }
-}
-
-/** 市场语言设置项用到的标签，供设置页展示。 */
-fun languageLabel(tag: String): String = when (tag) {
-    "zh-Hans" -> "简体中文"
-    "zh-Hant" -> "繁體中文"
-    "en" -> "English"
-    "ja" -> "日本語"
-    else -> AppSettings.resolveLanguage(tag)
 }
 
 internal fun resourceTypeLabel(type: String): String = when (type.lowercase()) {

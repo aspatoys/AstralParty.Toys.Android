@@ -1,7 +1,9 @@
 package com.hiynet.aspatoys.ui.onboarding
 
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -29,7 +31,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,7 +42,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -68,28 +68,30 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.apps.InstalledAppRepository
 import com.hiynet.aspatoys.data.settings.AppSettings
 import com.hiynet.aspatoys.installer.LoaderInstaller
 import com.hiynet.aspatoys.installer.RootShell
 import com.hiynet.aspatoys.installer.ShizukuShell
-import com.hiynet.aspatoys.ui.components.EmphasisButton
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.components.ParticleArcOverlay
 import com.hiynet.aspatoys.ui.components.ParticleArcState
 import com.hiynet.aspatoys.ui.components.SegmentedProgressRing
 import com.hiynet.aspatoys.ui.components.Snackbars
-import com.hiynet.aspatoys.ui.components.TargetChip
+import com.hiynet.aspatoys.ui.components.ToysPillButton
+import com.hiynet.aspatoys.ui.components.ToysPrimaryButton
 import com.hiynet.aspatoys.ui.components.centerInRoot
 import com.hiynet.aspatoys.ui.components.rememberParticleArcState
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.loader.TargetAppList
 import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.RollingReel
+import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
 import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.cesiumloader.core.AndroidPaths
 import kotlinx.coroutines.Dispatchers
@@ -103,9 +105,9 @@ import kotlinx.coroutines.withContext
  * 「了解说明」和「重启游戏」不算项：前者没有可判定的完成态，后者 App 这边检测不到。
  */
 private enum class ChecklistItem(val title: String, val description: String) {
-    Target("选择目标游戏", "加载器要装进游戏自己的私有目录，所以先确认改的是哪个游戏。只选一个，之后随时能换。"),
-    Privilege("授权访问", "写游戏私有目录只能借设备上的高权限身份：Shizuku 或 Root，两种选一个。"),
-    Install("安装加载器", "写入托管 SDK、官方模组和引导程序，并把注入补丁写进游戏的热更缓存。已有的用户配置保留。"),
+    Target("选择目标游戏", "加载器装在游戏自己的目录里，先确认是哪个游戏。以后随时能换。"),
+    Privilege("授权访问", "写游戏目录需要 Shizuku 或 Root，选一个就行。"),
+    Install("安装加载器", "会装好加载器和官方模组，已有的配置都保留。"),
 }
 
 /** 完成瞬间到移进「已完成」区之间的时长（原版 560ms）。 */
@@ -203,7 +205,7 @@ fun LoaderOnboarding(
                 }
                 installed = result.loaderPayload
                 settings.onboardingCompleted = true
-                operation.succeed("已安装到 $targetLabel。完全退出并重新启动游戏后生效。")
+                operation.succeed("已安装到 $targetLabel。完全重启游戏后生效。")
             } catch (error: Throwable) {
                 operation.fail("没有完成：" + (error.message ?: error.toString()))
             } finally {
@@ -332,7 +334,7 @@ fun LoaderOnboarding(
                 onGrantShizuku = {
                     // 服务没起来时 requestPermission() 什么都不做，要给个提示。
                     if (ShizukuShell.isServiceAlive()) ShizukuShell.requestPermission()
-                    else Snackbars.show("Shizuku 没在运行：先打开 Shizuku App 启动服务，再回来点授权。")
+                    else Snackbars.show("Shizuku 没在运行。先打开 Shizuku 启动服务，再回来授权。")
                 },
                 onRecheckRoot = {
                     if (!installing) {
@@ -345,7 +347,6 @@ fun LoaderOnboarding(
 
             ChecklistItem.Install -> InstallAction(
                 targetLabel = targetLabel,
-                gamePackage = gamePackage,
                 granted = granted,
                 checking = checking || !grantChecked,
                 targetConfirmed = targetConfirmed,
@@ -358,15 +359,16 @@ fun LoaderOnboarding(
     }
 
     fun summary(item: ChecklistItem): String = when (item) {
-        ChecklistItem.Target -> "$targetLabel（$gamePackage）"
-        ChecklistItem.Privilege -> (if (mode == AppSettings.PrivilegeRoot) "Root" else "Shizuku") +
-            if (granted) " · 已就绪" else " · 未授权"
-        ChecklistItem.Install -> if (installed) "已安装到 $targetLabel" else "还没有安装"
+        ChecklistItem.Target -> targetLabel
+        ChecklistItem.Privilege -> (if (mode == AppSettings.PrivilegeRoot) "Root" else "Shizuku") + if (granted) " 已就绪" else " 还没授权"
+        ChecklistItem.Install -> if (installed) "已安装到 $targetLabel" else "还没安装"
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
             modifier = Modifier
+                // 横屏和平板上不拉成长条。
+                .widthIn(max = 680.dp)
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(horizontal = 20.dp, vertical = 16.dp),
@@ -379,15 +381,14 @@ fun LoaderOnboarding(
                 verticalAlignment = Alignment.Top,
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("首次使用", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     SwapText(
                         text = if (allSet) "全部就绪" else "开始之前",
                         reducedMotion = reducedMotion,
                     ) {
-                        Text(it, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        Text(it, style = MaterialTheme.typography.headlineMedium)
                     }
                     Text(
-                        if (settled == null) "正在检查这台设备…" else "已完成 ${filled.size} / ${ChecklistItem.entries.size} 项",
+                        if (settled == null) "正在检查这台设备…" else "三步里完成了 ${filled.size} 步",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -411,8 +412,7 @@ fun LoaderOnboarding(
             ) {
                 item(key = "intro") {
                     Text(
-                        "安卓版的 CesiumLoader 装在游戏的私有目录里，需要借 Shizuku 或 Root 身份才能写入。" +
-                            "同一时间只管理一个游戏，各渠道服的模组和配置互不影响。",
+                        "做完这三步就能装模组。一次只管理一个游戏，不同渠道服的模组互不影响。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = itemMotion(reducedMotion).padding(bottom = 6.dp),
@@ -490,7 +490,7 @@ fun LoaderOnboarding(
                     contentAlignment = Alignment.Center,
                     label = "onboarding-skip",
                 ) { done ->
-                    Text(if (done) "稍后重启游戏" else "稍后再说", maxLines = 1)
+                    Text(if (done) "先不重启游戏" else "以后再说", maxLines = 1)
                 }
             }
         }
@@ -532,7 +532,7 @@ private fun ChecklistRow(
         animationSpec = tween(200),
         label = "row-container",
     )
-    val shape = ToysShape.Medium
+    val shape = ToysShape.Large
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -541,7 +541,7 @@ private fun ChecklistRow(
         color = container,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = if (highlighted) 12.dp else 10.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = if (highlighted) 14.dp else 10.dp),
         ) {
             Row(
                 modifier = Modifier
@@ -597,7 +597,7 @@ private fun ChecklistRow(
                 exit = if (reducedMotion) ExitTransition.None else
                     fadeOut(tween(150)) + shrinkVertically(MotionSprings.Smooth.spec()),
             ) {
-                Column(modifier = Modifier.padding(top = 12.dp, start = 30.dp)) { body() }
+                Column(modifier = Modifier.padding(top = 14.dp)) { body() }
             }
         }
     }
@@ -730,22 +730,25 @@ private fun CompletedHeader(
     }
 }
 
+/** 三步都做完：头像踩在按钮上，和概览页一样。 */
 @Composable
 private fun AllSetCard(targetLabel: String, onEnter: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(
-            "$targetLabel 的加载器已就位。完全退出并重新启动游戏后生效，游戏内会出现悬浮窗。" +
-                "之后在「模组」页管理模组和配置；换目标游戏、更新加载器都在「概览」。",
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        EmphasisButton(
-            primary = true,
-            onClick = onEnter,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-        ) { Text("进入应用") }
+    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(
+                "$targetLabel 的加载器装好了。完全重启游戏后，会看到游戏内的悬浮窗。",
+                Modifier.weight(1f).padding(bottom = 18.dp),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Image(
+                bitmap = ImageBitmap.imageResource(R.drawable.toys_mascot),
+                contentDescription = null,
+                // 原图 16×16，按整数倍放大并保持像素边缘。
+                filterQuality = FilterQuality.None,
+                modifier = Modifier.padding(end = 10.dp).size(80.dp),
+            )
+        }
+        ToysPrimaryButton("进入应用", onEnter)
     }
 }
 
@@ -759,22 +762,20 @@ private fun TargetAction(
     onConfirm: () -> Unit,
     anchor: Modifier,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        TargetChip(
-            label = targetLabel,
-            packageName = gamePackage,
-            knownChannel = AndroidPaths.isGamePackage(gamePackage),
-        )
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // 清单本身在滚动，应用列表给个固定高度，在里面单独滚。
         TargetAppList(
             repository = repository,
             currentPackage = gamePackage,
             onSelect = onSelect,
-            modifier = Modifier.fillMaxWidth().height(360.dp),
+            modifier = Modifier.fillMaxWidth().height(340.dp),
         )
-        EmphasisButton(primary = true, onClick = onConfirm, modifier = anchor) {
-            Text(if (reopened) "完成修改" else "就改这个游戏")
-        }
+        if (!AndroidPaths.isGamePackage(gamePackage)) Text(
+            "这个应用不在已知的渠道服里，确认它真的是吉星派对再继续。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+        ToysPrimaryButton(if (reopened) "改好了" else "就用「$targetLabel」", onConfirm, anchor)
     }
 }
 
@@ -788,73 +789,48 @@ private fun PrivilegeAction(
     anchor: Modifier,
 ) {
     val root = mode == AppSettings.PrivilegeRoot
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            EmphasisButton(primary = !root, onClick = { onModeChanged(AppSettings.PrivilegeShizuku) }) { Text("Shizuku") }
-            EmphasisButton(primary = root, onClick = { onModeChanged(AppSettings.PrivilegeRoot) }) { Text("Root") }
+    val uriHandler = LocalUriHandler.current
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SlidingPillSegmentedRow(
+            options = listOf(AppSettings.PrivilegeShizuku, AppSettings.PrivilegeRoot),
+            selected = if (root) AppSettings.PrivilegeRoot else AppSettings.PrivilegeShizuku,
+            onSelect = onModeChanged,
+            modifier = Modifier.fillMaxWidth(),
+        ) { option, _ ->
+            Text(if (option == AppSettings.PrivilegeRoot) "Root" else "Shizuku", style = MaterialTheme.typography.labelLarge, maxLines = 1)
         }
         RollingReel(
-            targetState = root,
-            direction = { _, to -> if (to) 1 else -1 },
+            targetState = root to granted,
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.TopStart,
             label = "onboarding-priv-desc",
-        ) { isRoot ->
+        ) { (isRoot, ready) ->
             Text(
-                if (isRoot) "Root 模式直接用 su，不需要 Shizuku 服务。" else "需要先安装并启动 Shizuku，再回到这里授权。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        val uriHandler = LocalUriHandler.current
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            EmphasisButton(
-                primary = !granted,
-                onClick = { if (root) onRecheckRoot() else onGrantShizuku() },
-                modifier = anchor,
-            ) {
-                RollingReel(
-                    targetState = root,
-                    direction = { _, to -> if (to) 1 else -1 },
-                    contentAlignment = Alignment.Center,
-                    label = "onboarding-priv-btn",
-                ) { isRoot ->
-                    Text(if (isRoot) "重新检测 Root" else "授权 Shizuku", maxLines = 1)
-                }
-            }
-            if (!root) {
-                OutlinedButton(onClick = {
-                    try {
-                        uriHandler.openUri("https://shizuku.rikka.app/zh-hans/download/")
-                    } catch (_: Exception) {
-                        Snackbars.show("无法打开下载页，请使用浏览器访问 https://shizuku.rikka.app/zh-hans/download/")
-                    }
-                }) { Text("下载 Shizuku ↗") }
-            }
-        }
-        RollingReel(
-            targetState = granted,
-            direction = { _, to -> if (to) 1 else -1 },
-            modifier = Modifier.fillMaxWidth(),
-            contentAlignment = Alignment.TopStart,
-            label = "onboarding-priv-status",
-        ) { isGranted ->
-            Text(
-                if (isGranted) "已就绪。" else "还没有可用的提权：可以先看下一项，但装不了加载器。",
+                when {
+                    ready -> "已就绪。"
+                    isRoot -> "手机已经 Root 时用这个，不需要 Shizuku。"
+                    else -> "先安装并启动 Shizuku，再回到这里授权。"
+                },
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (isGranted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                color = if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        if (!granted) ToysPrimaryButton(if (root) "检测 Root" else "授权 Shizuku", { if (root) onRecheckRoot() else onGrantShizuku() }, anchor)
+        if (!root && !granted) ToysPillButton("下载 Shizuku", {
+            try {
+                uriHandler.openUri(ShizukuDownload)
+            } catch (_: Exception) {
+                Snackbars.show("没能打开浏览器，请自己访问 $ShizukuDownload")
+            }
+        }, tonal = false)
     }
 }
+
+private const val ShizukuDownload = "https://shizuku.rikka.app/zh-hans/download/"
 
 @Composable
 private fun InstallAction(
     targetLabel: String,
-    gamePackage: String,
     granted: Boolean,
     checking: Boolean,
     targetConfirmed: Boolean,
@@ -863,47 +839,23 @@ private fun InstallAction(
     onInstall: () -> Unit,
     anchor: Modifier,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("安装目标", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            "$targetLabel（$gamePackage）",
+            when {
+                checking -> "正在检查「$targetLabel」里有没有加载器…"
+                !targetConfirmed -> "先完成「选择目标游戏」。"
+                !granted -> "先完成「授权访问」。"
+                installed -> "「$targetLabel」里已经有加载器了，也可以重装一遍。"
+                else -> "会装到「$targetLabel」。安装时会先自动关闭游戏。"
+            },
             style = MaterialTheme.typography.bodyMedium,
-            fontFamily = FontFamily.Monospace,
-        )
-        when {
-            checking -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp))
-                Text("正在检查这台设备上的加载器状态…", style = MaterialTheme.typography.bodySmall)
-            }
-
-            !targetConfirmed -> Text("请先确认目标游戏。", style = MaterialTheme.typography.bodySmall)
-            installed -> Text(
-                "这个包名下已经有加载器。要重新装一遍也可以。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-
-            !granted -> Text(
-                "还没有可用的提权，先完成「授权访问」，不然装不进去。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
-        EmphasisButton(primary = true, enabled = targetConfirmed && granted && !installing && !checking, onClick = onInstall, modifier = anchor) {
-            RollingReel(
-                targetState = installed,
-                direction = { _, to -> if (to) 1 else -1 },
-                contentAlignment = Alignment.Center,
-                label = "onboarding-install-btn",
-            ) { has ->
-                Text(if (has) "重新安装" else "安装内置加载器", maxLines = 1)
-            }
-        }
-        Spacer(Modifier.height(2.dp))
-        Text(
-            "安装时会先自动关闭游戏。",
-            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        ToysPrimaryButton(
+            if (installed) "重新安装" else "安装加载器",
+            onInstall,
+            anchor,
+            enabled = targetConfirmed && granted && !installing && !checking,
         )
     }
 }
