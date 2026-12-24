@@ -61,11 +61,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -211,7 +214,7 @@ fun ToysApp(
         }
     }
 
-    var selected by rememberSaveable { mutableStateOf(Destination.OVERVIEW) }
+    var navigation by rememberSaveable(stateSaver = ToysNavigation.Saver) { mutableStateOf(ToysNavigation()) }
     val reducedMotion = observeSystemReducedMotion()
 
     LaunchedEffect(pendingLink?.id, onboarding) {
@@ -249,22 +252,47 @@ fun ToysApp(
     // 首次引导、手动切包、修改根目录共用同一个边界。旧队列和待删倒计时随作用域取消。
     key(workspace) {
         val container = remember { AppContainer(appContext, settings, workspace) }
-        WorkspaceApp(container, selected, { selected = it }, reducedMotion, pendingLink, onConsumeLink)
+        WorkspaceApp(container, navigation, { change -> navigation = change(navigation) }, reducedMotion, pendingLink, onConsumeLink)
     }
 }
 
 @Composable
 private fun WorkspaceApp(
     container: AppContainer,
-    destination: Destination,
-    navigate: (Destination) -> Unit,
+    navigation: ToysNavigation,
+    navigate: ((ToysNavigation) -> ToysNavigation) -> Unit,
     reducedMotion: Boolean,
     pendingLink: IncomingProtocolLink?,
     onConsumeLink: (Long) -> Unit,
 ) {
     val appContext = container.context
     val scope = rememberCoroutineScope()
+    val destination = navigation.destination
     val market = remember { MarketController(container, scope) }
+    SideEffect { market.onNavigation = { event -> navigate { it.onMarket(event) } } }
+    /** 底栏、侧栏和页面里的普通跳转：直接换页，不留来处。 */
+    val select: (Destination) -> Unit = { target -> navigate { it.select(target) } }
+    val goBack: () -> Unit = { navigate { it.back() } }
+    val openAccount: () -> Unit = { navigate { it.openAccount() } }
+    // 先打开详情再记来处：打开详情本身会被当成「在市场里导航」，把旧的来处清掉。
+    val openMarketMod: (String) -> Unit = { modId ->
+        market.openDetail(modId)
+        navigate { it.openMarketDetail(modId) }
+    }
+    // 界面被系统重建后详情不在了，但来处还记着：重新打开那份详情，关掉后照样能回去。
+    LaunchedEffect(Unit) {
+        val modId = navigation.detailModId ?: return@LaunchedEffect
+        if (destination != Destination.MARKET || market.showingDetail) return@LaunchedEffect
+        market.openDetail(modId)
+        navigate { navigation }
+    }
+    // 跳走再回来时，来处那一页还停在原来的子页和滚动位置；普通切换页签仍从头开始。
+    val pages = rememberSaveableStateHolder()
+    LaunchedEffect(navigation) {
+        Destination.entries
+            .filter { it != destination && it !in navigation.origins }
+            .forEach(pages::removeState)
+    }
     val mods = remember { ModsController(container, scope, appContext) }
     val cards = remember { CardCustomizationController(container, scope, appContext) }
     val contentPatcher = remember { ContentPatcherController(container, scope, appContext, cards.store) }
@@ -291,13 +319,13 @@ private fun WorkspaceApp(
         val incoming = pendingLink ?: return@LaunchedEffect
         when (val link = incoming.link) {
             is AspatoysLink.InstallMod -> {
-                navigate(Destination.MARKET)
+                select(Destination.MARKET)
                 market.openDetail(link.modId, link.version)
                 onConsumeLink(incoming.id)
             }
 
             is AspatoysLink.InstallResource -> {
-                navigate(Destination.MARKET)
+                select(Destination.MARKET)
                 market.openResourceDetail(link.resourceId, link.version)
                 onConsumeLink(incoming.id)
             }
@@ -311,10 +339,8 @@ private fun WorkspaceApp(
     val configuration = LocalConfiguration.current
     val dockFlights = remember(configuration.screenWidthDp, configuration.screenHeightDp, reducedMotion) { DockFlights() }
 
-    // 遵循 Android 导航规范：非首页顶层目的地按系统返回键先回到起始页（概览），子页面自带的 BackHandler 优先级更高。
-    BackHandler(enabled = destination != Destination.OVERVIEW) {
-        navigate(Destination.OVERVIEW)
-    }
+    // 遵循 Android 导航规范：非首页顶层目的地按系统返回键先回到来处，没有来处就回起始页（概览），子页面自带的 BackHandler 优先级更高。
+    BackHandler(enabled = destination != Destination.OVERVIEW, onBack = goBack)
 
     CompositionLocalProvider(
         LocalContentColor provides MaterialTheme.colorScheme.onBackground,
@@ -347,7 +373,7 @@ private fun WorkspaceApp(
                                 val interactions = remember { MutableInteractionSource() }
                                 NavigationRailItem(
                                     selected = item == destination,
-                                    onClick = { if (destination != item) navigate(item) },
+                                    onClick = { if (destination != item) select(item) },
                                     icon = {
                                         Icon(
                                             painterResource(item.icon),
@@ -380,7 +406,7 @@ private fun WorkspaceApp(
                         contentAlignment = Alignment.TopCenter,
                     ) {
                         DestinationContent(
-                            destination = destination,
+                            navigation = navigation,
                             wide = true,
                             market = market,
                             mods = mods,
@@ -392,15 +418,13 @@ private fun WorkspaceApp(
                             skinChance = skinChance,
                             characters = characters,
                             container = container,
-                            onOpenSettings = { navigate(Destination.SETTINGS) },
-                            onOpenOverview = { navigate(Destination.OVERVIEW) },
-                            onOpenLoader = { navigate(Destination.MODS) },
-                            onOpenAccount = { navigate(Destination.ACCOUNT) },
-                            onBackHome = { navigate(Destination.OVERVIEW) },
-                            onOpenMarketMod = { modId ->
-                                navigate(Destination.MARKET)
-                                market.openDetail(modId)
-                            },
+                            onOpenSettings = { select(Destination.SETTINGS) },
+                            onOpenOverview = { select(Destination.OVERVIEW) },
+                            onOpenLoader = { select(Destination.MODS) },
+                            onOpenAccount = openAccount,
+                            onBack = goBack,
+                            pages = pages,
+                            onOpenMarketMod = openMarketMod,
                             modifier = if (destination == Destination.MARKET) Modifier.fillMaxSize()
                                 else Modifier.widthIn(max = 980.dp).fillMaxHeight(),
                         )
@@ -413,7 +437,7 @@ private fun WorkspaceApp(
                 val contentBottomPadding = maxOf(navBottomDp + 90.dp, imeBottomDp)
                 Box(modifier = Modifier.fillMaxSize()) {
                     DestinationContent(
-                        destination = destination,
+                        navigation = navigation,
                         wide = false,
                         market = market,
                         mods = mods,
@@ -425,15 +449,13 @@ private fun WorkspaceApp(
                         skinChance = skinChance,
                         characters = characters,
                         container = container,
-                        onOpenSettings = { navigate(Destination.SETTINGS) },
-                        onOpenOverview = { navigate(Destination.OVERVIEW) },
-                        onOpenLoader = { navigate(Destination.MODS) },
-                        onOpenAccount = { navigate(Destination.ACCOUNT) },
-                        onBackHome = { navigate(Destination.OVERVIEW) },
-                        onOpenMarketMod = { modId ->
-                            navigate(Destination.MARKET)
-                            market.openDetail(modId)
-                        },
+                        onOpenSettings = { select(Destination.SETTINGS) },
+                        onOpenOverview = { select(Destination.OVERVIEW) },
+                        onOpenLoader = { select(Destination.MODS) },
+                        onOpenAccount = openAccount,
+                        onBack = goBack,
+                        pages = pages,
+                        onOpenMarketMod = openMarketMod,
                         modifier = Modifier
                             .fillMaxSize()
                             .windowInsetsPadding(
@@ -453,7 +475,7 @@ private fun WorkspaceApp(
                         MarketNavigation(modal, market::dismissDetails) {
                             ToysDock(
                                 destination = destination,
-                                onSelect = navigate,
+                                onSelect = select,
                                 flights = dockFlights,
                             )
                         }
@@ -493,7 +515,8 @@ private fun MarketNavigation(modal: Boolean, dismiss: () -> Unit, content: @Comp
 
 @Composable
 private fun DestinationContent(
-    destination: Destination,
+    navigation: ToysNavigation,
+    pages: SaveableStateHolder,
     wide: Boolean,
     market: MarketController,
     mods: ModsController,
@@ -510,7 +533,7 @@ private fun DestinationContent(
     onOpenOverview: () -> Unit = {},
     onOpenLoader: () -> Unit = {},
     onOpenAccount: () -> Unit = {},
-    onBackHome: () -> Unit = {},
+    onBack: () -> Unit = {},
     onOpenMarketMod: (String) -> Unit = {},
 ) {
     val availableUpdates = remember(market.catalog, market.consentGranted, mods.installed, mods.pendingDeleteIds) {
@@ -519,7 +542,7 @@ private fun DestinationContent(
     Box(modifier = modifier) {
         val reducedMotion = rememberReducedMotion()
         AnimatedContent(
-            targetState = destination,
+            targetState = navigation.destination,
             transitionSpec = {
                 if (reducedMotion) {
                     fadeIn(snap()) togetherWith fadeOut(snap())
@@ -538,63 +561,66 @@ private fun DestinationContent(
             },
             label = "destination",
         ) { target ->
-            when (target) {
-                Destination.OVERVIEW -> OverviewScreen(
-                    mods = mods,
-                    settings = container.settings,
-                    updateCount = availableUpdates.size,
-                    onOpenUpdates = {
-                        mods.requestUpdates()
-                        onOpenLoader()
-                    },
-                    onModeChanged = { mode ->
-                        container.settings.privilegeMode = mode
-                        ShizukuShell.setMode(mode)
-                    },
-                    onOpenSettings = onOpenSettings,
-                )
+            pages.SaveableStateProvider(target) {
+                when (target) {
+                    Destination.OVERVIEW -> OverviewScreen(
+                        mods = mods,
+                        settings = container.settings,
+                        updateCount = availableUpdates.size,
+                        onOpenUpdates = {
+                            mods.requestUpdates()
+                            onOpenLoader()
+                        },
+                        onModeChanged = { mode ->
+                            container.settings.privilegeMode = mode
+                            ShizukuShell.setMode(mode)
+                        },
+                        onOpenSettings = onOpenSettings,
+                    )
 
-                Destination.MODS -> ModsScreen(
-                    controller = mods,
-                    updates = availableUpdates,
-                    onOpenUpdate = onOpenMarketMod,
-                    onCheckUpdates = { market.checkModUpdates(force = true) },
-                    onOpenOverview = onOpenOverview,
-                    onOpenAccount = onOpenAccount,
-                )
+                    Destination.MODS -> ModsScreen(
+                        controller = mods,
+                        updates = availableUpdates,
+                        onOpenUpdate = onOpenMarketMod,
+                        onCheckUpdates = { market.checkModUpdates(force = true) },
+                        onOpenOverview = onOpenOverview,
+                        onOpenAccount = onOpenAccount,
+                    )
 
-                Destination.MARKET -> MarketScreen(controller = market)
+                    Destination.MARKET -> MarketScreen(controller = market)
 
-                Destination.CUSTOMIZE -> CustomizeScreen(
-                    gamePackage = container.workspace.gamePackage,
-                    loaderRoot = container.workspace.loaderRootPath,
-                    contentPatcher = contentPatcher,
-                    cards = cards,
-                    homeBackground = homeBackground,
-                    audio = audio,
-                    skinChance = skinChance,
-                    characters = characters,
-                    loaderVersion = container.loader.version,
-                    onOpenMarketMod = onOpenMarketMod,
-                    onOpenLoader = onOpenLoader,
-                )
+                    Destination.CUSTOMIZE -> CustomizeScreen(
+                        gamePackage = container.workspace.gamePackage,
+                        loaderRoot = container.workspace.loaderRootPath,
+                        contentPatcher = contentPatcher,
+                        cards = cards,
+                        homeBackground = homeBackground,
+                        audio = audio,
+                        skinChance = skinChance,
+                        characters = characters,
+                        loaderVersion = container.loader.version,
+                        onOpenMarketMod = onOpenMarketMod,
+                        onOpenLoader = onOpenLoader,
+                    )
 
-                Destination.ACCOUNT -> AccountScreen(
-                    controller = account,
-                    onOpenMarketMod = onOpenMarketMod,
-                    onOpenLoader = onOpenOverview,
-                    onBack = if (wide) null else onBackHome,
-                )
+                    Destination.ACCOUNT -> AccountScreen(
+                        controller = account,
+                        onOpenMarketMod = onOpenMarketMod,
+                        onOpenLoader = onOpenOverview,
+                        // 宽屏侧栏里有「我的账号」，直接点进来时没有来处，不需要返回按钮。
+                        onBack = onBack.takeIf { !wide || navigation.accountOrigin != null },
+                    )
 
-                Destination.SETTINGS -> SettingsScreen(
-                    settings = container.settings,
-                    onChanged = {
-                        market.reloadSettings()
-                        if (container.workspace == container.settings.workspace) mods.reloadWorkspace()
-                    },
-                    onReviewConsent = { market.reviewConsent() },
-                    onOpenAccount = onOpenAccount,
-                )
+                    Destination.SETTINGS -> SettingsScreen(
+                        settings = container.settings,
+                        onChanged = {
+                            market.reloadSettings()
+                            if (container.workspace == container.settings.workspace) mods.reloadWorkspace()
+                        },
+                        onReviewConsent = { market.reviewConsent() },
+                        onOpenAccount = onOpenAccount,
+                    )
+                }
             }
         }
     }

@@ -42,6 +42,15 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
+/** 市场页里用户做的、会影响「关掉详情后回哪里」的导航。 */
+enum class MarketNavigation {
+    /** 用户关掉了详情，或者没同意免责说明、详情没能打开。 */
+    DETAIL_CLOSED,
+
+    /** 切了市场分类，或者打开了另一个详情。 */
+    BROWSED,
+}
+
 /** 市场页面状态：目录、详情、下载进度与检查报告。 */
 class MarketController(
     private val container: AppContainer,
@@ -50,6 +59,9 @@ class MarketController(
     private val settings = container.settings
     private val client = container.client
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** 外壳用它记住来处；控制器内部为了换内容而关掉详情时不会触发。 */
+    var onNavigation: (MarketNavigation) -> Unit = {}
 
     enum class Mode(val label: String) {
         MODS("模组市场"),
@@ -172,9 +184,17 @@ class MarketController(
         get() = detailLoading || detail != null || detailError != null ||
             resourceDetailLoading || resourceDetail != null || resourceDetailError != null
 
-    fun dismissDetails() {
-        closeDetail()
-        closeResourceDetail()
+    fun dismissDetails() = closeByUser()
+
+    private fun closeByUser() {
+        if (!showingDetail) return
+        clearDetails()
+        onNavigation(MarketNavigation.DETAIL_CLOSED)
+    }
+
+    private fun clearDetails() {
+        clearModDetail()
+        clearResourceDetail()
     }
 
     /** 当前页码；翻页由 [goToPage] 负责替换列表，不再只追加。 */
@@ -376,6 +396,12 @@ class MarketController(
 
     fun switchMode(next: Mode) {
         if (mode == next) return
+        onNavigation(MarketNavigation.BROWSED)
+        applyMode(next)
+    }
+
+    private fun applyMode(next: Mode) {
+        if (mode == next) return
         mode = next
         tag = ""
         error = null
@@ -388,6 +414,7 @@ class MarketController(
 
     fun updateResourceType(value: String) {
         if (resourceType == value) return
+        onNavigation(MarketNavigation.BROWSED)
         resourceType = value
         refreshResources()
     }
@@ -442,15 +469,20 @@ class MarketController(
     }
 
     fun openResourceDetail(id: String, requestedVersion: String? = null) {
+        onNavigation(MarketNavigation.BROWSED)
+        loadResourceDetail(id, requestedVersion)
+    }
+
+    private fun loadResourceDetail(id: String, requestedVersion: String?) {
         val normalizedId = id.trim()
         if (normalizedId.isEmpty()) return
         val normalizedVersion = requestedVersion?.trim()?.takeIf { it.isNotEmpty() }
-        if (mode != Mode.RESOURCES) switchMode(Mode.RESOURCES)
+        applyMode(Mode.RESOURCES)
         if (!requireConsent()) {
             pendingDetail = PendingDetail(Mode.RESOURCES, normalizedId, normalizedVersion)
             return
         }
-        dismissDetails()
+        clearDetails()
         resourceDetailTargetId = normalizedId
         resourceDetailRequestedVersion = normalizedVersion
         resourceDetailLoading = true
@@ -472,7 +504,9 @@ class MarketController(
         }
     }
 
-    fun closeResourceDetail() {
+    fun closeResourceDetail() = closeByUser()
+
+    private fun clearResourceDetail() {
         resourceDetailJob?.cancel()
         resourceDetailJob = null
         resourceDetailLoading = false
@@ -610,6 +644,7 @@ class MarketController(
     }
 
     fun updateTag(value: String) {
+        onNavigation(MarketNavigation.BROWSED)
         tag = value
         refreshCurrent()
     }
@@ -644,9 +679,9 @@ class MarketController(
             }
             refreshCurrent()
             if (pending.mode == Mode.RESOURCES) {
-                openResourceDetail(pending.id, pending.version)
+                loadResourceDetail(pending.id, pending.version)
             } else {
-                openDetail(pending.id, pending.version)
+                loadModDetail(pending.id, pending.version)
             }
         } else {
             refreshCurrent()
@@ -655,8 +690,10 @@ class MarketController(
 
     fun dismissConsent() {
         showConsent = false
+        val hadPending = pendingDetail != null
         pendingDetail = null
         message = "未同意免责声明，本次不会连接市场。"
+        if (hadPending) onNavigation(MarketNavigation.DETAIL_CLOSED)
     }
 
     fun reviewConsent() {
@@ -667,7 +704,7 @@ class MarketController(
     fun reloadSettings() {
         val newBaseUrl = settings.marketBaseUrl
         val baseUrlChanged = newBaseUrl != baseUrl
-        if (baseUrlChanged) dismissDetails()
+        if (baseUrlChanged) clearDetails()
         baseUrl = newBaseUrl
         consentGranted = settings.marketConsentGranted
         checkModUpdates()
@@ -693,15 +730,20 @@ class MarketController(
     // ============================== 详情 ==============================
 
     fun openDetail(id: String, requestedVersion: String? = null) {
+        onNavigation(MarketNavigation.BROWSED)
+        loadModDetail(id, requestedVersion)
+    }
+
+    private fun loadModDetail(id: String, requestedVersion: String?) {
         val normalizedId = id.trim()
         if (normalizedId.isEmpty()) return
         val normalizedVersion = requestedVersion?.trim()?.takeIf { it.isNotEmpty() }
-        if (mode != Mode.MODS) switchMode(Mode.MODS)
+        applyMode(Mode.MODS)
         if (!requireConsent()) {
             pendingDetail = PendingDetail(Mode.MODS, normalizedId, normalizedVersion)
             return
         }
-        dismissDetails()
+        clearDetails()
         detailTargetId = normalizedId
         detailRequestedVersion = normalizedVersion
         detailLoading = true
@@ -723,7 +765,9 @@ class MarketController(
         }
     }
 
-    fun closeDetail() {
+    fun closeDetail() = closeByUser()
+
+    private fun clearModDetail() {
         detailJob?.cancel()
         detailJob = null
         detailLoading = false

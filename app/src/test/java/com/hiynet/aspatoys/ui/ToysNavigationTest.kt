@@ -1,0 +1,86 @@
+package com.hiynet.aspatoys.ui
+
+import androidx.compose.runtime.saveable.SaverScope
+import com.hiynet.aspatoys.ui.Destination.ACCOUNT
+import com.hiynet.aspatoys.ui.Destination.CUSTOMIZE
+import com.hiynet.aspatoys.ui.Destination.MARKET
+import com.hiynet.aspatoys.ui.Destination.MODS
+import com.hiynet.aspatoys.ui.Destination.OVERVIEW
+import com.hiynet.aspatoys.ui.Destination.SETTINGS
+import com.hiynet.aspatoys.ui.market.MarketNavigation.BROWSED
+import com.hiynet.aspatoys.ui.market.MarketNavigation.DETAIL_CLOSED
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class ToysNavigationTest {
+    private fun at(page: Destination) = ToysNavigation(page)
+
+    @Test
+    fun accountReturnsToThePageItWasOpenedFrom() {
+        for (origin in listOf(SETTINGS, MODS)) {
+            assertEquals(at(origin), at(origin).openAccount().back())
+        }
+        assertEquals("直接点进账号页时回概览", at(OVERVIEW), at(OVERVIEW).select(ACCOUNT).back())
+    }
+
+    @Test
+    fun reopeningAccountKeepsItsOrigin() {
+        assertEquals(SETTINGS, at(SETTINGS).openAccount().openAccount().accountOrigin)
+    }
+
+    @Test
+    fun closingADetailReturnsToTheOriginPage() {
+        for (origin in listOf(MODS, CUSTOMIZE, ACCOUNT)) {
+            val opened = at(origin).openMarketDetail("FontMod")
+            assertEquals(MARKET, opened.destination)
+            assertEquals(at(origin), opened.onMarket(DETAIL_CLOSED))
+            assertEquals(at(origin), opened.back())
+        }
+    }
+
+    @Test
+    fun detailOpenedFromAccountStillLeadsBackToSettings() {
+        val account = at(SETTINGS).openAccount()
+        val closed = account.openMarketDetail("AccountCredentialMod").onMarket(DETAIL_CLOSED)
+        assertEquals(account, closed)
+        assertEquals(at(SETTINGS), closed.back())
+    }
+
+    @Test
+    fun browsingTheMarketDropsTheOrigin() {
+        val browsed = at(MODS).openMarketDetail("FontMod").onMarket(BROWSED)
+        assertEquals(at(MARKET), browsed)
+        assertEquals(at(MARKET), browsed.onMarket(DETAIL_CLOSED))
+        assertEquals(at(OVERVIEW), browsed.back())
+    }
+
+    @Test
+    fun switchingTabsClearsEveryOrigin() {
+        val nested = at(SETTINGS).openAccount().openMarketDetail("FontMod")
+        assertEquals(at(CUSTOMIZE), nested.select(CUSTOMIZE))
+        assertEquals(at(OVERVIEW), nested.select(ACCOUNT).back())
+    }
+
+    @Test
+    fun externalLinkDetailStaysInTheMarket() {
+        // 外部链接的顺序：切到市场，再打开详情（触发 BROWSED）。
+        val linked = at(MODS).openMarketDetail("FontMod").select(MARKET).onMarket(BROWSED)
+        assertEquals(at(MARKET), linked.onMarket(DETAIL_CLOSED))
+    }
+
+    @Test
+    fun marketEventsAreIgnoredOnOtherPages() {
+        val account = at(SETTINGS).openAccount()
+        assertEquals(account, account.onMarket(BROWSED))
+        assertEquals(account, account.onMarket(DETAIL_CLOSED))
+    }
+
+    @Test
+    fun originsSurviveSavingAndRestoring() {
+        val scope = SaverScope { true }
+        for (state in listOf(ToysNavigation(), at(SETTINGS).openAccount().openMarketDetail("FontMod"))) {
+            val saved = with(ToysNavigation.Saver) { scope.save(state) }!!
+            assertEquals(state, ToysNavigation.Saver.restore(saved))
+        }
+    }
+}
