@@ -46,7 +46,20 @@ class GitHubUpdates(
         fun newer(latest: String, installed: String): Boolean {
             val a = SemVer.parse(latest) ?: return false
             val b = SemVer.parse(installed) ?: return true
-            return a > b
+            return a > b || laterThanPreview(latest, installed)
+        }
+        private val PREVIEW = Regex("(alpha|beta|rc)[.-]?(\\d*)", RegexOption.IGNORE_CASE)
+        /** 测试版的先后：alpha、beta、rc，同一种再比序号。不是测试版的（正式版，或加载器的 `-android-mobile` 这类后缀）为空。 */
+        private fun previewOrder(version: SemVer): Int? = PREVIEW.matchEntire(version.suffix.orEmpty())?.destructured?.let { (kind, number) ->
+            listOf("alpha", "beta", "rc").indexOf(kind.lowercase()) * 10_000 + (number.toIntOrNull() ?: 0).coerceAtMost(9_999)
+        }
+        /** 装的是测试版（如 `2.4.0-beta1`），[latest] 是同一个版本的正式版或更靠后的测试版。[SemVer] 只比数字，看不出这种先后。 */
+        internal fun laterThanPreview(latest: String, installed: String): Boolean {
+            val to = SemVer.parse(latest) ?: return false
+            val from = SemVer.parse(installed) ?: return false
+            if (to.compareTo(from) != 0) return false
+            val before = previewOrder(from) ?: return false
+            return (previewOrder(to) ?: return true) > before
         }
         fun mirrorUrl(url: String, type: String, custom: String): String {
             if (url.startsWith("https://cnb.cool/", ignoreCase = true)) return url

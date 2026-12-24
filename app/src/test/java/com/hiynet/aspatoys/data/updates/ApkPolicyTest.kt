@@ -28,6 +28,16 @@ class ApkPolicyTest {
         rejects(meta(name = "1.2.9"))
     }
 
+    @Test fun `a preview accepts its final release under the same version code`() {
+        val beta = meta(code = 20400, name = "2.4.0-beta1")
+        ApkPolicy.verify(meta(code = 20400, name = "2.4.0"), beta, "2.4.0", 36)
+        ApkPolicy.verify(meta(code = 20400, name = "2.4.0-beta2"), beta, "2.4.0-beta2", 36)
+        rejects(meta(code = 20400, name = "2.4.0-beta1"), "2.4.0-beta1", current = meta(code = 20400, name = "2.4.0"))
+        rejects(meta(code = 20400, name = "2.4.0-beta1"), "2.4.0-beta1", current = beta)
+        rejects(meta(code = 20399, name = "2.4.0"), "2.4.0", current = beta)
+        rejects(meta(code = 20400, name = "2.4.0", signers = setOf(other)), "2.4.0", current = beta)
+    }
+
     @Test fun `signature must be exactly the release certificate`() {
         rejects(meta(signers = setOf(other)))
         rejects(meta(signers = setOf(cert, other)))

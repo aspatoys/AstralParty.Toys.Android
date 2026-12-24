@@ -81,6 +81,20 @@ class GitHubUpdatesTest {
         }
     }
 
+    @Test fun `a preview is followed by later previews and its final release`() {
+        assertTrue(GitHubUpdates.newer("2.4.0", "2.4.0-beta1"))
+        assertTrue(GitHubUpdates.newer("2.4.0-beta2", "2.4.0-beta1"))
+        assertTrue(GitHubUpdates.newer("2.4.0-beta10", "2.4.0-beta2"))
+        assertTrue(GitHubUpdates.newer("2.4.0-rc1", "2.4.0-beta9"))
+        assertTrue(GitHubUpdates.newer("2.4.0-beta1", "2.3.3"))
+        assertFalse(GitHubUpdates.newer("2.4.0-beta1", "2.4.0-beta1"))
+        assertFalse(GitHubUpdates.newer("2.4.0-beta1", "2.4.0"))
+        assertFalse(GitHubUpdates.newer("2.4.0-beta1", "2.4.0-beta2"))
+        assertFalse(GitHubUpdates.newer("2.3.3", "2.4.0-beta1"))
+        // 加载器的后缀不是测试版标记，维持只比数字。
+        assertFalse(GitHubUpdates.newer("3.7.5", "3.7.5-android-mobile"))
+    }
+
     @Test fun `newer compares semver and refuses unparseable latest`() {
         assertTrue(GitHubUpdates.newer("3.8.7", "3.8.6"))
         assertTrue(GitHubUpdates.newer("3.10.0", "3.9.9"))
