@@ -34,6 +34,9 @@
           REPO_NAME = CNB_REPO.split("/")[-1]
           GH_DL_RE = re.compile(rf"https://github\.com/[^/]+/{re.escape(REPO_NAME)}/releases/download/")
           CNB_DL_PREFIX = f"https://cnb.cool/{CNB_REPO}/-/releases/download/"
+          # 更新日志里的图片放在仓库里，CNB 页面上改用 CNB 自己的地址，国内才打得开。
+          GH_RAW_RE = re.compile(rf"https://raw\.githubusercontent\.com/[^/]+/{re.escape(REPO_NAME)}/")
+          CNB_RAW_PREFIX = f"https://cnb.cool/{CNB_REPO}/-/git/raw/"
 
           def http_json(method, url, headers=None, payload=None):
               hdrs = dict(headers or {})
@@ -99,7 +102,7 @@
           assets = rel.get("assets") or []
           title = rel.get("name") or TAG
           prerelease = bool(rel.get("prerelease", False))
-          body = GH_DL_RE.sub(CNB_DL_PREFIX, (rel.get("body") or "").lstrip("\ufeff"))
+          body = GH_RAW_RE.sub(CNB_RAW_PREFIX, GH_DL_RE.sub(CNB_DL_PREFIX, (rel.get("body") or "").lstrip("\ufeff")))
           print(f"[CNB-SYNC] Found GitHub release {GH_REPO}@{TAG} with {len(assets)} assets", flush=True)
 
           with tempfile.TemporaryDirectory() as tmp:
