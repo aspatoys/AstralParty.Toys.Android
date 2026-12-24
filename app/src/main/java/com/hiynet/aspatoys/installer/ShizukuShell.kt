@@ -31,7 +31,7 @@ object ShizukuShell {
     private var initialized = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    /** 用户在加载器页选的模式：`shizuku` 或 `root`。 */
+    /** 用户在「概览」页选的模式：`shizuku` 或 `root`。 */
     @Volatile
     private var privilegeMode = "shizuku"
 

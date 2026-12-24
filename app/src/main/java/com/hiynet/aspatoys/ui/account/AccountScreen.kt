@@ -700,7 +700,7 @@ private fun CredentialControlCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text("凭据获取步骤", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    Text("1. 在「加载器」页安装并启用 CesiumLoader，再从市场安装「获取账号凭据（AccountCredentialMod）」。", style = MaterialTheme.typography.bodySmall)
+                    Text("1. 在「模组」页安装并启用 CesiumLoader，再从市场安装「获取账号凭据（AccountCredentialMod）」。", style = MaterialTheme.typography.bodySmall)
                     Text("2. 启动游戏并登录进入游戏大厅（主界面），Mod 会自动把凭据写入加载器目录下的 usercredentials/<UID>/account.json。", style = MaterialTheme.typography.bodySmall)
                     Text("3. 退出游戏后回到本页点「刷新凭据」再点「连接游戏服务器」即可。", style = MaterialTheme.typography.bodySmall)
                 }

@@ -306,7 +306,7 @@ class LoaderInstaller(
     /**
      * 检查当前游戏最新热更缓存包是否已织入 `__CesiumAssetHooks`：
      * - `true`：已织入，Content Patcher 的贴图/音效/视频钩子可用；
-     * - `false`：未织入（原版包或旧版加载器注入包），需在加载器页重新安装/补织；
+     * - `false`：未织入（原版包或旧版加载器注入包），需在「模组」页重新安装/补织；
      * - `null`：尚未授权或找不到缓存包。
      */
     fun hasAssetHooks(): Boolean? {

@@ -739,7 +739,7 @@ private fun AllSetCard(targetLabel: String, onEnter: () -> Unit) {
     ) {
         Text(
             "$targetLabel 的加载器已就位。完全退出并重新启动游戏后生效，游戏内会出现悬浮窗。" +
-                "之后可以在「模组」页管理模组和配置，在「加载器」页切换目标游戏或更新加载器。",
+                "之后可以在「模组」页管理模组和配置，也在那里更新加载器；想换目标游戏，去「概览」页。",
             style = MaterialTheme.typography.bodyMedium,
         )
         EmphasisButton(
