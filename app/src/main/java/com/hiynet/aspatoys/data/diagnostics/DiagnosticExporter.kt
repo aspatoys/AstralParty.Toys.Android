@@ -147,8 +147,18 @@ object DiagnosticExporter {
         }
 
         val target = File(outDir, "aspatoys-diagnostics-$stamp.zip")
-        writeZipAtomic(target, entries.map { (path, bytes) -> ZipEntryInput(path, bytes) })
+        writeZipAtomic(target, redactIdentity(entries.map { (path, bytes) -> ZipEntryInput(path, bytes) }, settings.marketVoterIdOrNull))
         return ExportResult(archive = target, entryCount = entries.size, gameLogCount = gameLogCount)
+    }
+
+    /** 贴纸回应的匿名身份本来就不写日志；万一出现在某份文本里，打包前抹掉。 */
+    internal fun redactIdentity(entries: List<ZipEntryInput>, voterId: String?): List<ZipEntryInput> {
+        if (voterId.isNullOrBlank()) return entries
+        return entries.map { entry ->
+            val text = entry.bytes.toString(Charsets.UTF_8)
+            if (!text.contains(voterId, ignoreCase = true)) entry
+            else entry.copy(bytes = text.replace(voterId, "[已隐藏]", ignoreCase = true).toByteArray(Charsets.UTF_8))
+        }
     }
 
     /** 拉起 Android 系统分享面板发送诊断压缩包。 */

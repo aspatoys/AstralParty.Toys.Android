@@ -11,6 +11,7 @@ import com.hiynet.aspatoys.data.market.CoverStore
 import com.hiynet.aspatoys.data.market.MarketClient
 import com.hiynet.aspatoys.data.market.ModPackageService
 import com.hiynet.aspatoys.data.market.ResourcePackageInstaller
+import com.hiynet.aspatoys.data.market.StickerStore
 import com.hiynet.aspatoys.data.mods.ModLayout
 import com.hiynet.aspatoys.data.mods.ModPackageInspector
 import com.hiynet.aspatoys.data.settings.AppSettings
@@ -25,6 +26,8 @@ class AppContainer(
     val client = MarketClient(Http.userAgent(BuildConfig.VERSION_NAME.ifBlank { "0.0.0" }))
 
     val coverStore = CoverStore(settings.coverCacheDir)
+
+    val stickerStore = StickerStore(settings.stickerCacheDir)
 
     val accountCatalog = AccountGameCatalog(context)
 

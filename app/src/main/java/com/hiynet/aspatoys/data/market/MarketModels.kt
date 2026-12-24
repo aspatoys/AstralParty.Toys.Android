@@ -123,9 +123,12 @@ data class MarketListItem(
 ) {
     val installed: Boolean get() = installedVersion.isNotEmpty()
 
+    /** 最新版声明只支持 Windows 时，手机上不给安装。 */
+    val supported: Boolean get() = ModPlatforms.supportsAndroid(summary.platforms)
+
     /** 市场登记的最新版本比已装的新 → 可更新。 */
     val updatable: Boolean
-        get() = !builtIn && installed && ModPlatforms.supportsAndroid(summary.platforms) &&
+        get() = !builtIn && installed && supported &&
             newerMarketVersion(summary.latestVersion, installedVersion)
 }
 

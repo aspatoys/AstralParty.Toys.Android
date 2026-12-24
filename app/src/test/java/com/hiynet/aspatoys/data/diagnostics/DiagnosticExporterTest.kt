@@ -170,4 +170,20 @@ class DiagnosticExporterTest {
         assertTrue(combatCfg.contains("\"token\":\"[REDACTED]\""))
         assertFalse(combatCfg.contains("secret-tok"))
     }
+
+    @Test
+    fun stickerIdentityIsRemovedFromEveryEntry() {
+        val id = "3f0c9a52-7d1e-4b53-9a1c-0d6c5b1e2f34"
+        val binary = byteArrayOf(0x1f, 0x8b.toByte(), 0, 0xff.toByte())
+        val entries = listOf(
+            DiagnosticExporter.ZipEntryInput("summary.txt", "正常内容".toByteArray()),
+            DiagnosticExporter.ZipEntryInput("logs/logcat-toys.txt", "x-forge-voter: $id\n再来 ${id.uppercase()}".toByteArray()),
+            DiagnosticExporter.ZipEntryInput("raw.bin", binary),
+        )
+        val cleaned = DiagnosticExporter.redactIdentity(entries, id)
+        assertEquals("正常内容", cleaned[0].bytes.toString(Charsets.UTF_8))
+        assertEquals("x-forge-voter: [已隐藏]\n再来 [已隐藏]", cleaned[1].bytes.toString(Charsets.UTF_8))
+        assertTrue(binary.contentEquals(cleaned[2].bytes))
+        assertEquals(entries, DiagnosticExporter.redactIdentity(entries, null))
+    }
 }

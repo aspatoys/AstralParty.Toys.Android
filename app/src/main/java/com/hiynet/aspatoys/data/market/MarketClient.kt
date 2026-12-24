@@ -269,6 +269,66 @@ class MarketClient(private val userAgent: String) {
         }
     }
 
+    // ============================== 贴纸回应 ==============================
+
+    /** 贴纸目录的原始 JSON（`/api/stickers`），由 [StickerStore] 解析并落盘。目录是公开的，不带身份。 */
+    fun stickerCatalogJson(baseUrl: String): String = stickerCall("读取贴纸目录") {
+        Http.getText("${normalizeBaseUrl(baseUrl)}/api/stickers", headers(), maxBytes = MaxStickerJsonBytes, sameHostOnly = true)
+    }
+
+    /** 一批条目的回应计数，最多 [StickerKind.MaxBatch] 个；带上 [voterId]，`mine` 才准。 */
+    fun stickerCounts(baseUrl: String, kind: StickerKind, ids: List<String>, voterId: String): List<StickerState> {
+        val wanted = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.take(StickerKind.MaxBatch)
+        if (wanted.isEmpty()) return emptyList()
+        val url = "${normalizeBaseUrl(baseUrl)}/api/${kind.path}?${kind.idsParameter}=${encode(wanted.joinToString(","))}"
+        val root = stickerJson("读取贴纸回应") {
+            Http.getText(url, headers() + (VoterHeader to voterId), maxBytes = MaxStickerJsonBytes, sameHostOnly = true)
+        }
+        return root.objectArray("items").map { StickerState.parse(it, kind) }.filter { it.id.isNotBlank() }
+    }
+
+    /** 点一次加，再点一次取消；返回这个条目的最新计数。只发一次，失败不重试。 */
+    fun toggleSticker(baseUrl: String, kind: StickerKind, id: String, stickerId: String, voterId: String): StickerState {
+        val url = "${normalizeBaseUrl(baseUrl)}/api/${kind.path}/${encodePathSegment(id)}/reactions"
+        val body = kotlinx.serialization.json.JsonObject(
+            mapOf("stickerId" to kotlinx.serialization.json.JsonPrimitive(stickerId)),
+        ).toString()
+        val root = stickerJson("贴纸回应") {
+            Http.postJson(url, body, headers() + (VoterHeader to voterId), maxBytes = MaxStickerJsonBytes)
+        }
+        if ("stickers" !in root) throw MarketException("贴纸回应失败：市场返回了看不懂的数据。")
+        return StickerState.parse(root, kind).copy(id = id)
+    }
+
+    /** 下载一张贴纸图；只收 [MaxStickerBytes] 以内的 WebP。先写临时文件再改名，失败返回 false。 */
+    fun downloadSticker(url: String, target: File): Boolean = try {
+        val bytes = Http.getBytes(url, headers(), connectTimeoutMs = 10_000, readTimeoutMs = 10_000, maxBytes = MaxStickerBytes)
+        isWebp(bytes) && StickerStore.writeAtomic(target, bytes)
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun stickerJson(action: String, call: () -> String): kotlinx.serialization.json.JsonObject =
+        parseJsonObjectOrNull(stickerCall(action, call)) ?: throw MarketException("${action}失败：市场返回了看不懂的数据。")
+
+    private fun stickerCall(action: String, call: () -> String): String = try {
+        call()
+    } catch (error: HttpStatusException) {
+        throw MarketException(
+            when (error.statusCode) {
+                404 -> "${action}失败：市场里找不到它。"
+                429 -> "点得太快了，过一会儿再试。"
+                503 -> "${action}失败：市场暂时关闭了接口，请稍后再试。"
+                else -> "${action}失败：${Http.statusMessage(error.statusCode)}"
+            },
+            error,
+        )
+    } catch (error: HttpRequestException) {
+        throw MarketException(error.message ?: "${action}失败：无法连接市场。", error)
+    } catch (error: java.io.IOException) {
+        throw MarketException("${action}失败：和市场的连接断了，请检查网络。", error)
+    }
+
     // ============================== 辅助 ==============================
 
     private fun headers(): Map<String, String> = mapOf(
@@ -284,16 +344,16 @@ class MarketClient(private val userAgent: String) {
         } catch (error: HttpStatusException) {
             throw MarketException(
                 when (error.statusCode) {
-                    404 -> "$action 失败：市场里没有这个模组。"
-                    503 -> "$action 失败：市场暂时关闭了接口，请稍后再试。"
-                    else -> "$action 失败：${Http.statusMessage(error.statusCode)}"
+                    404 -> "${action}失败：市场里没有这个模组。"
+                    503 -> "${action}失败：市场暂时关闭了接口，请稍后再试。"
+                    else -> "${action}失败：${Http.statusMessage(error.statusCode)}"
                 },
                 error,
             )
         } catch (error: HttpRequestException) {
-            throw MarketException(error.message ?: "$action 失败：无法连接市场。", error)
+            throw MarketException(error.message ?: "${action}失败：无法连接市场。", error)
         }
-        return parseJsonObjectOrNull(text) ?: throw MarketException("$action 返回了无法解析的数据。")
+        return parseJsonObjectOrNull(text) ?: throw MarketException("${action}时返回了无法解析的数据。")
     }
 
     private fun readSummary(root: kotlinx.serialization.json.JsonObject): MarketModSummary = MarketModSummary(
@@ -355,6 +415,15 @@ class MarketClient(private val userAgent: String) {
 
         /** 单张封面上限，与 Forge 的管理端限制一致。 */
         const val MaxCoverBytes = 8 * 1024 * 1024
+
+        /** 单张贴纸上限，与桌面版一致。 */
+        const val MaxStickerBytes = 2 * 1024 * 1024
+
+        /** 贴纸目录、计数这类 JSON 的上限；目前目录约 85 KB。 */
+        private const val MaxStickerJsonBytes = 8 * 1024 * 1024
+
+        /** 匿名身份请求头，与网页版、桌面版一致。只用于贴纸计数和回应。 */
+        const val VoterHeader = "x-forge-voter"
 
         /** 单个模组包上限：与桌面版一致，1024 MB。 */
         const val MaxPackageBytes = 1024L * 1024 * 1024

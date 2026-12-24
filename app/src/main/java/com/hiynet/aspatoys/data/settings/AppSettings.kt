@@ -7,6 +7,7 @@ import com.hiynet.aspatoys.data.market.MarketClient
 import com.hiynet.cesiumloader.core.AndroidPaths
 import java.io.File
 import java.util.Locale
+import java.util.UUID
 
 /**
  * 应用设置（SharedPreferences）。
@@ -82,6 +83,33 @@ class AppSettings(context: Context) {
 
     val marketConsentGranted: Boolean
         get() = marketConsentVersion >= CurrentConsentVersion
+
+    /** 贴纸回应用的匿名身份；还没生成过时为 null。它不能进日志，诊断导出靠它做最后一道涂抹。 */
+    val marketVoterIdOrNull: String?
+        get() = prefs.getString(KeyVoterId, null)?.takeIf { it.isNotBlank() }
+
+    /** 首次需要时生成随机身份，之后一直不变。只随贴纸请求发给当前市场地址。 */
+    fun marketVoterId(): String = synchronized(VoterLock) {
+        marketVoterIdOrNull ?: UUID.randomUUID().toString().also { prefs.edit().putString(KeyVoterId, it).apply() }
+    }
+
+    /** 最近用过的贴纸，新的在前。 */
+    var recentStickers: List<String>
+        get() = readLines(KeyRecentStickers)
+        set(value) { prefs.edit().putString(KeyRecentStickers, value.take(MaxRecentStickers).joinToString("\n")).apply() }
+
+    /** 收藏的贴纸，新的在前。 */
+    var favoriteStickers: List<String>
+        get() = readLines(KeyFavoriteStickers)
+        set(value) { prefs.edit().putString(KeyFavoriteStickers, value.take(MaxFavoriteStickers).joinToString("\n")).apply() }
+
+    /** 「长按看大图」的提示是否已经看过。 */
+    var stickerHintSeen: Boolean
+        get() = prefs.getBoolean(KeyStickerHintSeen, false)
+        set(value) { prefs.edit().putBoolean(KeyStickerHintSeen, value).apply() }
+
+    private fun readLines(key: String): List<String> =
+        prefs.getString(key, "").orEmpty().split('\n').filter { it.isNotBlank() }
 
     /** 界面/市场语言覆盖（`zh-Hans` / `zh-Hant` / `en` / `ja`）；空串 = 跟随系统。 */
     var languageOverride: String
@@ -171,6 +199,7 @@ class AppSettings(context: Context) {
     val loaderRoot: File get() = File(loaderRootPath)
     val downloadsDir: File get() = File(downloadsPath)
     val coverCacheDir: File get() = File(app.cacheDir, "market/covers")
+    val stickerCacheDir: File get() = File(app.cacheDir, "market/stickers")
 
     /** 「我的账号」免责声明版本：须明确告知连接会踢掉游戏客户端在线状态。 */
     var myAccountConsentVersion: Int
@@ -219,11 +248,20 @@ class AppSettings(context: Context) {
         /** 旧版本用的根目录名，只用于识别并迁移旧设置。 */
         const val LegacyLoaderFolderName = "CesiumLoader"
 
+        const val MaxRecentStickers = 24
+        const val MaxFavoriteStickers = 200
+
+        private val VoterLock = Any()
+
         const val PrivilegeShizuku = "shizuku"
         const val PrivilegeRoot = "root"
 
         private const val KeyMarketBaseUrl = "market.baseUrl"
         private const val KeyConsentVersion = "market.consentVersion"
+        private const val KeyVoterId = "market.voterId"
+        private const val KeyRecentStickers = "market.recentStickers"
+        private const val KeyFavoriteStickers = "market.favoriteStickers"
+        private const val KeyStickerHintSeen = "market.stickerHintSeen"
         private const val KeyLanguage = "ui.language"
         private const val KeyThemeMode = "ui.theme"
         private const val KeyBackgroundImage = "ui.background"
