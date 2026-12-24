@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.background
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -36,8 +34,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.draw.alpha
 import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
@@ -86,7 +82,6 @@ import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.rotateOnExpand
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import com.hiynet.aspatoys.ui.theme.ToysShape
-import com.hiynet.aspatoys.ui.theme.toysPanel
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -111,6 +106,8 @@ internal fun OverlaySettings(settings: AppSettings, bottomInset: Dp, onBack: () 
     var asking by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var assignOpen by rememberSaveable { mutableStateOf(false) }
+    /** 预览显示展开还是收起；拖哪个滑杆就切到它影响的那一种。 */
+    var previewOpen by rememberSaveable { mutableStateOf(true) }
     var mods by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     // 分组本身没有 id：界面另配一列稳定 key，跟着上移 / 下移 / 删除同步变动，重排动画才能认出“谁是谁”。
     var keySeed by remember { mutableLongStateOf(0L) }
@@ -202,29 +199,29 @@ internal fun OverlaySettings(settings: AppSettings, bottomInset: Dp, onBack: () 
                 }
             }
 
-            OverlayPreview(value)
+            OverlayPreview(value, mods, previewOpen) { previewOpen = it }
 
             ToysGroup {
                 ToysSliderRow(
-                    "窗口大小", value.width, percent(value.width), 0.65f..1.6f,
-                    { value = value.copy(width = it, height = it) }, enabled = !busy,
+                    "面板大小", value.width, percent(value.width), 0.65f..1.6f,
+                    { previewOpen = true; value = value.copy(width = it, height = it) }, enabled = !busy,
                 )
                 ToysSliderRow(
-                    "文字大小", value.fontScale, percent(value.fontScale), 0.8f..1.4f,
-                    { value = value.copy(fontScale = it) }, enabled = !busy,
+                    "面板文字", value.fontScale, percent(value.fontScale), 0.8f..1.4f,
+                    { previewOpen = true; value = value.copy(fontScale = it) }, enabled = !busy,
                 )
             }
 
             ToysGroup {
                 val idle = value.idleSeconds > 0f
                 ToysSliderRow(
-                    "闲置多久变淡", value.idleSeconds, if (idle) "${value.idleSeconds.toInt()} 秒" else "不变淡", 0f..15f,
-                    { value = value.copy(idleSeconds = it.roundToInt().toFloat()) }, enabled = !busy,
+                    "收起后多久变淡", value.idleSeconds, if (idle) "${value.idleSeconds.toInt()} 秒" else "不变淡", 0f..15f,
+                    { previewOpen = false; value = value.copy(idleSeconds = it.roundToInt().toFloat()) }, enabled = !busy,
                 )
                 MotionExpandable(idle) {
                     ToysSliderRow(
                         "变淡后的浓度", value.idleOpacity, percent(value.idleOpacity), 0.15f..1f,
-                        { value = value.copy(idleOpacity = it) }, enabled = !busy,
+                        { previewOpen = false; value = value.copy(idleOpacity = it) }, enabled = !busy,
                     )
                 }
             }
@@ -308,7 +305,7 @@ internal fun OverlaySettings(settings: AppSettings, bottomInset: Dp, onBack: () 
             }
 
             Text(
-                "透明度在游戏里调：打开悬浮窗侧栏的「设置」。",
+                "面板的不透明度在游戏里调：打开悬浮窗，进「设置」页。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp),
@@ -353,36 +350,6 @@ private fun AddGroupDialog(onAdd: (String) -> Unit, onDismiss: () -> Unit) {
         confirmButton = { TextButton(onClick = { onAdd(name.trim()) }, enabled = name.isNotBlank()) { Text("添加") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
-}
-
-/** 用固定画布预览滑杆草稿，避免拖动时改变下方滑杆位置或写入游戏。 */
-@Composable
-private fun OverlayPreview(options: OverlayOptions) {
-    val scheme = MaterialTheme.colorScheme
-    val idle = options.idleSeconds > 0f
-    val opacity = if (idle) options.idleOpacity else 1f
-    Column(
-        Modifier.fillMaxWidth().toysPanel().padding(16.dp),
-    ) {
-        Text(if (idle) "预览，闲置后的样子" else "预览", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
-        Box(Modifier.fillMaxWidth().height(108.dp), contentAlignment = Alignment.Center) {
-            Surface(
-                modifier = Modifier.width(168.dp * options.width).height(60.dp * options.height).alpha(opacity),
-                shape = ToysShape.Small,
-                color = scheme.primaryContainer,
-                contentColor = scheme.onPrimaryContainer,
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(8.dp).background(scheme.primary, CircleShape))
-                    Text("模组", fontSize = (14f * options.fontScale).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-    }
 }
 
 /**

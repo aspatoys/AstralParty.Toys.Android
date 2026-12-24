@@ -67,6 +67,12 @@ internal object OverlayPalette {
         return builder.toString()
     }
 
+    /** The same colours the game receives for [dark], alpha included, keyed by token name; used by the in-app preview. */
+    fun colors(context: Context, dark: Boolean): Map<String, Color> {
+        val scheme = scheme(context, dark)
+        return tokens.associate { it.name to role(scheme, it.name).copy(alpha = if (dark) it.darkAlpha else it.lightAlpha) }
+    }
+
     private fun append(builder: StringBuilder, prefix: String, scheme: ColorScheme, lightScheme: Boolean) {
         for (token in tokens) {
             val colour = runCatching { role(scheme, token.name) }.getOrNull() ?: continue
