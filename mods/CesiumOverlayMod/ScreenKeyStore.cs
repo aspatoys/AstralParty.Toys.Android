@@ -44,14 +44,7 @@ namespace CesiumOverlayMod
         private void SaveScreenKeys(bool redraw = true)
         {
             if (keyReadFailed) return;
-            try
-            {
-                string path = KeyPath, temp = path + ".game-tmp";
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                File.WriteAllText(temp, screenKeys.Encode(), new UTF8Encoding(false));
-                if (File.Exists(path)) File.Replace(temp, path, null);
-                else File.Move(temp, path);
-            }
+            try { ModConfigLive.WriteTextAtomic(KeyPath, screenKeys.Encode()); }
             catch { KeyToast("按键设置未能保存，本次游戏仍可使用"); }
             keyRevision++;
             if (redraw) SyncScreenKeys();
@@ -101,7 +94,7 @@ namespace CesiumOverlayMod
                 (restoreCY > 0 ? restoreCY : vCY) - S / 2, S, S) };
             foreach (var other in screenKeys.Keys)
                 if (other != key) used.Add(keyLayout.Bounds(other.X, other.Y, other.Note));
-            if (keyLayout.Place(key, used, edge == "right")) return true;
+            if (keyLayout.Place(key, used, edge != "right")) return true;
             KeyToast("没有空位，请先移动其他按键");
             return false;
         }

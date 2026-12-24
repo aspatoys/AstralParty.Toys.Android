@@ -22,8 +22,22 @@ namespace CesiumOverlayMod
         {
             if (keys == null || keys.Length == 0) return;
             // Never change the input snapshot midway through the mod update loop.
-            sources[source] = new Source { Keys = (int[])keys.Clone(), Start = frame + 1,
-                End = pulse ? frame + 2 : int.MaxValue };
+            int start = StartFrame(source, keys, frame);
+            sources[source] = new Source { Keys = (int[])keys.Clone(), Start = start,
+                End = pulse ? start + 1 : int.MaxValue };
+        }
+
+        /// <summary>
+        /// Pressing again while the same key is still down has to read as a new press, so the key
+        /// goes up for one frame first. Without the gap quick repeated taps merge into one.
+        /// </summary>
+        private int StartFrame(string source, int[] keys, int frame)
+        {
+            Source old;
+            if (sources.TryGetValue(source, out old))
+                foreach (int key in keys)
+                    if (Array.IndexOf(old.Keys, key) >= 0) return frame + 2;
+            return frame + 1;
         }
 
         /// <summary>
@@ -34,8 +48,9 @@ namespace CesiumOverlayMod
         internal void Press(string source, int[] keys, int frame, int frames)
         {
             if (keys == null || keys.Length == 0) return;
-            sources[source] = new Source { Keys = (int[])keys.Clone(), Start = frame + 1,
-                End = frame + Math.Max(2, frames) };
+            int start = StartFrame(source, keys, frame);
+            sources[source] = new Source { Keys = (int[])keys.Clone(), Start = start,
+                End = start + Math.Max(2, frames) - 1 };
         }
         internal void Release(string source, int frame)
         {

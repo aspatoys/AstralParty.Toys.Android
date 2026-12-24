@@ -218,7 +218,7 @@ namespace CesiumOverlayMod
                         if ((int)Finger.GetValue(touch) == id) return Phase.GetValue(touch).ToString() == "Canceled";
                     }
                 }
-                catch { return true; }
+                catch { } // Unknown phase: a normal release. Treating it as canceled would swallow every tap.
                 return false;
             }
         }

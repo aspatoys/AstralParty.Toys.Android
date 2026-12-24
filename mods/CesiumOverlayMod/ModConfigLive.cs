@@ -340,7 +340,7 @@ namespace CesiumOverlayMod
             }
         }
 
-        private static bool WriteTextAtomic(string path, string content)
+        internal static bool WriteTextAtomic(string path, string content)
         {
             string dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);

@@ -87,12 +87,19 @@ namespace CesiumOverlayMod
             key.Y = (box.Top + box.Height - 28 * unit) / height;
         }
 
+        /// <param name="right">Fill from the right side; callers pass the side opposite the rail so
+        /// new buttons are not hidden behind the open panel.</param>
         internal bool Place(ScreenKey key, List<KeyBounds> used, bool right)
         {
-            // Start opposite the rail so new buttons are visible while editing.
-            for (float x = 0; x <= width; x += 8 * unit)
-                for (float y = height - 40 * unit; y >= 0; y -= 8 * unit)
+            // A little below the middle, within thumb reach and clear of the corners; the rest of
+            // the column above and below is used once that spot is taken.
+            float middle = height * .62f;
+            int steps = (int)Math.Ceiling(height / (8 * unit));
+            for (float x = 48 * unit; x <= width; x += 8 * unit)
+                for (int step = 0; step <= 2 * steps; step++)
                 {
+                    float y = middle + (step % 2 == 0 ? -step / 2 : step / 2 + 1) * 8 * unit;
+                    if (y < 0 || y > height) continue;
                     var box = Bounds(right ? 1 - x / width : x / width, y / height, key.Note);
                     var padded = new KeyBounds(box.Left - 4 * unit, box.Top - 4 * unit,
                         box.Width + 8 * unit, box.Height + 8 * unit);

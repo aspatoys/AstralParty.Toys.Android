@@ -81,6 +81,13 @@ internal static class ScreenKeyTests
         Time.frameCount++;
         Check(!kb.GetKey(KeyCode.H) && !kb.GetKey(KeyCode.LeftControl), "hidden pulse canceled");
         VirtualKeyboard.PressScreen("a", "X", false);
+        Time.frameCount++;
+        Check(kb.GetKeyDown(KeyCode.X), "first tap");
+        VirtualKeyboard.PressScreen("a", "X", false);
+        Time.frameCount++;
+        Check(kb.GetKeyUp(KeyCode.X) && !kb.GetKey(KeyCode.X), "a quick second tap lets go first");
+        Time.frameCount++;
+        Check(kb.GetKeyDown(KeyCode.X), "a quick second tap is a new press");
         VirtualKeyboard.PressScreen("a", "X", true);
         Time.frameCount += 60;
         Check(kb.GetKey(KeyCode.X), "hold replaces pulse without toggling");
@@ -109,6 +116,10 @@ internal static class ScreenKeyTests
                 Check(portrait.Left >= 0 && portrait.Top >= 0 && portrait.Left + portrait.Width <= 480 &&
                     portrait.Top + portrait.Height <= 800, "rotation");
             }
+            var first = new ScreenKey { Note = "集火" };
+            layout.Place(first, new List<KeyBounds>(), right);
+            Check(right ? first.X > .9f : first.X < .1f, "first button sits on the requested side");
+            Check(first.Y > .5f && first.Y < .75f, "first button is clear of the corners");
             var edge = layout.Bounds(-1, 2, "集火");
             Check(edge.Left == 0 && edge.Top + edge.Height == 1080, "caption stays on screen");
         }
