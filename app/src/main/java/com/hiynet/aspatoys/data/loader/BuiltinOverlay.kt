@@ -1,7 +1,10 @@
 package com.hiynet.aspatoys.data.loader
 
 import android.content.Context
+import com.hiynet.aspatoys.data.mods.ModEntry
+import com.hiynet.aspatoys.data.mods.ModSidecar
 import com.hiynet.aspatoys.data.settings.ThemeMode
+import com.hiynet.aspatoys.data.updates.GitHubUpdates
 
 /** A normal in-game mod: no Android overlay service or additional permission. */
 class BuiltinOverlay(
@@ -29,6 +32,10 @@ class BuiltinOverlay(
         val disabled = fs.exists("$root/disabled_mods/$ID/$ID.dll") || fs.exists("$root/disabled_mods/$ID.dll")
         return if (disabled) State.DISABLED else State.MISSING
     }
+
+    /** 随应用附带的悬浮窗版本。 */
+    fun bundledVersion(): String =
+        ModSidecar.parse(readAsset("cesium/mods/$ID/$ID.json").toString(Charsets.UTF_8))?.version.orEmpty()
 
     /** Explicitly enable [ID] when the user chooses to restore a disabled overlay. */
     fun enableOverlay(root: String, log: (String) -> Unit = {}) {
@@ -194,5 +201,12 @@ class BuiltinOverlay(
         const val SPEED_ID = "SpeedHackMod"
         const val CAMERA_ID = "FreeCameraMod"
         const val LEGACY_API_DLL = "CesiumAndroidApi.dll"
+
+        /**
+         * 已装的悬浮窗比随应用附带的 [bundled] 旧时返回它，否则（没装、一样新、更新）返回 null。
+         * 读不到版本号的是没有清单的早期版本，也算旧。
+         */
+        fun outdated(installed: List<ModEntry>, bundled: String): ModEntry? =
+            installed.firstOrNull { it.name == ID }?.takeIf { bundled.isNotBlank() && GitHubUpdates.newer(bundled, it.version) }
     }
 }

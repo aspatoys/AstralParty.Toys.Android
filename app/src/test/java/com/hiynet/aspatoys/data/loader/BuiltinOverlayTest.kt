@@ -1,7 +1,9 @@
 package com.hiynet.aspatoys.data.loader
 
+import com.hiynet.aspatoys.data.mods.ModEntry
 import com.hiynet.aspatoys.data.settings.ThemeMode
 import org.junit.Assert.*
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.io.File
 
@@ -94,6 +96,24 @@ class BuiltinOverlayTest {
         assertTrue(runCatching { moving.repairScreenKeyRuntime(root) }.isFailure)
         assertFalse(fs.exists(path))
         assertEquals(0, fs.writes)
+    }
+
+    @Test fun `only an older installed overlay is reported as outdated`() {
+        fun entry(version: String, name: String = id) = ModEntry(name, "$name.dll", name, 1, 1, id = name, version = version)
+        for (old in listOf("1.0.0", "1.2.0", "1.3.0", "")) {
+            assertEquals(old, BuiltinOverlay.outdated(listOf(entry("9.0", "OtherMod"), entry(old)), "1.3.1")?.version)
+        }
+        for (current in listOf("1.3.1", "1.4.0", "1.10.0")) assertNull(BuiltinOverlay.outdated(listOf(entry(current)), "1.3.1"))
+        assertNull("没装不算旧", BuiltinOverlay.outdated(listOf(entry("1.0.0", "OtherMod")), "1.3.1"))
+        assertNull("读不到随包版本时不提示", BuiltinOverlay.outdated(listOf(entry("1.0.0")), ""))
+    }
+
+    @Test fun `bundled version comes from the packaged manifest`() {
+        val overlay = BuiltinOverlay(InMemoryLoaderFs(), { emptyList() }) { path ->
+            assertEquals("cesium/mods/$id/$id.json", path)
+            """{"id": "$id", "version": "1.3.1"}""".toByteArray()
+        }
+        assertEquals("1.3.1", overlay.bundledVersion())
     }
 
     @Test fun `installs api assets and theme without changing sdk or player config`() {

@@ -172,7 +172,7 @@ fun LoaderPage(
                     }
                 },
             )
-            OverlaySwitch(mods, installer, granted, enabled = ready && status?.loaderPayload == true, run = ::run)
+            OverlaySwitch(mods, granted, enabled = ready && status?.loaderPayload == true, install = { mods.installOverlay(targetLabel) })
         }
 
         ToysGroup(title = "修复") {
@@ -185,9 +185,10 @@ fun LoaderPage(
                 enabled = ready, onClick = { pending = LoaderAction.INSTALL },
             )
             ToysRow(
-                "重装悬浮窗", subtitle = "游戏里看不到悬浮窗时用。",
+                "重装悬浮窗",
+                subtitle = mods.outdatedOverlay?.let { overlayUpgrade(it.version, mods.bundledOverlayVersion) } ?: "游戏里看不到悬浮窗时用。",
                 enabled = ready && status?.loaderPayload == true,
-                onClick = { run("安装 / 更新悬浮窗") { log -> installer.installOverlay(log) } },
+                onClick = { mods.installOverlay(targetLabel) },
             )
             ToysRow(
                 "导入发布包", subtitle = "从手机里的 zip 文件安装。",
@@ -285,14 +286,17 @@ private fun ToysGroupScope.VersionRow(
     )
 }
 
+/** 「旧版 1.2.0，可换成 1.3.1」；很早的版本没有清单，读不到版本号。 */
+internal fun overlayUpgrade(installed: String, bundled: String): String =
+    (if (installed.isBlank()) "已装的是旧版" else "旧版 $installed") + "，可换成 $bundled"
+
 /** 悬浮窗就是一个内置模组：没装时打开开关会先装上，其余时候走模组启停。 */
 @Composable
 private fun ToysGroupScope.OverlaySwitch(
     mods: ModsController,
-    installer: LoaderInstaller,
     granted: Boolean,
     enabled: Boolean,
-    run: (String, ((String) -> Unit) -> LoaderInstaller.Status) -> Unit,
+    install: () -> Unit,
 ) {
     val entry = mods.installed.firstOrNull { it.name == BuiltinOverlay.ID }
     ToysSwitchRow(
@@ -302,7 +306,7 @@ private fun ToysGroupScope.OverlaySwitch(
         enabled = enabled,
         onCheckedChange = { on ->
             if (entry != null) mods.setEnabled(entry, on)
-            else run("安装 / 更新悬浮窗") { log -> installer.installOverlay(log) }
+            else install()
         },
     )
 }

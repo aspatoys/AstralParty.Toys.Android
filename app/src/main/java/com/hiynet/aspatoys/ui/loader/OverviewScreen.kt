@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.apps.InstalledAppRepository
+import com.hiynet.aspatoys.data.mods.ModEntry
 import com.hiynet.aspatoys.data.settings.AppSettings
 import com.hiynet.aspatoys.data.updates.GitHubUpdates
 import com.hiynet.aspatoys.data.updates.Updates
@@ -154,6 +155,13 @@ fun OverviewScreen(
             status?.ownershipWarning?.let { MessageBanner(it, modifier = Modifier.padding(top = 16.dp)) }
         }
         ToysGroup {
+            OverlayRepairRow(
+                // 停用着的悬浮窗不会加载，旧不旧没有影响，不打扰。
+                outdated = mods.outdatedOverlay?.takeIf { it.enabled && status?.shizukuGranted == true && status.loaderPayload },
+                bundled = mods.bundledOverlayVersion,
+                enabled = !busy,
+                onRepair = { mods.installOverlay(targetLabel) },
+            )
             UpdatesRow(updateCount, enabled = !busy, onOpen = onOpenUpdates, onUpdateAll = onUpdateAll)
             val installed = updates.installedVersionFor(mods.loaderRootPath)
             val newer = updates.loaderRelease?.version?.takeIf { installed.isNotBlank() && GitHubUpdates.newer(it, installed) }
@@ -241,6 +249,24 @@ private fun Hero(step: OverviewStep, enabled: Boolean, onAction: () -> Unit) {
             onAction()
         },
     )
+}
+
+/** 升级应用后，游戏里装着的悬浮窗还是旧的：提示重装，换好后自己收起。 */
+@Composable
+private fun ToysGroupScope.OverlayRepairRow(outdated: ModEntry?, bundled: String, enabled: Boolean, onRepair: () -> Unit) {
+    // 收起的过程中仍显示原来的版本。
+    var version by remember { mutableStateOf("") }
+    if (outdated != null) version = outdated.version
+    val group = this
+    MotionExpandable(outdated != null) {
+        group.ToysRow(
+            title = "悬浮窗需要重装",
+            key = "overlay",
+            subtitle = overlayUpgrade(version, bundled) + "。会先关闭游戏，设置都保留。",
+            icon = R.drawable.ic_settings_info,
+            trailing = { ToysPillButton("重装", onRepair, enabled = enabled && outdated != null) },
+        )
+    }
 }
 
 @Composable

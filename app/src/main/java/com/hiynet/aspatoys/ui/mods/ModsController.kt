@@ -1,5 +1,6 @@
 package com.hiynet.aspatoys.ui.mods
 
+import com.hiynet.aspatoys.data.loader.BuiltinOverlay
 import com.hiynet.aspatoys.data.updates.Updates
 import com.hiynet.aspatoys.installer.LoaderInstaller
 import kotlinx.coroutines.isActive
@@ -279,8 +280,23 @@ class ModsController(
         LoaderInstaller(context, gamePackage).injectGame(log)
     }
 
+    /** 随应用附带的悬浮窗版本；读出来之前是空的。 */
+    var bundledOverlayVersion by mutableStateOf("")
+        private set
+
+    /** 已装的悬浮窗比随应用附带的旧：升级应用不会动游戏目录，要重装一次才会换新。 */
+    val outdatedOverlay: ModEntry? get() = BuiltinOverlay.outdated(installed, bundledOverlayVersion)
+
+    /** 安装或更新游戏内悬浮窗，保留启停状态和悬浮窗设置。会先关闭游戏。 */
+    fun installOverlay(targetLabel: String) = runLoader("安装 / 更新悬浮窗 → $targetLabel") { log ->
+        LoaderInstaller(context, gamePackage).installOverlay(log)
+    }
+
     /** 进入页面时刷新加载器状态，只有清单失效时才重扫目录。 */
     fun onEnter() {
+        if (bundledOverlayVersion.isEmpty()) scope.launch {
+            bundledOverlayVersion = withContext(Dispatchers.IO) { runCatching { BuiltinOverlay(context).bundledVersion() }.getOrDefault("") }
+        }
         if (scannedVersion != repo.version) refresh()
         else if (!loaderBusy) refreshStatus()
     }
