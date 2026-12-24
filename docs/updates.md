@@ -58,6 +58,6 @@
 
 ## 镜像与发布
 
-和 Win 版共用四种镜像选择：GitHub 直连、gh-proxy.com（默认）、ghfast.top、自定义 HTTPS 前缀。设置供两个更新流程共用；镜像错误可以切换直连重试。下载仍会校验文件哈希，APK 还会校验证书。
+下载源在单独一页（设置，或加载器页的「更换」）：CNB 镜像（默认）、GitHub 直连、gh-proxy.com、hk.gh-proxy.com、edgeone.gh-proxy.com、ghfast.top、自定义 HTTPS 前缀。「测试连通性」用更新真正要下载的清单和加载器包测延迟和速度，每一项最多等 8 秒。设置供两个更新流程共用；镜像错误可以切换直连重试。下载仍会校验文件哈希，APK 还会校验证书。
 
 发布时把 `tools/write-update-manifest.py` 生成的 version.json 与签名后的 APK 一起上传，清单必须记录最终签名产物的哈希。CI 已接入生成与上传流程。手工发布也应上传该文件；缺失时客户端会尝试 Release API 兜底。

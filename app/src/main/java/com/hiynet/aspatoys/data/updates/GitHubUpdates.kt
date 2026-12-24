@@ -53,6 +53,8 @@ class GitHubUpdates(
             if (type == "cnb") return cnbUrlOrNull(url) ?: ("https://gh-proxy.com/" + url)
             val prefix = when (type) {
                 "direct" -> ""
+                "gh-proxy-hk" -> "https://hk.gh-proxy.com/"
+                "gh-proxy-edgeone" -> "https://edgeone.gh-proxy.com/"
                 "ghfast" -> "https://ghfast.top/"
                 "custom" -> custom.trim().let { raw -> if (raw.isBlank()) error("请输入 GitHub 镜像地址。") else if ("://" in raw) { require(raw.startsWith("https://")) { "镜像地址须为 HTTPS 前缀。" }; raw } else "https://$raw" }.trimEnd('/').let { it + "/" }
                 else -> "https://gh-proxy.com/"

@@ -118,6 +118,12 @@ class DownloadSourcesTest {
         DownloadSource.entries.forEach { assertEquals(it, DownloadSource.of(it.id)) }
     }
 
+    @Test fun `every mirror named after a host really uses that host`() {
+        val named = DownloadSource.entries.filter { '.' in it.label }
+        assertEquals(4, named.size)
+        for (source in named) assertEquals("https://${source.label}/" + GitHubUpdates.LOADER_PACKAGE, GitHubUpdates.mirrorUrl(GitHubUpdates.LOADER_PACKAGE, source.id, ""))
+    }
+
     private fun checker(limitMs: Long = 10_000, open: (String) -> HttpResource) =
         SourceChecker(CoroutineScope(main), SourceProbe("1") { url, _, _ -> requested += url; open(url) }, Dispatchers.IO, limitMs)
 

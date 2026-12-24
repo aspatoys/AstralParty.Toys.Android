@@ -24,6 +24,8 @@ enum class DownloadSource(val id: String, val label: String, val note: String? =
     CNB("cnb", "CNB 镜像", "国内访问快，推荐。"),
     DIRECT("direct", "GitHub 直连"),
     GH_PROXY("gh-proxy", "gh-proxy.com"),
+    GH_PROXY_HK("gh-proxy-hk", "hk.gh-proxy.com"),
+    GH_PROXY_EDGEONE("gh-proxy-edgeone", "edgeone.gh-proxy.com"),
     GHFAST("ghfast", "ghfast.top"),
     CUSTOM("custom", "自定义镜像");
 
