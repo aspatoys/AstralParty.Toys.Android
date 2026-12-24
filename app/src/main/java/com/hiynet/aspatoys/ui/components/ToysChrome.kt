@@ -155,3 +155,7 @@ fun ToysPillButton(
         Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
 }
+
+/** 二级页右上角的「刷新」。 */
+@Composable
+fun RefreshAction(busy: Boolean, onRefresh: () -> Unit) = ToysPillButton("刷新", onRefresh, enabled = !busy, tonal = false)

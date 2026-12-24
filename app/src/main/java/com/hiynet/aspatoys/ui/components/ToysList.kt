@@ -377,6 +377,15 @@ fun ToysGroupScope.ToysExpandableRow(
     }
 }
 
+/** 这一页（或其中一部分）现在用不了：说清原因，给一个能解决它的按钮。 */
+@Composable
+fun ToysGroupScope.BlockedRow(title: String, reason: String, action: String, onAction: () -> Unit, enabled: Boolean = true) =
+    ToysRow(title, subtitle = reason, titleMaxLines = 2, subtitleMaxLines = 5, trailing = { ToysPillButton(action, onAction, enabled = enabled) })
+
+@Composable
+fun BlockedGroup(title: String, reason: String, action: String, onAction: () -> Unit) =
+    ToysGroup { BlockedRow(title, reason, action, onAction) }
+
 @Composable
 private fun RowLayout(
     title: String,

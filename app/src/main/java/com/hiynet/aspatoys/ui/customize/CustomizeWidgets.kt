@@ -46,13 +46,8 @@ import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.components.Snackbars
-import com.hiynet.aspatoys.ui.components.ToysGroup
-import com.hiynet.aspatoys.ui.components.ToysGroupScope
-import com.hiynet.aspatoys.ui.components.ToysIconButton
 import com.hiynet.aspatoys.ui.components.ToysMenu
 import com.hiynet.aspatoys.ui.components.ToysMenuItem
-import com.hiynet.aspatoys.ui.components.ToysPillButton
-import com.hiynet.aspatoys.ui.components.ToysRow
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.ValidatedField
@@ -125,29 +120,6 @@ private fun ProgressPill(visible: Boolean, text: String, modifier: Modifier) {
         }
     }
 }
-
-/** 二级页右上角的「刷新」。 */
-@Composable
-internal fun RefreshAction(busy: Boolean, onRefresh: () -> Unit) = ToysPillButton("刷新", onRefresh, enabled = !busy, tonal = false)
-
-/** 右上角的「更多」菜单。 */
-@Composable
-internal fun MoreMenu(items: List<ToysMenuItem>, icon: Int = R.drawable.ic_more, label: String = "更多操作", modifier: Modifier = Modifier) {
-    var open by remember { mutableStateOf(false) }
-    Box(modifier) {
-        ToysIconButton(icon, label, { open = true })
-        ToysMenu(open = open, onDismiss = { open = false }, items = items, alignEnd = true)
-    }
-}
-
-/** 这一页（或其中一部分）现在用不了：说清原因，给一个能解决它的按钮。 */
-@Composable
-internal fun ToysGroupScope.BlockedRow(title: String, reason: String, action: String, onAction: () -> Unit, enabled: Boolean = true) =
-    ToysRow(title, subtitle = reason, titleMaxLines = 2, subtitleMaxLines = 5, trailing = { ToysPillButton(action, onAction, enabled = enabled) })
-
-@Composable
-internal fun BlockedGroup(title: String, reason: String, action: String, onAction: () -> Unit) =
-    ToysGroup { BlockedRow(title, reason, action, onAction) }
 
 @Composable
 fun CustomizePanel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {

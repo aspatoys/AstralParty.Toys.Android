@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +64,27 @@ fun Modifier.lazyRowsPanel(state: LazyListState, firstRow: Int, rowCount: Int): 
         val origin = -layout.viewportStartOffset
         val top = origin + first.offset - if (first.index == firstRow) inset else radius * 2
         val bottom = origin + last.offset + last.size + if (last.index == firstRow + rowCount - 1) inset else radius * 2
+        val side = 20.dp.toPx()
+        drawRoundRect(color, Offset(side, top), Size(size.width - side * 2, bottom - top), CornerRadius(radius))
+    }
+}
+
+/** [lazyRowsPanel] 的网格版：[keys] 是连成一块面板的那些条目，每个都占满一整行。左右边距由网格的 contentPadding 决定。 */
+@Composable
+fun Modifier.lazyGridPanel(state: LazyGridState, keys: List<Any>): Modifier {
+    val color = MaterialTheme.colorScheme.surfaceContainerLow
+    if (keys.isEmpty()) return this
+    val rows = remember(keys) { keys.toSet() }
+    return drawBehind {
+        val layout = state.layoutInfo
+        val visible = layout.visibleItemsInfo.filter { it.key in rows }
+        val first = visible.minByOrNull { it.offset.y } ?: return@drawBehind
+        val last = visible.maxBy { it.offset.y }
+        val radius = 20.dp.toPx()
+        val inset = 4.dp.toPx()
+        val origin = -layout.viewportStartOffset
+        val top = origin + first.offset.y - if (first.key == keys.first()) inset else radius * 2
+        val bottom = origin + last.offset.y + last.size.height + if (last.key == keys.last()) inset else radius * 2
         val side = 20.dp.toPx()
         drawRoundRect(color, Offset(side, top), Size(size.width - side * 2, bottom - top), CornerRadius(radius))
     }

@@ -45,9 +45,9 @@ class ContentPatcherController(
     private val localCardStore: CardPackageStore,
 ) {
     enum class EditorTab(val label: String) {
-        CARDS("卡面皮肤"),
-        AUDIO("音效皮肤"),
-        RULES("全部规则"),
+        CARDS("卡面"),
+        AUDIO("音效"),
+        RULES("规则"),
     }
 
     data class CatalogCard(val key: String, val name: String, val category: String)

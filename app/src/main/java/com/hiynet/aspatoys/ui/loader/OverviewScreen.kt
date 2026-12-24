@@ -19,15 +19,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -71,6 +66,7 @@ import com.hiynet.aspatoys.ui.components.Snackbars
 import com.hiynet.aspatoys.ui.components.ToysExpandableRow
 import com.hiynet.aspatoys.ui.components.ToysGroup
 import com.hiynet.aspatoys.ui.components.ToysGroupScope
+import com.hiynet.aspatoys.ui.components.ToysPage
 import com.hiynet.aspatoys.ui.components.ToysPillButton
 import com.hiynet.aspatoys.ui.components.ToysPrimaryButton
 import com.hiynet.aspatoys.ui.components.ToysRow
@@ -142,28 +138,21 @@ fun OverviewScreen(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(top = 12.dp, bottom = bottomInset + 16.dp),
-    ) {
+    ToysPage(bottomInset, modifier) {
         TargetGame(mods = mods, label = targetLabel, granted = status?.shizukuGranted == true, enabled = !busy, settings = settings)
-        Spacer(Modifier.height(16.dp))
-        Hero(
-            step = step,
-            enabled = !busy && step.kind != OverviewStep.Kind.CHECKING,
-            onAction = ::act,
-        )
-        MotionExpandable(step.canPlayAnyway) {
-            Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
-                TextButton(onClick = ::launch, enabled = !busy) { Text("直接启动游戏") }
+        Column {
+            Hero(
+                step = step,
+                enabled = !busy && step.kind != OverviewStep.Kind.CHECKING,
+                onAction = ::act,
+            )
+            MotionExpandable(step.canPlayAnyway) {
+                Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
+                    TextButton(onClick = ::launch, enabled = !busy) { Text("直接启动游戏") }
+                }
             }
+            status?.ownershipWarning?.let { MessageBanner(it, modifier = Modifier.padding(top = 16.dp)) }
         }
-        status?.ownershipWarning?.let { MessageBanner(it, modifier = Modifier.padding(top = 16.dp)) }
-
-        Spacer(Modifier.height(20.dp))
         ToysGroup {
             UpdatesRow(updateCount, enabled = !busy, onOpen = onOpenUpdates, onUpdateAll = onUpdateAll)
             val installed = updates.installedVersionFor(mods.loaderRootPath)

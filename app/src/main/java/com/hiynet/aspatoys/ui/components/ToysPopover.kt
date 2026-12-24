@@ -12,6 +12,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -46,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import com.hiynet.aspatoys.ui.theme.ToysShape
@@ -95,6 +97,16 @@ fun ToysMenu(
                 item.note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1) }
             }
         }
+    }
+}
+
+/** 右上角的「更多」菜单。 */
+@Composable
+fun MoreMenu(items: List<ToysMenuItem>, icon: Int = R.drawable.ic_more, label: String = "更多操作", modifier: Modifier = Modifier) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        ToysIconButton(icon, label, { open = true })
+        ToysMenu(open = open, onDismiss = { open = false }, items = items, alignEnd = true)
     }
 }
 

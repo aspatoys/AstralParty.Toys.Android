@@ -34,10 +34,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.ui.theme.ToysShape
+import com.hiynet.aspatoys.ui.theme.rowHighlight
 import com.hiynet.aspatoys.ui.theme.toysPressFeedback
 
 /** 页面里的搜索框：面板底色，没有描边，有字时行尾是清空。[onSearch] 在按下键盘上的搜索键时调用。 */
@@ -48,6 +50,9 @@ fun ToysSearchField(
     placeholder: String,
     modifier: Modifier = Modifier,
     onSearch: () -> Unit = {},
+    /** 放在面板里时换成浅灰底，不然和面板同色看不出边界。 */
+    onPanel: Boolean = false,
+    keyboardType: KeyboardType = KeyboardType.Text,
 ) {
     val focus = LocalFocusManager.current
     val scheme = MaterialTheme.colorScheme
@@ -59,7 +64,7 @@ fun ToysSearchField(
         placeholder = { Text(placeholder, maxLines = 1) },
         leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
         trailingIcon = if (value.isEmpty()) null else ({ ToysIconButton(R.drawable.ic_close, "清空搜索", { onValueChange("") }) }),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(
             onSearch = {
                 onSearch()
@@ -67,8 +72,8 @@ fun ToysSearchField(
             },
         ),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = scheme.surfaceContainerLow,
-            unfocusedContainerColor = scheme.surfaceContainerLow,
+            focusedContainerColor = if (onPanel) scheme.rowHighlight else scheme.surfaceContainerLow,
+            unfocusedContainerColor = if (onPanel) scheme.rowHighlight else scheme.surfaceContainerLow,
             unfocusedBorderColor = Color.Transparent,
         ),
         modifier = modifier.fillMaxWidth(),

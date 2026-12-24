@@ -10,7 +10,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
@@ -30,6 +29,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.contentpatcher.ContentPackSummary
+import com.hiynet.aspatoys.ui.components.BlockedRow
+import com.hiynet.aspatoys.ui.components.MoreMenu
 import com.hiynet.aspatoys.ui.components.ToysExpandableRow
 import com.hiynet.aspatoys.ui.components.ToysGroup
 import com.hiynet.aspatoys.ui.components.ToysGroupScope
@@ -160,7 +161,7 @@ fun CustomizeScreen(
                     manifest = manifest,
                     doc = document,
                     onExport = { export(shown.folder, manifest.name) },
-                    modifier = Modifier.padding(bottom = bottomInset),
+                    bottomInset = bottomInset,
                 )
             }
             is CustomizePage.Tab -> when (shown.tab) {

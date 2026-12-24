@@ -7,11 +7,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,6 +40,7 @@ import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.components.ToysExpandableRow
 import com.hiynet.aspatoys.ui.components.ToysGroup
 import com.hiynet.aspatoys.ui.components.ToysGroupScope
+import com.hiynet.aspatoys.ui.components.ToysPage
 import com.hiynet.aspatoys.ui.components.ToysPillButton
 import com.hiynet.aspatoys.ui.components.ToysRow
 import com.hiynet.aspatoys.ui.components.ToysSwitchRow
@@ -51,6 +49,7 @@ import com.hiynet.aspatoys.ui.components.rememberDiagnosticExport
 import com.hiynet.aspatoys.ui.mods.ModsController
 import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.theme.ToysMotion
+import kotlinx.coroutines.launch
 
 /** 需要先确认的操作。能直接撤回或没有代价的（注入、启用、重装悬浮窗）不弹确认。 */
 private enum class LoaderAction(val title: String, val confirm: String, val lines: List<String>) {
@@ -128,24 +127,17 @@ fun LoaderPage(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(top = 12.dp, bottom = bottomInset + 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
+    ToysPage(bottomInset, modifier) {
         ToysTopBar("加载器", onBack = onBack)
 
         if (status != null && !granted) {
-            ToysGroup {
+            ToysGroup(Modifier.fullWidth()) {
                 ToysRow("还没有授权", subtitle = "授权后才能管理加载器。", trailing = { ToysPillButton("去授权", onAuthorize) })
             }
         }
-        status?.ownershipWarning?.let { MessageBanner(it) }
+        status?.ownershipWarning?.let { MessageBanner(it, modifier = Modifier.fullWidth()) }
         if (status?.legacyBootstrapFound == true) {
-            MessageBanner("检测到旧版引导残留。如果悬浮窗或模组没生效，请点一次下面的「安装内置加载器」。")
+            MessageBanner("检测到旧版引导残留。如果悬浮窗或模组没生效，请点一次下面的「安装内置加载器」。", modifier = Modifier.fullWidth())
         }
 
         ToysGroup {
