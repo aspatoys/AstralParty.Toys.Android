@@ -30,10 +30,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.data.market.MarketListItem
 import com.hiynet.aspatoys.data.market.ResourceListItem
@@ -136,20 +138,23 @@ internal enum class RowAction(val label: String, val clickable: Boolean) {
     UPDATE("更新", true),
     INSTALLED("已安装", false),
     BUILT_IN("已内置", false),
-    UNSUPPORTED("仅 Windows", false),
+
+    /** 没装过、最新版只声明支持 Windows：能装，按钮左边另有一块标签。装上以后不再标。 */
+    WINDOWS_ONLY("可安装", true),
 }
 
 internal fun rowActionOf(item: MarketListItem): RowAction = when {
     item.builtIn -> RowAction.BUILT_IN
     item.updatable -> RowAction.UPDATE
     item.installed -> RowAction.INSTALLED
-    !item.supported -> RowAction.UNSUPPORTED
+    item.windowsOnly -> RowAction.WINDOWS_ONLY
     else -> RowAction.INSTALL
 }
 
 internal fun rowActionOf(item: ResourceListItem): RowAction = when {
     item.updatable -> RowAction.UPDATE
     item.installed -> RowAction.INSTALLED
+    item.windowsOnly -> RowAction.WINDOWS_ONLY
     else -> RowAction.INSTALL
 }
 
@@ -159,6 +164,7 @@ internal fun ModMarketRow(
     item: MarketListItem,
     onOpen: () -> Unit,
     onActive: (Boolean) -> Unit,
+    width: Dp,
     modifier: Modifier = Modifier,
 ) {
     val summary = item.summary
@@ -169,17 +175,14 @@ internal fun ModMarketRow(
         cardKey = "mod:${summary.id}",
         name = summary.name.ifBlank { summary.id },
         badge = null,
-        detail = when (action) {
-            RowAction.UPDATE -> "可更新到 ${marketVersion(summary.latestVersion)}"
-            RowAction.UNSUPPORTED -> "手机上装不了"
-            else -> summary.summary.ifBlank { summary.author }
-        },
+        detail = if (action == RowAction.UPDATE) "可更新到 ${marketVersion(summary.latestVersion)}" else summary.summary.ifBlank { summary.author },
         coverPath = controller.covers[summary.id],
         action = action,
         target = StickerTarget(StickerKind.MOD, summary.id),
         onAction = { controller.installMod(item) },
         onOpen = onOpen,
         onActive = onActive,
+        width = width,
         modifier = modifier,
     )
 }
@@ -190,6 +193,7 @@ internal fun ResourceMarketRow(
     item: ResourceListItem,
     onOpen: () -> Unit,
     onActive: (Boolean) -> Unit,
+    width: Dp,
     modifier: Modifier = Modifier,
 ) {
     val summary = item.summary
@@ -208,6 +212,7 @@ internal fun ResourceMarketRow(
         onAction = { controller.installResource(item) },
         onOpen = onOpen,
         onActive = onActive,
+        width = width,
         modifier = modifier,
     )
 }
@@ -227,8 +232,10 @@ private fun MarketRow(
     onAction: () -> Unit,
     onOpen: () -> Unit,
     onActive: (Boolean) -> Unit,
+    width: Dp,
     modifier: Modifier = Modifier,
 ) {
+    val tagPlace = if (action == RowAction.WINDOWS_ONLY) windowsTagPlace(width.value, LocalDensity.current.fontScale) else null
     val scheme = MaterialTheme.colorScheme
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
@@ -259,16 +266,21 @@ private fun MarketRow(
                     )
                     if (badge != null) Pill(badge)
                 }
-                RollingReel(detail, label = "market-row-detail") { text ->
-                    Text(
-                        text,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (action == RowAction.UPDATE) scheme.primary else scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RollingReel(detail, modifier = Modifier.weight(1f), label = "market-row-detail") { text ->
+                        Text(
+                            text,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (action == RowAction.UPDATE) scheme.primary else scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (tagPlace == TagPlace.DETAIL_LINE) WindowsOnlyTag()
                 }
+                if (tagPlace == TagPlace.OWN_LINE) WindowsOnlyTag(Modifier.padding(top = 4.dp).align(Alignment.End))
             }
+            if (tagPlace == TagPlace.BESIDE) WindowsOnlyTag()
             RowActionButton(
                 action = action,
                 name = name,
@@ -281,14 +293,44 @@ private fun MarketRow(
     }
 }
 
+/** 「仅 Windows」标签放在哪里：和按钮并排，窄了跟说明同一行，再窄就自己占一行。都在按钮左边。 */
+internal enum class TagPlace { BESIDE, DETAIL_LINE, OWN_LINE }
+
+/** [width] 是整行的宽度（dp）。字越大越早让位，名称始终至少留得下六七个字。 */
+internal fun windowsTagPlace(width: Float, fontScale: Float): TagPlace = when {
+    width / fontScale >= 400 -> TagPlace.BESIDE
+    width / fontScale >= 290 -> TagPlace.DETAIL_LINE
+    else -> TagPlace.OWN_LINE
+}
+
+/** 按钮左边的「仅 Windows」。只是说明，不能点。 */
 @Composable
-private fun RowActionButton(action: RowAction, name: String, progress: DownloadState?, busy: Boolean, onClick: () -> Unit) {
+internal fun WindowsOnlyTag(modifier: Modifier = Modifier) {
+    Text(
+        "仅 Windows",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        softWrap = false,
+        modifier = modifier.background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), ToysShape.Full).padding(horizontal = 6.dp, vertical = 2.dp),
+    )
+}
+
+@Composable
+internal fun RowActionButton(
+    action: RowAction,
+    name: String,
+    progress: DownloadState?,
+    busy: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val scheme = MaterialTheme.colorScheme
     val interactions = remember { MutableInteractionSource() }
     if (!action.clickable && progress == null) {
         // 不能点的状态只是一块标签，不做成按钮，读屏也不会让人去点。
         Box(
-            Modifier.defaultMinSize(minWidth = 64.dp, minHeight = 40.dp).background(scheme.rowHighlight, ToysShape.Small).padding(horizontal = 10.dp),
+            modifier.defaultMinSize(minWidth = 64.dp, minHeight = 40.dp).background(scheme.rowHighlight, ToysShape.Small).padding(horizontal = 10.dp),
             contentAlignment = Alignment.Center,
         ) { Text(action.label, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1) }
         return
@@ -305,7 +347,7 @@ private fun RowActionButton(action: RowAction, name: String, progress: DownloadS
         ),
         contentPadding = PaddingValues(horizontal = 12.dp),
         interactionSource = interactions,
-        modifier = Modifier
+        modifier = modifier
             .toysPressFeedback(interactions)
             .defaultMinSize(minWidth = 64.dp)
             .semantics { if (progress == null) contentDescription = "${action.label} $name" },

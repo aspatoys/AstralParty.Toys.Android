@@ -3,6 +3,9 @@ package com.hiynet.aspatoys.ui.market
 import com.hiynet.aspatoys.core.HttpCancelledException
 import com.hiynet.aspatoys.data.market.MarketListItem
 import com.hiynet.aspatoys.data.market.MarketModSummary
+import com.hiynet.aspatoys.data.market.ResourceListItem
+import com.hiynet.aspatoys.data.market.ResourceSummary
+import com.hiynet.aspatoys.data.mods.ModEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -72,9 +75,63 @@ class ModUpdateBatchTest {
         assertEquals(RowAction.UPDATE, rowActionOf(item("1.0.0")))
         assertEquals(RowAction.INSTALLED, rowActionOf(item("2.0.0")))
         assertEquals(RowAction.BUILT_IN, rowActionOf(item("1.0.0", builtIn = true)))
-        val windows = rowActionOf(item("", platforms = listOf("windows")))
-        assertEquals(RowAction.UNSUPPORTED, windows)
-        assertFalse(windows.clickable)
         assertEquals(RowAction.INSTALL, rowActionOf(item("", platforms = listOf("windows", "android"))))
+    }
+
+    @Test
+    fun windowsOnlyModsCanBeInstalled() {
+        val windows = rowActionOf(MarketListItem(MarketModSummary(id = "M", latestVersion = "1", platforms = listOf("windows")), "", true))
+        assertEquals("可安装", windows.label)
+        assertTrue(windows.clickable)
+        val resource = ResourceListItem(ResourceSummary(id = "R", latestVersion = "1", platforms = listOf("windows")))
+        assertEquals(RowAction.WINDOWS_ONLY, rowActionOf(resource))
+        assertEquals(RowAction.INSTALLED, rowActionOf(resource.copy(installedVersion = "1")))
+    }
+
+    @Test
+    fun aWindowsOnlyReleaseNeverReplacesAnAndroidOne() {
+        val windows = listOf("windows")
+        val both = listOf("windows", "android")
+        fun action(installed: List<String>, latest: List<String>, version: String = "1.0.0", builtIn: Boolean = false) =
+            rowActionOf(MarketListItem(MarketModSummary(id = "M", latestVersion = "2.0.0", platforms = latest), version, true, builtIn, installed))
+        // 装着的能在手机上用（或没声明）：新版只支持 Windows 时不当成更新。
+        assertEquals(RowAction.INSTALLED, action(installed = both, latest = windows))
+        assertEquals(RowAction.INSTALLED, action(installed = listOf("android"), latest = windows))
+        assertEquals(RowAction.INSTALLED, action(installed = emptyList(), latest = windows))
+        // 装着的本来就是仅 Windows：照常更新，换成支持安卓的更可以。
+        assertEquals(RowAction.UPDATE, action(installed = windows, latest = windows))
+        assertEquals(RowAction.UPDATE, action(installed = windows, latest = both))
+        assertEquals(RowAction.UPDATE, action(installed = both, latest = both))
+        assertEquals(RowAction.INSTALLED, action(installed = windows, latest = windows, version = "2.0.0"))
+        assertEquals(RowAction.BUILT_IN, action(installed = windows, latest = windows, builtIn = true))
+    }
+
+    @Test
+    fun updateAllFollowsTheSameRule() {
+        val windows = listOf("windows")
+        fun entry(name: String, platforms: List<String> = emptyList(), version: String = "1.0") =
+            ModEntry(name, "$name.dll", name, 1, 0, id = name, version = version, platforms = platforms)
+        val catalog = listOf("WinToWin" to windows, "AndroidToWin" to windows, "UnknownToWin" to windows, "WinToBoth" to listOf("windows", "android"),
+            "Plain" to emptyList(), "BuiltIn" to windows, "Deleting" to emptyList(), "Current" to windows)
+            .associate { (id, platforms) -> id.lowercase() to MarketModSummary(id = id, latestVersion = "2.0", platforms = platforms) }
+        val installed = listOf(entry("WinToWin", windows), entry("AndroidToWin", listOf("android")), entry("UnknownToWin"), entry("WinToBoth", windows),
+            entry("Plain"), entry("BuiltIn", windows), entry("Deleting"), entry("Current", windows, "2.0"), entry("NotInMarket", windows))
+        assertEquals(setOf("WinToWin", "WinToBoth", "Plain"), modUpdates(installed, setOf("Deleting"), catalog, setOf("builtin")).keys)
+    }
+
+    /** 目录是旧的、刚读到的最新版变成仅 Windows 时，安装前按同一条规则再拦一次；没装过的不拦。 */
+    @Test
+    fun theFreshlyReadVersionIsCheckedAgain() {
+        fun item(version: String, platforms: List<String>) = MarketListItem(MarketModSummary(id = "M", latestVersion = "2.0"), version, true, installedPlatforms = platforms)
+        assertFalse(item("1.0", emptyList()).accepts(listOf("windows")))
+        assertTrue(item("1.0", listOf("windows")).accepts(listOf("windows")))
+        assertTrue(item("", emptyList()).accepts(listOf("windows")))
+    }
+
+    @Test
+    fun theWindowsTagMovesOutOfTheWayBeforeTheNameIsSqueezed() {
+        assertEquals(TagPlace.BESIDE, windowsTagPlace(width = 700f, fontScale = 1f))
+        assertEquals(TagPlace.DETAIL_LINE, windowsTagPlace(width = 312f, fontScale = 1f))
+        assertEquals(TagPlace.OWN_LINE, windowsTagPlace(width = 312f, fontScale = 1.3f))
     }
 }

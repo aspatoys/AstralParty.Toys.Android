@@ -103,7 +103,6 @@ import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -259,6 +258,7 @@ fun MarketScreen(
         val resources = controller.mode == MarketController.Mode.RESOURCES
         val rowKeys = if (resources) resourceRows.map { "res:${it.summary.id}" } else modRows.map { "mod:${it.summary.id}" }
         val listState = rememberLazyListState()
+        val rowWidth = minOf(maxWidth, 980.dp) - 48.dp
         // 离底部还有几行时就去拿下一页；失败后停下，等用户点重试。
         LaunchedEffect(listState, controller) {
             snapshotFlow {
@@ -342,6 +342,7 @@ fun MarketScreen(
                                     controller.openResourceDetail(item.summary.id)
                                 },
                                 onActive = onActive,
+                                width = rowWidth,
                                 modifier = rowModifier,
                             )
                         } else {
@@ -354,6 +355,7 @@ fun MarketScreen(
                                     controller.openDetail(item.summary.id)
                                 },
                                 onActive = onActive,
+                                width = rowWidth,
                                 modifier = rowModifier,
                             )
                         }
@@ -643,16 +645,49 @@ private fun VersionRow(
     progress: DownloadState?,
     onDownload: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .toysInset(ToysShape.Medium)
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
+    val windowsOnly = ModPlatforms.windowsOnly(version.platforms)
+    VersionRowFrame(
+        version = version.version,
+        isLatest = isLatest,
+        isRequested = isRequested,
+        facts = buildString {
+            if (version.sizeBytes > 0) append(Formats.bytes(version.sizeBytes)).append(" · ")
+            append("SDK ").append(version.sdkVersion.ifBlank { "未声明" })
+            // 仅 Windows 写在按钮左边，这里不重复。
+            version.platformBadge?.takeIf { !windowsOnly }?.let { append(" · ").append(it) }
+            if (!version.hosted) append(" · 作者直链")
+            if (version.publishedAt.isNotBlank()) append(" · ").append(Formats.dateTime(version.publishedAt))
+        },
+        changelog = version.changelog,
+        windowsOnly = windowsOnly,
+        emphasize = emphasize,
+        downloading = downloading,
+        progress = progress,
+        onDownload = onDownload,
+    )
+}
+
+/**
+ * 一个版本：版本号、几项数据、更新说明，右边是安装按钮。模组和资源共用。
+ * 只支持 Windows 的版本，按钮左边多一块标签；窄屏或大字体下标签和按钮挪到下面一行，不去挤左边的文字。
+ */
+@Composable
+private fun VersionRowFrame(
+    version: String,
+    isLatest: Boolean,
+    isRequested: Boolean,
+    facts: String,
+    changelog: String,
+    windowsOnly: Boolean,
+    emphasize: Boolean,
+    downloading: Boolean,
+    progress: DownloadState?,
+    onDownload: () -> Unit,
+) {
+    val info: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("v${version.version}", style = MaterialTheme.typography.titleSmall)
+                Text("v$version", style = MaterialTheme.typography.titleSmall)
                 if (isRequested) {
                     Spacer(Modifier.width(6.dp))
                     Pill("链接指定", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
@@ -663,40 +698,48 @@ private fun VersionRow(
                 }
             }
             Spacer(Modifier.height(2.dp))
-            Text(
-                buildString {
-                    if (version.sizeBytes > 0) append(Formats.bytes(version.sizeBytes)).append(" · ")
-                    append("SDK ").append(version.sdkVersion.ifBlank { "未声明" })
-                    version.platformBadge?.let { append(" · ").append(it) }
-                    if (!version.hosted) append(" · 作者直链")
-                    if (version.publishedAt.isNotBlank()) append(" · ").append(Formats.dateTime(version.publishedAt))
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (version.changelog.isNotBlank()) {
+            Text(facts, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (changelog.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    version.changelog,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Text(changelog, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-        Spacer(Modifier.width(8.dp))
-        // 详情里只有主推版本（链接指定版本或最新版）是主按钮；其余退成线框，一屏不再并排一串实心按钮。
-        if (ModPlatforms.supportsAndroid(version.platforms)) {
-            EmphasisButton(primary = emphasize, onClick = onDownload, enabled = !downloading) {
-                DownloadButtonLabel(progress, if (emphasize) "下载并安装" else "安装此版本")
+    }
+    // 详情里只有主推版本（链接指定版本或最新版）是主按钮；其余退成线框，一屏不再并排一串实心按钮。
+    val button: @Composable () -> Unit = {
+        EmphasisButton(primary = emphasize, onClick = onDownload, enabled = !downloading) {
+            DownloadButtonLabel(progress, if (windowsOnly) RowAction.WINDOWS_ONLY.label else if (emphasize) "下载并安装" else "安装此版本")
+        }
+    }
+    val row = Modifier.fillMaxWidth().toysInset(ToysShape.Medium).padding(12.dp)
+    if (!windowsOnly) {
+        Row(row, verticalAlignment = Alignment.CenterVertically) {
+            info(Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
+            button()
+        }
+        return
+    }
+    BoxWithConstraints(row) {
+        val beside = maxWidth.value / LocalDensity.current.fontScale >= 420
+        if (beside) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                info(Modifier.weight(1f))
+                WindowsOnlyTag()
+                button()
             }
         } else {
-            Text(
-                "只支持 Windows\n手机上装不了",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.End,
-            )
+            Column {
+                info(Modifier.fillMaxWidth())
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    WindowsOnlyTag()
+                    button()
+                }
+            }
         }
     }
 }
@@ -983,43 +1026,24 @@ private fun ResourceVersionRow(
     progress: DownloadState?,
     onDownload: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth().toysInset(ToysShape.Medium).padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("v${version.version}", style = MaterialTheme.typography.titleSmall)
-                if (isRequested) {
-                    Spacer(Modifier.width(6.dp))
-                    Pill("链接指定", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
-                }
-                if (isLatest) {
-                    Spacer(Modifier.width(6.dp))
-                    Pill("最新", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
-                }
-            }
-            Spacer(Modifier.height(2.dp))
-            Text(
-                buildString {
-                    if (version.sizeBytes > 0) append(Formats.bytes(version.sizeBytes))
-                    if (version.fileCount > 0) append(" · ").append(version.fileCount).append(" 文件")
-                    version.platformBadge?.let { append(" · ").append(it) }
-                    if (version.publishedAt.isNotBlank()) append(" · ").append(Formats.dateTime(version.publishedAt))
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (version.changelog.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(version.changelog, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        Spacer(Modifier.width(8.dp))
-        EmphasisButton(primary = emphasize, onClick = onDownload, enabled = !downloading) {
-            DownloadButtonLabel(progress, if (emphasize) "下载并安装" else "安装此版本")
-        }
-    }
+    val windowsOnly = ModPlatforms.windowsOnly(version.platforms)
+    VersionRowFrame(
+        version = version.version,
+        isLatest = isLatest,
+        isRequested = isRequested,
+        facts = buildString {
+            if (version.sizeBytes > 0) append(Formats.bytes(version.sizeBytes))
+            if (version.fileCount > 0) append(" · ").append(version.fileCount).append(" 文件")
+            version.platformBadge?.takeIf { !windowsOnly }?.let { append(" · ").append(it) }
+            if (version.publishedAt.isNotBlank()) append(" · ").append(Formats.dateTime(version.publishedAt))
+        },
+        changelog = version.changelog,
+        windowsOnly = windowsOnly,
+        emphasize = emphasize,
+        downloading = downloading,
+        progress = progress,
+        onDownload = onDownload,
+    )
 }
 
 private fun isHttpUrl(url: String): Boolean =

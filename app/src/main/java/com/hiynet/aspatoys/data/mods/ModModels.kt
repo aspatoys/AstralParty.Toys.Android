@@ -50,6 +50,9 @@ object ModPlatforms {
     fun supportsAndroid(declared: List<String>): Boolean =
         normalize(declared).let { it.isEmpty() || ANDROID in it }
 
+    /** 只声明了 Windows。这样的模组安卓上也会加载，但功能不一定可用；只标出来，不拦安装。 */
+    fun windowsOnly(declared: List<String>): Boolean = !supportsAndroid(declared)
+
     /** 界面标注：只在单平台时给一个标签，双平台/未声明不给（免得每张卡都挂一句「都支持」）。 */
     fun badge(declared: List<String>): String? = when (normalize(declared)) {
         listOf(WINDOWS) -> "仅 Windows"

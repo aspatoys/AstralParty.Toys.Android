@@ -5,7 +5,6 @@ import com.hiynet.aspatoys.data.market.CheckIssue
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
-import com.hiynet.aspatoys.data.mods.ModPlatforms
 import com.hiynet.aspatoys.data.mods.ModEntry
 import android.os.Handler
 import android.os.Looper
@@ -267,7 +266,7 @@ class MarketController(
     val modTotal: Int get() = modFeed.total
     val resourceTotal: Int get() = resourceFeed.total
 
-    private var installedVersions by mutableStateOf<Map<String, Pair<String, Boolean>>>(emptyMap())
+    private var installedVersions by mutableStateOf<Map<String, ModEntry>>(emptyMap())
     private var installedResources by mutableStateOf<Map<String, String>>(emptyMap())
 
     /**
@@ -403,17 +402,8 @@ class MarketController(
     }
 
     /** 以本地目录名为键供已装列表定位，详情始终使用市场返回的原始 ID。 */
-    fun updatesFor(entries: List<ModEntry>, pending: Set<String>): Map<String, MarketListItem> = buildMap {
-        if (!consentGranted || catalog.isEmpty()) return@buildMap
-        for (entry in entries) {
-            if (entry.name in pending || entry.name.lowercase() in container.builtInModIds ||
-                !ModPlatforms.supportsAndroid(entry.platforms)) continue
-            val id = entry.id.trim().ifBlank { entry.name }.lowercase()
-            val summary = catalog[id] ?: continue
-            val item = MarketListItem(summary, entry.version, entry.enabled, id in container.builtInModIds)
-            if (item.updatable) put(entry.name, item)
-        }
-    }
+    fun updatesFor(entries: List<ModEntry>, pending: Set<String>): Map<String, MarketListItem> =
+        if (!consentGranted || catalog.isEmpty()) emptyMap() else modUpdates(entries, pending, catalog, container.builtInModIds)
 
     // ============================== 筛选 ==============================
 
@@ -855,9 +845,7 @@ class MarketController(
     fun updateMods(targets: List<MarketListItem>, onFinished: () -> Unit = {}) = installEach(targets, keepReport = false, onFinished)
 
     /** 从市场列表直接安装或更新一个模组。没成时留下检查报告，和在详情里安装一样。 */
-    fun installMod(item: MarketListItem) {
-        if (item.supported) installEach(listOf(item), keepReport = true) {}
-    }
+    fun installMod(item: MarketListItem) = installEach(listOf(item), keepReport = true) {}
 
     private fun installEach(targets: List<MarketListItem>, keepReport: Boolean, onFinished: () -> Unit) {
         if (targets.isEmpty() || download != null || !requireConsent()) return
@@ -921,7 +909,8 @@ class MarketController(
         operation.status("$label：正在读取版本信息…")
         val target = withContext(Dispatchers.IO) { client.detail(baseUrl, item.summary.id, settings.language(), handle) }
         val version = versionOf(target, null) ?: error("市场没有登记可下载的版本")
-        check(ModPlatforms.supportsAndroid(version.platforms)) { "最新版只支持 Windows，手机上用不了" }
+        // 列表里的平台可能是旧的，以刚读到的版本为准。
+        check(item.accepts(version.platforms)) { "最新版只支持 Windows，已保留现在的版本。想换可以进详情安装" }
         lastProgressBucket = -1
         // 按钮按列表里的 ID 认进度，所以这里沿用它。
         download = preparing(item.summary.id, target.name.ifBlank { target.id }, version.version)
@@ -1150,7 +1139,7 @@ class MarketController(
 
     // ============================== 已装状态 ==============================
 
-    private fun installedIndex(): Map<String, Pair<String, Boolean>> {
+    private fun installedIndex(): Map<String, ModEntry> {
         return try {
             // 走同一份加载器通道：市场看到的「已装」必须与模组页一致。
             container.loader.installedIndex()
@@ -1164,14 +1153,15 @@ class MarketController(
 
     private fun toListItem(
         summary: MarketModSummary,
-        installed: Map<String, Pair<String, Boolean>>,
+        installed: Map<String, ModEntry>,
     ): MarketListItem {
         val entry = installed[summary.id.lowercase()]
         return MarketListItem(
             summary = summary,
-            installedVersion = entry?.first ?: "",
-            enabled = entry?.second ?: true,
+            installedVersion = entry?.version ?: "",
+            enabled = entry?.enabled ?: true,
             builtIn = summary.id.lowercase() in container.builtInModIds,
+            installedPlatforms = entry?.platforms.orEmpty(),
         )
     }
 
@@ -1184,5 +1174,21 @@ class MarketController(
         const val SortDownloads = "downloads"
         const val SortUpdated = "updated"
         const val SortName = "name"
+    }
+}
+
+/** [entries] 里哪些有更新，「全部更新」也按这份来。[catalog] 和 [builtIn] 的键是小写 ID；换不换平台见 [MarketListItem.accepts]。 */
+internal fun modUpdates(
+    entries: List<ModEntry>,
+    pending: Set<String>,
+    catalog: Map<String, MarketModSummary>,
+    builtIn: Set<String>,
+): Map<String, MarketListItem> = buildMap {
+    for (entry in entries) {
+        if (entry.name in pending || entry.name.lowercase() in builtIn) continue
+        val id = entry.id.trim().ifBlank { entry.name }.lowercase()
+        val summary = catalog[id] ?: continue
+        val item = MarketListItem(summary, entry.version, entry.enabled, id in builtIn, entry.platforms)
+        if (item.updatable) put(entry.name, item)
     }
 }

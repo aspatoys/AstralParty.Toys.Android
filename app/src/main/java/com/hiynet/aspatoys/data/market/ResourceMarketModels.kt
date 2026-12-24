@@ -126,6 +126,9 @@ data class ResourceListItem(
     val installedVersion: String = "",
 ) {
     val installed: Boolean get() = installedVersion.isNotEmpty()
+
+    /** 最新版只声明支持 Windows：照样能装，界面上标出来。 */
+    val windowsOnly: Boolean get() = ModPlatforms.windowsOnly(summary.platforms)
     val updatable: Boolean
         get() = installed && summary.latestVersion.isNotEmpty() &&
             com.hiynet.aspatoys.data.mods.SdkVersions.compare(summary.latestVersion, installedVersion) > 0

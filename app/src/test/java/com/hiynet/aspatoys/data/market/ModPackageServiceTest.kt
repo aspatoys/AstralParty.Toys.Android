@@ -87,6 +87,18 @@ class ModPackageServiceTest {
     }
 
     @Test
+    fun `windows only package is noted but still installable`() {
+        val bytes = modZip("TestMod", "1.0.0", platforms = """["windows"]""")
+        servePackage(bytes)
+
+        val report = service.downloadAndCheck(baseUrl, detail("TestMod", "1.0.0"), version("1.0.0", sha256(bytes)))
+
+        assertTrue(report.success)
+        val note = report.issues.single { "只支持 Windows" in it.message }
+        assertEquals(CheckIssue.Level.INFO, note.level)
+    }
+
+    @Test
     fun `mod id mismatch fails the check`() {
         val bytes = modZip("OtherMod", "1.0.0")
         servePackage(bytes)
@@ -220,6 +232,7 @@ class ModPackageServiceTest {
         id: String,
         sidecarVersion: String,
         sdkVersion: String = "",
+        platforms: String = "[]",
     ): ByteArray {
         val buffer = java.io.ByteArrayOutputStream()
         ZipOutputStream(buffer).use { output ->
@@ -232,7 +245,7 @@ class ModPackageServiceTest {
             put(
                 "$id/$id.json",
                 """
-                {"id":"$id","name":"$id","version":"$sidecarVersion","sdkVersion":"$sdkVersion"}
+                {"id":"$id","name":"$id","version":"$sidecarVersion","sdkVersion":"$sdkVersion","platforms":$platforms}
                 """.trimIndent().toByteArray(),
             )
         }

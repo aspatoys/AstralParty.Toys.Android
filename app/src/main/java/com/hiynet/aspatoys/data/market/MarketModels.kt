@@ -120,15 +120,26 @@ data class MarketListItem(
     val installedVersion: String,
     val enabled: Boolean,
     val builtIn: Boolean = false,
+    /** 已装的那个版本声明的平台；空 = 没声明（按双平台处理）。 */
+    val installedPlatforms: List<String> = emptyList(),
 ) {
     val installed: Boolean get() = installedVersion.isNotEmpty()
 
-    /** 最新版声明只支持 Windows 时，手机上不给安装。 */
-    val supported: Boolean get() = ModPlatforms.supportsAndroid(summary.platforms)
+    /** 最新版只声明支持 Windows：照样能装，界面上标出来。 */
+    val windowsOnly: Boolean get() = ModPlatforms.windowsOnly(summary.platforms)
 
-    /** 市场登记的最新版本比已装的新 → 可更新。 */
+    /**
+     * 声明了 [platforms] 的版本能不能直接装上去。
+     *
+     * 已装的支持安卓（或没声明）时，不拿仅 Windows 的版本自动替换它，免得把能用的换成不能用的；
+     * 用户仍可以进详情自己选。已装的本来就是仅 Windows，或者还没装过，都可以。
+     */
+    fun accepts(platforms: List<String>): Boolean =
+        !installed || !ModPlatforms.windowsOnly(platforms) || ModPlatforms.windowsOnly(installedPlatforms)
+
+    /** 市场登记的最新版本比已装的新，并且 [accepts] 它 → 可更新。 */
     val updatable: Boolean
-        get() = !builtIn && installed && supported &&
+        get() = !builtIn && installed && accepts(summary.platforms) &&
             newerMarketVersion(summary.latestVersion, installedVersion)
 }
 

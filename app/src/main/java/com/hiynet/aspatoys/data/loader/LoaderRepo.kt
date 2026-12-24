@@ -98,13 +98,12 @@ class LoaderRepo(
     /** 取最近一次扫描结果；没有就扫一次。市场页用它标「已安装」。 */
     fun snapshot(): LoaderSnapshot = cached ?: scan()
 
-    /** 模组 ID / 文件夹名 → (版本, 是否启用)。 */
-    fun installedIndex(): Map<String, Pair<String, Boolean>> {
-        val map = mutableMapOf<String, Pair<String, Boolean>>()
+    /** 小写的模组 ID / 文件夹名 → 已装的那一份。 */
+    fun installedIndex(): Map<String, ModEntry> {
+        val map = mutableMapOf<String, ModEntry>()
         for (entry in snapshot().entries) {
-            val value = entry.version to entry.enabled
-            if (entry.id.isNotEmpty()) map[entry.id.lowercase()] = value
-            map[entry.name.lowercase()] = value
+            if (entry.id.isNotEmpty()) map[entry.id.lowercase()] = entry
+            map[entry.name.lowercase()] = entry
         }
         return map
     }
