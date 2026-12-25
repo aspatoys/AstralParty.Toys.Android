@@ -163,11 +163,15 @@ internal class Appearance private constructor(private val app: Context) {
         }
         try {
             val base = sharp?.takeIf { request.sameCrop(it.first) }?.second ?: crop(request) ?: return
-            val bitmap = withContext(Dispatchers.Default) { BackgroundPixels.blur(base, request.sigma * base.width / request.width) }
+            val frost = FrostBlur * density / request.width
+            val (bitmap, frosted) = withContext(Dispatchers.Default) {
+                val bitmap = BackgroundPixels.blur(base, request.sigma * base.width / request.width)
+                bitmap to BackgroundPixels.blur(bitmap, frost * bitmap.width)
+            }
             sharp = (request to base).takeIf { request.editing }
             if (request.image != image) return
             rendered = request
-            shown = Shown(request.image, bitmap.asImageBitmap())
+            shown = Shown(request.image, bitmap.asImageBitmap(), frosted.asImageBitmap())
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -206,10 +210,13 @@ internal class Appearance private constructor(private val app: Context) {
     /** 裁剪页用的整张图。 */
     suspend fun wholeImage(): ImageBitmap? = runCatching { images.load(image, CropImageSide)?.asImageBitmap() }.getOrNull()
 
-    class Shown(val image: String, val bitmap: ImageBitmap)
+    /** [frosted] 是 [bitmap] 再虚化一遍的小图，给盖在页面上面的面板当毛玻璃。 */
+    class Shown(val image: String, val bitmap: ImageBitmap, val frosted: ImageBitmap)
 
     companion object {
         private const val BlurPerStep = 0.24f
+        /** 毛玻璃在背景自己的虚化之外再加多少 dp，和 Win 版弹层一致。 */
+        private const val FrostBlur = 22f
         private const val ToneCell = 24f
         private const val CropImageSide = 1600
 

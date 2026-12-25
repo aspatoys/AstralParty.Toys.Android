@@ -28,11 +28,15 @@ import com.hiynet.aspatoys.data.settings.BackgroundTone
 internal class Glass(val solid: ColorScheme, val scheme: ColorScheme, val veil: Color, val opacity: Float) {
     /** 底栏和侧栏：下面有内容滚过去，至少盖住 [NavigationOpacity]。 */
     fun navigation(base: Color): Color = base.copy(alpha = maxOf(opacity, NavigationOpacity))
+
+    /** 盖在页面上面的整块面板，铺在毛玻璃上（[toysBackdrop]）。透明度调得很高时也留一定厚度，才看得出是上面一层。 */
+    val sheet: Color get() = solid.surfaceContainerLow.copy(alpha = maxOf(opacity, SheetOpacity))
 }
 
 internal val LocalGlass = staticCompositionLocalOf<Glass?> { null }
 
 private const val NavigationOpacity = 0.78f
+private const val SheetOpacity = 0.72f
 
 /** 页面底色蒙层相对面板的厚度，和 Win 版一致。 */
 private const val VeilShare = 0.55f

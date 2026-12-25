@@ -10,11 +10,15 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -24,6 +28,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -142,6 +147,7 @@ import com.hiynet.aspatoys.ui.theme.onPage
 import com.hiynet.aspatoys.ui.theme.rowHighlight
 import com.hiynet.aspatoys.ui.theme.toysBackdrop
 import com.hiynet.aspatoys.ui.theme.toysPanel
+import com.hiynet.aspatoys.ui.theme.windowScrim
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -731,18 +737,24 @@ private fun DetailLayer(
     content: @Composable () -> Unit,
 ) {
     val reducedMotion = rememberReducedMotion()
-    val scheme = MaterialTheme.colorScheme
     BackHandler(enabled = visible, onBack = onDismiss)
 
     AnimatedVisibility(
         visible = visible,
-        enter = if (reducedMotion) fadeIn(snap()) else fadeIn(tween(ToysMotion.Enter)),
-        exit = if (reducedMotion) fadeOut(snap()) else fadeOut(tween(ToysMotion.Exit)),
+        enter = EnterTransition.None,
+        exit = ExitTransition.None,
     ) {
+        // 等这个动画走完才会移除。
+        val dim by transition.animateFloat(
+            transitionSpec = {
+                if (reducedMotion) snap() else tween(if (targetState == EnterExitState.Visible) ToysMotion.Enter else ToysMotion.Exit)
+            },
+            label = "detail-scrim",
+        ) { if (it == EnterExitState.Visible) 1f else 0f }
         Box(
             Modifier
                 .fillMaxSize()
-                .background(scheme.scrim.copy(alpha = 0.32f))
+                .windowScrim { dim }
                 .clickable(interactionSource = null, indication = null, onClickLabel = "关闭详情", onClick = onDismiss),
         )
     }
@@ -750,14 +762,13 @@ private fun DetailLayer(
     val enter = when {
         reducedMotion -> fadeIn(snap())
         wide -> scaleIn(MotionSprings.Morph.spec(), initialScale = 0.94f) + fadeIn(tween(ToysMotion.Enter))
-        else -> slideInVertically(spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow)) { it } +
-            fadeIn(tween(ToysMotion.Enter))
+        // 面板从屏幕外面滑进来，不用淡入；半透明的几帧会露出列表的字。
+        else -> slideInVertically(spring(dampingRatio = 1f, stiffness = Spring.StiffnessMediumLow)) { it }
     }
     val exit = when {
         reducedMotion -> fadeOut(snap())
         wide -> scaleOut(tween(ToysMotion.Exit), targetScale = 0.96f) + fadeOut(tween(ToysMotion.Exit))
-        else -> slideOutVertically(spring(dampingRatio = 1f, stiffness = Spring.StiffnessMedium)) { it } +
-            fadeOut(tween(ToysMotion.Exit))
+        else -> slideOutVertically(spring(dampingRatio = 1f, stiffness = Spring.StiffnessMedium)) { it }
     }
     AnimatedVisibility(visible = visible, enter = enter, exit = exit) {
         CompositionLocalProvider(LocalDetailVisibility provides this) {
@@ -781,6 +792,7 @@ private fun DetailLayer(
                             .fillMaxHeight(0.9f),
                         shape = ToysShape.Large,
                         color = if (LocalGlass.current != null) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = detailBorder(),
                     ) {
                         Column(detailBackdrop()) {
                             Row(
@@ -802,10 +814,13 @@ private fun DetailLayer(
     }
 }
 
-/** 详情盖在列表上面，不能透出列表的字。有背景图时直接画背景再铺一层面板色，看起来和页面里的面板一样透。 */
+/** 详情盖在列表上面，不能透出列表的字，也要和后面的页面分得开。有背景图时画成毛玻璃，边上再加一道细线。 */
 @Composable
-private fun detailBackdrop(): Modifier =
-    if (LocalGlass.current == null) Modifier else Modifier.toysBackdrop(MaterialTheme.colorScheme.surfaceContainerLow)
+private fun detailBackdrop(): Modifier = LocalGlass.current?.let { Modifier.toysBackdrop(it.sheet) { 1f } } ?: Modifier
+
+@Composable
+private fun detailBorder(): BorderStroke? =
+    if (LocalGlass.current == null) null else BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f))
 
 /** 竖屏详情面板：外观照 ModalBottomSheet（顶部大圆角 + 把手），把手可以往下拖关闭。 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -869,6 +884,7 @@ private fun DetailSheetSurface(
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         color = if (LocalGlass.current != null) Color.Transparent else BottomSheetDefaults.ContainerColor,
         tonalElevation = 1.dp,
+        border = detailBorder(),
     ) {
         Column(modifier = detailBackdrop().then(if (reducedMotion) Modifier else Modifier.animateContentSize())) {
             Box(

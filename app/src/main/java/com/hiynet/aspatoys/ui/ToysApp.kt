@@ -1,6 +1,7 @@
 package com.hiynet.aspatoys.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -561,8 +562,9 @@ private fun WorkspaceApp(
  */
 @Composable
 private fun DockFade(modal: Boolean, modifier: Modifier) {
-    val scheme = MaterialTheme.colorScheme
-    if (LocalGlass.current == null) {
+    val glass = LocalGlass.current
+    if (glass == null) {
+        val scheme = MaterialTheme.colorScheme
         val fade by animateColorAsState(
             if (modal) scheme.surfaceContainerLow else scheme.background,
             motionSpec(MotionSprings.Smooth),
@@ -571,11 +573,7 @@ private fun DockFade(modal: Boolean, modifier: Modifier) {
         Box(modifier.background(Brush.verticalGradient(0f to fade.copy(alpha = 0f), 0.7f to fade.copy(alpha = 0.9f), 1f to fade)))
         return
     }
-    val tint by animateColorAsState(
-        if (modal) scheme.surfaceContainerLow else scheme.surfaceContainerLow.copy(alpha = 0f),
-        motionSpec(MotionSprings.Smooth),
-        label = "dock-fade-tint",
-    )
+    val sheet by animateFloatAsState(if (modal) 1f else 0f, motionSpec(MotionSprings.Smooth), label = "dock-fade-sheet")
     // 只有这一窄条单独成层，内容是静止的，滚动时不会重画。
     Box(
         modifier
@@ -584,10 +582,10 @@ private fun DockFade(modal: Boolean, modifier: Modifier) {
                 drawContent()
                 drawRect(Brush.verticalGradient(0f to Color.Transparent, 0.7f to Color.Black.copy(alpha = 0.9f), 1f to Color.Black), blendMode = BlendMode.DstIn)
             },
-    ) { Box(Modifier.fillMaxSize().toysBackdrop(tint)) }
+    ) { Box(Modifier.fillMaxSize().toysBackdrop(glass.sheet.let { it.copy(alpha = it.alpha * sheet) }) { sheet }) }
 }
 
-// 详情层与列表共用一棵布局树，导航区也应属于模态遮罩。
+// 详情层与列表共用一棵布局树，导航区也应属于模态遮罩。变暗由详情层的 [windowScrim] 一起画，这里只管点击和焦点。
 @Composable
 private fun MarketNavigation(modal: Boolean, dismiss: () -> Unit, content: @Composable () -> Unit) {
     Box {
@@ -597,7 +595,6 @@ private fun MarketNavigation(modal: Boolean, dismiss: () -> Unit, content: @Comp
         if (modal) {
             Box(
                 Modifier.matchParentSize()
-                    .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f))
                     .clickable(interactionSource = null, indication = null, onClickLabel = "关闭详情", onClick = dismiss),
             )
         }

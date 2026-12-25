@@ -81,6 +81,13 @@ class GlassContrastTest {
     }
 
     @Test
+    fun `a sheet over the page stays readable`() {
+        check(4.5f, "弹出面板的正文") { it.scheme.onSurface to it.on(it.glass.sheet, it.page) }
+        check(4.5f, "弹出面板的说明") { it.scheme.onSurfaceVariant to it.on(it.glass.sheet, it.page) }
+        check(3f, "弹出面板的链接") { it.scheme.primary to it.on(it.glass.sheet, it.page) }
+    }
+
+    @Test
     fun `navigation bar stays readable whatever scrolls under it`() {
         for (under in listOf(Color.White, Color.Black)) check(4.5f, "底栏文字") { case ->
             case.scheme.onSurfaceVariant to case.glass.navigation(case.glass.solid.dock).compositeOver(under)
