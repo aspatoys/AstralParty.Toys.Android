@@ -86,6 +86,7 @@ import com.hiynet.aspatoys.ui.motion.shake
 import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.rowHighlight
 import com.hiynet.aspatoys.ui.theme.toysPanel
+import kotlin.math.roundToInt
 
 /** 连上之后的数据页：上面是自己的档案，下面按分类看角色、好友、战绩，或者查别的玩家。 */
 @Composable
@@ -341,6 +342,9 @@ private fun RoleCard(role: AccountRoleEntry, catalog: AccountGameCatalog, langua
         HeroAvatarBox(heroId = role.heroId, catalog = catalog, size = 48.dp)
         Text(catalog.heroName(role.heroId, language), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text("${role.fightCount} 场", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        role.winRatePercent?.let {
+            Text("胜率 ${it.roundToInt()}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+        }
     }
 }
 

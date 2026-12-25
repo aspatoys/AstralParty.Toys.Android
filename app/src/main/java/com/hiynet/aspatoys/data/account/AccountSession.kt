@@ -362,6 +362,7 @@ class AccountSession(
             val achieveIds = mutableListOf<Int>()
             val winMaps = mutableMapOf<Int, Int>()
             val roles = mutableListOf<AccountRoleEntry>()
+            val heroStats = HeroStats()
 
             while (r.hasNext()) {
                 val tag = r.nextTag() ?: break
@@ -389,6 +390,7 @@ class AccountSession(
                             if (fixed.heroId > 0) roles += fixed
                         }
                     }
+                    f == 21 && w == ProtoReader.WIRE_LENGTH -> parseHeroStats(r.readSlice(), heroStats)
                     f == 25 && w == ProtoReader.WIRE_32BIT -> level = r.readFixed32()
                     f == 26 && w == ProtoReader.WIRE_32BIT -> exp = r.readFixed32()
                     f == 28 && w == ProtoReader.WIRE_VARINT -> createTime = r.readSInt64()
@@ -453,9 +455,82 @@ class AccountSession(
                 praiseNum = praiseNum,
                 achieveIds = achieveIds,
                 winMaps = winMaps,
-                roles = roles,
+                roles = roles.map(heroStats::fill),
             )
         }
+
+        /** 按角色累计的完成场次和胜场，来自任务条件 17、18。 */
+        private class HeroStats {
+            val done = mutableMapOf<Int, Int>()
+            val won = mutableMapOf<Int, Int>()
+
+            /** 有统计、打过却没有胜场记录的角色就是 0 胜；整份统计都没有时不猜。 */
+            fun fill(role: AccountRoleEntry): AccountRoleEntry {
+                if (done.isEmpty() && won.isEmpty()) return role
+                val finished = done[role.heroId]
+                val played = (finished ?: 0) > 0 || role.fightCount > 0
+                return role.copy(doneCount = finished, winCount = won[role.heroId] ?: 0.takeIf { played })
+            }
+        }
+
+        /** `Player.Task.Condition1`：条件编号 → 一组「次数、角色编号」。只取完成场次和胜场两种。 */
+        private fun parseHeroStats(task: ProtoReader, stats: HeroStats) {
+            while (task.hasNext()) {
+                val tag = task.nextTag() ?: break
+                val wire = ProtoReader.wireType(tag)
+                if (ProtoReader.fieldNumber(tag) != 11 || wire != ProtoReader.WIRE_LENGTH) {
+                    task.skip(wire)
+                    continue
+                }
+                val entry = task.readSlice()
+                var condition = 0
+                val counts = mutableListOf<Pair<Int, Int>>()
+                while (entry.hasNext()) {
+                    val et = entry.nextTag() ?: break
+                    val ew = ProtoReader.wireType(et)
+                    when {
+                        ProtoReader.fieldNumber(et) == 1 && ew == ProtoReader.WIRE_32BIT -> condition = entry.readFixed32()
+                        ProtoReader.fieldNumber(et) == 2 && ew == ProtoReader.WIRE_LENGTH -> {
+                            val data = entry.readSlice()
+                            while (data.hasNext()) {
+                                val dt = data.nextTag() ?: break
+                                val dw = ProtoReader.wireType(dt)
+                                when {
+                                    ProtoReader.fieldNumber(dt) == 1 && dw == ProtoReader.WIRE_32BIT -> data.readFixed32().let { if (condition == 0) condition = it }
+                                    ProtoReader.fieldNumber(dt) == 2 && dw == ProtoReader.WIRE_LENGTH -> counts += parseHeroCount(data.readSlice())
+                                    else -> data.skip(dw)
+                                }
+                            }
+                        }
+                        else -> entry.skip(ew)
+                    }
+                }
+                val target = when (condition) {
+                    ConditionHeroDone -> stats.done
+                    ConditionHeroWon -> stats.won
+                    else -> continue
+                }
+                for ((hero, count) in counts) if (hero > 0 && count >= 0) target[hero] = count
+            }
+        }
+
+        private fun parseHeroCount(r: ProtoReader): Pair<Int, Int> {
+            var count = 0
+            var hero = 0
+            while (r.hasNext()) {
+                val tag = r.nextTag() ?: break
+                val wire = ProtoReader.wireType(tag)
+                when {
+                    ProtoReader.fieldNumber(tag) == 1 && wire == ProtoReader.WIRE_32BIT -> count = r.readFixed32()
+                    ProtoReader.fieldNumber(tag) == 2 && wire == ProtoReader.WIRE_32BIT -> hero = r.readFixed32()
+                    else -> r.skip(wire)
+                }
+            }
+            return hero to count
+        }
+
+        private const val ConditionHeroDone = 17
+        private const val ConditionHeroWon = 18
 
         private fun parseRoleCard(r: ProtoReader, fallbackHeroId: Int): AccountRoleEntry {
             var defId = fallbackHeroId

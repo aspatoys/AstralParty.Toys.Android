@@ -92,7 +92,21 @@ data class AccountRoleEntry(
     val fightCount: Int,
     val breakthrough: Boolean,
     val collected: Boolean,
-)
+    /** 任务统计里的胜场和打完的场次；服务器没给时为 null。 */
+    val winCount: Int? = null,
+    val doneCount: Int? = null,
+) {
+    /**
+     * 胜率，百分数；算不出来时为 null。口径和 Win 版一致：优先用打完的场次做分母，
+     * 没有就用参战数；胜场比分母多时按分母算。
+     */
+    val winRatePercent: Double?
+        get() {
+            val base = doneCount?.takeIf { it > 0 } ?: fightCount
+            val wins = winCount ?: return null
+            return if (base > 0) wins.coerceIn(0, base) * 100.0 / base else null
+        }
+}
 
 enum class FriendPresence(val label: String) {
     ONLINE("在线"),

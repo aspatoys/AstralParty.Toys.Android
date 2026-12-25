@@ -153,6 +153,38 @@ class AccountProtocolTest {
         assertTrue(parsed.player.roles[0].breakthrough)
     }
 
+    /** 任务条件 17 是各角色打完的场次，18 是胜场；字段号取自游戏的 `party.model.TaskInfo`。 */
+    @Test
+    fun characterWinsComeFromTheTaskCounters() {
+        fun card(hero: Int, fights: Int) = ProtoWriter().apply {
+            writeFixed32Field(1, hero)
+            writeBytesField(2, ProtoWriter().apply { writeFixed32Field(1, hero); writeFixed32Field(6, fights) }.toByteArray())
+        }.toByteArray()
+        fun condition(type: Int, vararg counts: Pair<Int, Int>, keyed: Boolean = true) = ProtoWriter().apply {
+            if (keyed) writeFixed32Field(1, type)
+            writeBytesField(2, ProtoWriter().apply {
+                writeFixed32Field(1, type)
+                counts.forEach { (hero, count) ->
+                    writeBytesField(2, ProtoWriter().apply { writeFixed32Field(1, count); writeFixed32Field(2, hero) }.toByteArray())
+                }
+            }.toByteArray())
+        }.toByteArray()
+        fun roles(vararg conditions: ByteArray): Map<Int, AccountRoleEntry> {
+            val player = ProtoWriter().apply {
+                writeBytesField(19, card(101, 42)); writeBytesField(19, card(102, 10)); writeBytesField(19, card(103, 0))
+                writeBytesField(21, ProtoWriter().apply { writeFixed32Field(3, 1); conditions.forEach { writeBytesField(11, it) } }.toByteArray())
+            }.toByteArray()
+            return AccountSession.parsePlayer(ProtoReader(player)).roles.associateBy { it.heroId }
+        }
+        val stats = roles(condition(17, 101 to 40, 102 to 8), condition(18, 101 to 10, keyed = false), condition(99, 101 to 7))
+        assertEquals(25.0, stats.getValue(101).winRatePercent!!, 1e-9)
+        // 打过但没有胜场记录就是 0 胜；没用过的角色不写胜率。
+        assertEquals(0.0, stats.getValue(102).winRatePercent!!, 1e-9)
+        assertEquals(null, stats.getValue(103).winRatePercent)
+        // 服务器完全没给这份统计时不猜。
+        assertEquals(null, roles().getValue(101).winRatePercent)
+    }
+
     @Test
     fun extractMapIdFromReplay1003Frame() {
         val room = ProtoWriter().apply {
