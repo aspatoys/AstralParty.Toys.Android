@@ -56,14 +56,22 @@ fun Modifier.lazyRowsPanel(state: LazyListState, firstRow: Int, rowCount: Int, a
     if (rowCount == 0) return this
     return drawBehind {
         val layout = state.layoutInfo
-        val visible = layout.visibleItemsInfo.filter { it.index in firstRow until firstRow + rowCount }
-        val first = visible.firstOrNull() ?: return@drawBehind
-        val last = visible.last()
+        val endExclusive = firstRow + rowCount
+        var first: androidx.compose.foundation.lazy.LazyListItemInfo? = null
+        var last: androidx.compose.foundation.lazy.LazyListItemInfo? = null
+        for (item in layout.visibleItemsInfo) {
+            if (item.index in firstRow until endExclusive) {
+                if (first == null) first = item
+                last = item
+            }
+        }
+        val firstItem = first ?: return@drawBehind
+        val lastItem = last ?: return@drawBehind
         val radius = 20.dp.toPx()
         val inset = 4.dp.toPx()
         val origin = -layout.viewportStartOffset
-        val top = origin + first.offset - if (first.index == firstRow) inset else radius * 2
-        val bottom = origin + last.offset + last.size + if (last.index == firstRow + rowCount - 1) inset else radius * 2
+        val top = origin + firstItem.offset - if (firstItem.index == firstRow) inset else radius * 2
+        val bottom = origin + lastItem.offset + lastItem.size + if (lastItem.index == endExclusive - 1) inset else radius * 2
         val side = 20.dp.toPx()
         drawRoundRect(color, Offset(side, top), Size(size.width - side * 2, bottom - top), CornerRadius(radius), alpha = alpha())
     }
@@ -77,14 +85,21 @@ fun Modifier.lazyGridPanel(state: LazyGridState, keys: List<Any>): Modifier {
     val rows = remember(keys) { keys.toSet() }
     return drawBehind {
         val layout = state.layoutInfo
-        val visible = layout.visibleItemsInfo.filter { it.key in rows }
-        val first = visible.minByOrNull { it.offset.y } ?: return@drawBehind
-        val last = visible.maxBy { it.offset.y }
+        var first: androidx.compose.foundation.lazy.grid.LazyGridItemInfo? = null
+        var last: androidx.compose.foundation.lazy.grid.LazyGridItemInfo? = null
+        for (item in layout.visibleItemsInfo) {
+            if (item.key in rows) {
+                if (first == null || item.offset.y < first.offset.y) first = item
+                if (last == null || item.offset.y > last.offset.y) last = item
+            }
+        }
+        val firstItem = first ?: return@drawBehind
+        val lastItem = last ?: return@drawBehind
         val radius = 20.dp.toPx()
         val inset = 4.dp.toPx()
         val origin = -layout.viewportStartOffset
-        val top = origin + first.offset.y - if (first.key == keys.first()) inset else radius * 2
-        val bottom = origin + last.offset.y + last.size.height + if (last.key == keys.last()) inset else radius * 2
+        val top = origin + firstItem.offset.y - if (firstItem.key == keys.first()) inset else radius * 2
+        val bottom = origin + lastItem.offset.y + lastItem.size.height + if (lastItem.key == keys.last()) inset else radius * 2
         val side = 20.dp.toPx()
         drawRoundRect(color, Offset(side, top), Size(size.width - side * 2, bottom - top), CornerRadius(radius))
     }

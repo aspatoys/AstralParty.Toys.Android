@@ -10,10 +10,6 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.BoundsTransform
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -62,6 +58,7 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -87,6 +84,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -98,24 +96,32 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.core.AspatoysProtocol
 import com.hiynet.aspatoys.data.market.MarketClient
 import com.hiynet.aspatoys.data.market.MarketListItem
@@ -149,6 +155,7 @@ import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.RollingNumber
 import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.motion.SlidingHighlightBox
+import com.hiynet.aspatoys.ui.motion.rotateOnExpand
 import com.hiynet.aspatoys.ui.motion.shake
 import com.hiynet.aspatoys.ui.motion.shimmerSweep
 import com.hiynet.aspatoys.ui.theme.ToysMotion
@@ -176,7 +183,7 @@ import kotlinx.coroutines.withContext
  *
  * @param bottomInset 底栏或键盘占掉的高度，列表从它们下面滚过去。
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MarketScreen(
     controller: MarketController,
@@ -200,8 +207,8 @@ fun MarketScreen(
     var pendingModHeader by remember { mutableStateOf<CardHeader?>(null) }
     var pendingResHeader by remember { mutableStateOf<CardHeader?>(null) }
 
-    // 安装成功 → 封面飞进底部导航（demo-15）。
-    val coverAnchors = remember { mutableMapOf<String, Rect>() }
+    // 安装成功 → 封面飞进底部导航（demo-15）。只存 LayoutCoordinates 引用，真正起飞时再算 boundsInRoot，避免滚动每帧算坐标。
+    val coverAnchors = remember { mutableMapOf<String, LayoutCoordinates>() }
     val dockFlights = LocalDockFlights.current
     val enteredAt = remember { SystemClock.uptimeMillis() }
     val landing = controller.landing
@@ -223,15 +230,16 @@ fun MarketScreen(
         snapshotFlow { Operations.current == null || Operations.collapsed }.first { it }
         val target = if (signal.resource) Destination.CUSTOMIZE else Destination.MODS
         // 详情开着就从详情卡片头起飞，否则从列表里那张卡片起飞；都不在屏幕上就只让图标弹一下。
-        val from = coverAnchors[DetailAnchorPrefix + signal.cardKey] ?: coverAnchors[signal.cardKey]
+        val from = resolveCoverBounds(coverAnchors, signal.cardKey)
         val cover = if (from == null) null else controller.covers[signal.coverKey]?.let { path ->
             withContext(Dispatchers.IO) { runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull() }
         }
-        val source = coverAnchors[DetailAnchorPrefix + signal.cardKey] ?: coverAnchors[signal.cardKey]
+        val source = resolveCoverBounds(coverAnchors, signal.cardKey)
         if (source == null || !dockFlights.launch(source, cover, signal.title, target)) dockFlights.bump(target)
         controller.consumeLanding()
     }
 
+    val sharedStickerMeasure = rememberSharedStickerCountMeasure()
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val wide = maxWidth >= 840.dp
         val detail = controller.detail
@@ -248,24 +256,19 @@ fun MarketScreen(
             ?: pendingResHeader?.takeIf {
                 controller.resourceDetailLoading && it.key.equals("res:${controller.resourceDetailTargetId}", ignoreCase = true)
             }
-        // 当前「被拿起来」的那张卡：它在列表里的封面和标题让位给详情卡片头。
-        val liftedKey = when {
-            detailOpen -> modHeader?.key
-            resDetailOpen -> resHeader?.key
-            else -> null
-        }
 
-        SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(
-            LocalCardMorph provides if (reducedMotion) null else this,
-            LocalLiftedCard provides liftedKey,
             LocalCoverAnchors provides coverAnchors,
             LocalShownFailure provides shownFailure,
+            LocalStickerCountMeasure provides sharedStickerMeasure,
         ) {
 
         val modal = detailOpen || resDetailOpen
         val resources = controller.mode == MarketController.Mode.RESOURCES
-        val rowKeys = if (resources) resourceRows.map { "res:${it.summary.id}" } else modRows.map { "mod:${it.summary.id}" }
+        val rowKeys = remember(resources, resourceRows, modRows) {
+            if (resources) resourceRows.map { "res:${it.summary.id}" } else modRows.map { "mod:${it.summary.id}" }
+        }
+        val rowKeySet = remember(rowKeys) { rowKeys.toHashSet() }
         val listState = rememberLazyListState()
         val rowWidth = minOf(maxWidth, 980.dp) - 48.dp
         val grid = cardGrid(minOf(maxWidth, 980.dp) - 40.dp, LocalDensity.current.fontScale)
@@ -311,15 +314,20 @@ fun MarketScreen(
         }
 
         KeepPlaceOnRelayout(listState, headers.size, if (cards) grid.columns else 0)
-        val openMod = { item: MarketListItem ->
-            pendingModHeader = CardHeader("mod:${item.summary.id}", item.summary.name.ifBlank { item.summary.id }, item.summary.id)
-            controller.openDetail(item.summary.id)
+        val openMod = remember(controller) {
+            { item: MarketListItem ->
+                pendingModHeader = CardHeader("mod:${item.summary.id}", item.summary.name.ifBlank { item.summary.id }, item.summary.id)
+                controller.openDetail(item.summary.id)
+            }
         }
-        val openResource = { item: ResourceListItem ->
-            val key = "res:${item.summary.id}"
-            pendingResHeader = CardHeader(key, item.summary.name.ifBlank { item.summary.id }, key)
-            controller.openResourceDetail(item.summary.id)
+        val openResource = remember(controller) {
+            { item: ResourceListItem ->
+                val key = "res:${item.summary.id}"
+                pendingResHeader = CardHeader(key, item.summary.name.ifBlank { item.summary.id }, key)
+                controller.openResourceDetail(item.summary.id)
+            }
         }
+        val fadingLayout = reveal.isRunning || reveal.value < 1f || (layout == MarketController.Layout.CARDS) != cards
 
         PullToRefreshBox(
             isRefreshing = controller.loading && !controller.listEmpty,
@@ -335,7 +343,7 @@ fun MarketScreen(
             /** 按住的行。 */
             var active by remember { mutableStateOf<String?>(null) }
             SlidingHighlightBox(
-                selectedKey = active?.takeIf { !cards && it in rowKeys },
+                selectedKey = active?.takeIf { !cards && it in rowKeySet },
                 modifier = Modifier
                     .widthIn(max = 980.dp)
                     .fillMaxSize()
@@ -370,8 +378,12 @@ fun MarketScreen(
                                     placementSpec = MotionSprings.Spec360x30.spec(IntOffset.VisibilityThreshold),
                                 ),
                             )
-                            // 换下去的条目还在退场时不能跟着新的一起淡回来。
-                            .graphicsLayer { alpha = if ((layout == MarketController.Layout.CARDS) == cards) reveal.value else 0f }
+                            // 只在切换列表/卡片淡入淡出期间挂 graphicsLayer，日常滚动省掉每行一层离屏层。
+                            .then(
+                                if (fadingLayout) Modifier.graphicsLayer {
+                                    alpha = if ((layout == MarketController.Layout.CARDS) == cards) reveal.value else 0f
+                                } else Modifier,
+                            )
                         if (cards) {
                             val range = index * perRow until minOf((index + 1) * perRow, rowKeys.size)
                             MarketCardRow(
@@ -387,7 +399,9 @@ fun MarketScreen(
                         }
                         val key = rowKeys[index]
                         val rowModifier = itemModifier.padding(horizontal = 24.dp).highlightAnchor(key)
-                        val onActive = { pressed: Boolean -> if (pressed) active = key else if (active == key) active = null }
+                        val onActive = remember(key) {
+                            { pressed: Boolean -> if (pressed) active = key else if (active == key) active = null }
+                        }
                         if (resources) {
                             val item = resourceRows[index]
                             ResourceMarketRow(
@@ -502,7 +516,6 @@ fun MarketScreen(
             }
         }
         }
-        }
     }
 }
 
@@ -565,7 +578,7 @@ private fun MarketDetailSheet(
             ) {
                 CoverThumb(
                     path = controller.covers[header.coverKey],
-                    modifier = Modifier.coverAnchor(header.key).cardMorph(header.key, MorphPart.Cover).size(84.dp),
+                    modifier = Modifier.coverAnchor(header.key).size(84.dp),
                     fallback = header.title,
                 )
                 Column(modifier = Modifier.weight(1f)) {
@@ -573,7 +586,6 @@ private fun MarketDetailSheet(
                         header.title,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.cardMorph(header.key, MorphPart.Title),
                     )
                     Spacer(Modifier.height(4.dp))
                     if (detail == null) {
@@ -745,7 +757,7 @@ private fun VersionRow(
 }
 
 /**
- * 一个版本：版本号、几项数据、更新说明，右边是安装按钮。模组和资源共用。
+ * 一个版本：顶部是版本号、几项数据和安装按钮，下面整行展示更新说明（超出两行支持点击展开/收起）。模组和资源共用。
  * 只支持 Windows 的版本，按钮左边多一块标签；窄屏或大字体下标签和按钮挪到下面一行，不去挤左边的文字。
  */
 @Composable
@@ -761,6 +773,13 @@ private fun VersionRowFrame(
     progress: DownloadState?,
     onDownload: () -> Unit,
 ) {
+    val reducedMotion = rememberReducedMotion()
+    val trimmedChangelog = remember(changelog) { changelog.trim() }
+    var expanded by rememberSaveable(version) { mutableStateOf(false) }
+    var hasOverflow by remember(trimmedChangelog) { mutableStateOf(false) }
+    val multiLine = remember(trimmedChangelog) { trimmedChangelog.lineSequence().count() > 2 }
+    val canExpand = hasOverflow || expanded || multiLine
+
     val info: @Composable (Modifier) -> Unit = { modifier ->
         Column(modifier) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -776,10 +795,6 @@ private fun VersionRowFrame(
             }
             Spacer(Modifier.height(2.dp))
             Text(facts, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (changelog.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(changelog, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
         }
     }
     // 详情里只有主推版本（链接指定版本或最新版）是主按钮；其余退成线框，一屏不再并排一串实心按钮。
@@ -788,38 +803,97 @@ private fun VersionRowFrame(
             DownloadButtonLabel(progress, if (windowsOnly) RowAction.WINDOWS_ONLY.label else if (emphasize) "下载并安装" else "安装此版本")
         }
     }
-    val row = Modifier.fillMaxWidth().toysInset(ToysShape.Medium).padding(12.dp)
-    if (!windowsOnly) {
-        Row(row, verticalAlignment = Alignment.CenterVertically) {
-            info(Modifier.weight(1f))
-            Spacer(Modifier.width(8.dp))
-            button()
-        }
-        return
-    }
-    BoxWithConstraints(row) {
-        val beside = maxWidth.value / LocalDensity.current.fontScale >= 420
-        if (beside) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val cardModifier = Modifier
+        .fillMaxWidth()
+        .toysInset(ToysShape.Medium)
+        .then(if (reducedMotion) Modifier else Modifier.animateContentSize())
+        .padding(12.dp)
+    Column(cardModifier) {
+        if (!windowsOnly) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 info(Modifier.weight(1f))
-                WindowsOnlyTag()
+                Spacer(Modifier.width(8.dp))
                 button()
             }
         } else {
-            Column {
-                info(Modifier.fillMaxWidth())
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    WindowsOnlyTag()
-                    button()
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val beside = maxWidth.value / LocalDensity.current.fontScale >= 420
+                if (beside) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        info(Modifier.weight(1f))
+                        WindowsOnlyTag()
+                        button()
+                    }
+                } else {
+                    Column {
+                        info(Modifier.fillMaxWidth())
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            WindowsOnlyTag()
+                            button()
+                        }
+                    }
+                }
+            }
+        }
+        if (trimmedChangelog.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(ToysShape.Small)
+                    .then(
+                        if (canExpand) {
+                            Modifier.clickable(
+                                role = Role.Button,
+                                onClickLabel = if (expanded) "收起更新说明" else "展开更新说明",
+                            ) { expanded = !expanded }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(vertical = 2.dp),
+            ) {
+                Text(
+                    text = trimmedChangelog,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = if (expanded) Int.MAX_VALUE else 2,
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { result ->
+                        if (!expanded && result.hasVisualOverflow) hasOverflow = true
+                    },
+                )
+                if (canExpand) {
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = if (expanded) "收起更新说明" else "展开更新说明",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Icon(
+                            painter = painterResource(R.drawable.ic_expand_more),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp).rotateOnExpand(expanded),
+                        )
+                    }
                 }
             }
         }
     }
 }
+
+private const val ForgeTermsUrl = "https://forge.hiynet.com/terms"
+private const val ForgePrivacyUrl = "https://forge.hiynet.com/privacy"
 
 @Composable
 internal fun MarketConsentDialog(
@@ -829,52 +903,71 @@ internal fun MarketConsentDialog(
     /** 已经同意过，只是回来再看一遍。 */
     accepted: Boolean = false,
 ) {
+    val context = LocalContext.current
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val agreementText = remember(primaryColor, context) {
+        val linkStyle = TextLinkStyles(
+            style = SpanStyle(
+                color = primaryColor,
+                fontWeight = FontWeight.Medium,
+                textDecoration = TextDecoration.Underline,
+            ),
+        )
+        buildAnnotatedString {
+            append("继续使用市场服务，即表示您已完整阅读并同意")
+            withLink(LinkAnnotation.Clickable("terms", styles = linkStyle) { openExternalLink(context, ForgeTermsUrl) }) {
+                append("《用户协议》")
+            }
+            append("与")
+            withLink(LinkAnnotation.Clickable("privacy", styles = linkStyle) { openExternalLink(context, ForgePrivacyUrl) }) {
+                append("《隐私协议》")
+            }
+            append("。")
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("【免责声明 / 风险提示】进入市场前请阅读并确认") },
+        title = { Text("市场服务协议与免责声明") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    "下载即表示你自愿承担由此产生的一切风险",
+                    "下载或安装市场内容前，请仔细阅读以下条款；继续使用即视为您已知晓并自愿承担相关风险。",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    "市场里的模组不是 AstralParty.Toys / CesiumLoader 官方提供的，全部由第三方作者独立开发和托管。",
+                    "· 市场中提供的模组与资源包均由第三方作者独立开发、上传或托管，并非 AstralParty.Toys 或 CesiumLoader 官方提供。本应用仅维护 CesiumLoader 官方内置模组，不对市场内其余模组与资源包的内容、更新、兼容性及可用性提供任何担保或技术支持。",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
-                    "· 模组的内容、行为、更新和兼容性均由原作者负责。Toys 只维护 CesiumLoader 官方内置 Mod；" +
-                        "市场里的其余 Mod 不在维护范围，不提供任何支持。",
+                    "· 安装或使用第三方模组与资源包可能导致游戏崩溃、数据或存档异常、版本不兼容、账号异常乃至封禁等风险。由此产生的一切直接或间接损失均由使用者自行承担，AstralParty.Toys 与 CesiumLoader 开发者不承担任何法律及赔偿责任。",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
-                    "· 安装第三方模组可能导致游戏崩溃、存档损坏、账号异常、封禁、版本不兼容等一切损失，" +
-                        "Toys 与加载器作者不承担任何责任。",
+                    "· 下载阶段执行的 SHA-256 校验仅用于验证文件传输完整性，不代表对应模组或资源包经过安全审计，亦不保证其合法性、安全性或可正常运行。",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text(
-                    "· 下载的模组包仅做 SHA-256 完整性校验，不代表安全、合法或可用。",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Text(
-                    "当前市场提供地址：$baseUrl",
+                    "· 默认市场地址由 CesiumLoader 与 AstralParty.Toys 官方提供；若您在设置中更改为自定义地址，该服务及其分发的模组与资源包均由对应运营方自行负责。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    "默认市场链接由 CesiumLoader 与 AstralParty.Toys 官方提供；若你已在设置中改为自定义地址，" +
-                        "该地址由其运营者负责。",
+                    "当前市场地址：$baseUrl",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = agreementText,
+                    style = MaterialTheme.typography.bodySmall,
                 )
             }
         },
         confirmButton = {
-            Button(onClick = onAccept) { Text(if (accepted) "知道了" else "我已知晓并自愿承担风险") }
+            Button(onClick = onAccept) { Text(if (accepted) "我知道了" else "同意并继续") }
         },
         dismissButton = if (accepted) null else ({
             TextButton(onClick = onDismiss) { Text("不同意") }
@@ -903,18 +996,18 @@ private fun ConsentGateBox(onReview: () -> Unit) {
         verticalArrangement = Arrangement.Center,
     ) {
         Text(
-            "未同意免责声明，市场已关闭",
+            "未同意服务协议与免责声明，市场已关闭",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            "未同意时 App 不会连接市场服务。如需使用，请重新查看并同意说明。",
+            "未同意前 App 不会连接市场服务。如需使用，请重新阅读并确认相关条款。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(12.dp))
-        Button(onClick = onReview) { Text("查看说明") }
+        Button(onClick = onReview) { Text("查看条款") }
     }
 }
 
@@ -954,7 +1047,7 @@ private fun ResourceDetailSheet(
             ) {
                 CoverThumb(
                     path = controller.covers[header.coverKey],
-                    modifier = Modifier.coverAnchor(header.key).cardMorph(header.key, MorphPart.Cover).size(84.dp),
+                    modifier = Modifier.coverAnchor(header.key).size(84.dp),
                     fallback = header.title,
                 )
                 Column(modifier = Modifier.weight(1f)) {
@@ -971,7 +1064,6 @@ private fun ResourceDetailSheet(
                         header.title,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.cardMorph(header.key, MorphPart.Title),
                     )
                     Spacer(Modifier.height(4.dp))
                     if (detail == null) {
@@ -1157,72 +1249,17 @@ private fun openExternalLink(context: Context, url: String, onCopied: () -> Unit
     }
 }
 
-// ============================== 卡片 → 详情 共享元素（demo-06） ==============================
+// ============================== 详情卡片头与过渡 ==============================
 
 /**
- * 详情卡片头：列表里点开时就已知的封面与名字。详情还在加载时先拿它画卡片头，
- * 封面和标题才能在点下去的那一刻就开始从列表「长」进详情。
+ * 详情卡片头：列表里点开时就已知的封面与名字，详情正文加载前先展示头部，避免闪现骨架。
  *
- * [key] 是共享元素的身份（`mod:<id>` / `res:<id>`）；[coverKey] 是 [MarketController.covers] 里的键。
+ * [key] 是卡片身份（`mod:<id>` / `res:<id>`）；[coverKey] 是 [MarketController.covers] 里的键。
  */
 internal data class CardHeader(val key: String, val title: String, val coverKey: String)
 
-/** 一张卡片里参与变形的部件。 */
-internal enum class MorphPart { Cover, Title }
-
-/** 共享元素的作用域；减少动画时为 null，所有部件原样显示、不做变形。 */
-private val LocalCardMorph = staticCompositionLocalOf<SharedTransitionScope?> { null }
-
-/** 详情层的显隐作用域；只在详情层里面有值，借此区分「列表这一头」和「详情那一头」。 */
+/** 详情层的显隐作用域；只在详情层里面有值，用来区分「列表封面」和「详情封面」起飞锚点。 */
 private val LocalDetailVisibility = compositionLocalOf<AnimatedVisibilityScope?> { null }
-
-/** 当前被拿起来、正在详情里显示的卡片 [CardHeader.key]；它在列表里的部件暂时让位。 */
-private val LocalLiftedCard = compositionLocalOf<String?> { null }
-
-/** 卡片变形走原版 demo-06 的 `spring('morph')`（440/35/m.78，几乎不过冲）。 */
-@OptIn(ExperimentalSharedTransitionApi::class)
-private val CardMorphBounds = BoundsTransform { _, _ -> MotionSprings.Morph.spec(Rect.VisibilityThreshold) }
-
-/**
- * 把封面 / 标题标成卡片 [key] 的共享元素。
- *
- * 列表一头的显隐由我们自己管（卡片被拿起时隐藏），详情一头跟着详情层的进出动画走；
- * 两头 key 相同，打开时从列表飞进详情，关闭时飞回原位。
- */
-@OptIn(ExperimentalSharedTransitionApi::class)
-@Composable
-internal fun Modifier.cardMorph(key: String, part: MorphPart): Modifier {
-    val scope = LocalCardMorph.current ?: return this
-    val detailScope = LocalDetailVisibility.current
-    val lifted = LocalLiftedCard.current
-    return with(scope) {
-        val state = rememberSharedContentState("${part.name}:$key")
-        if (detailScope != null) {
-            when (part) {
-                MorphPart.Cover -> this@cardMorph.sharedElement(
-                    state,
-                    detailScope,
-                    boundsTransform = CardMorphBounds,
-                    zIndexInOverlay = 1f,
-                )
-                MorphPart.Title -> this@cardMorph.sharedBounds(
-                    state,
-                    detailScope,
-                    boundsTransform = CardMorphBounds,
-                    resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.FillHeight, Alignment.CenterStart),
-                    zIndexInOverlay = 1f,
-                )
-            }
-        } else {
-            this@cardMorph.sharedElementWithCallerManagedVisibility(
-                state,
-                visible = lifted != key,
-                boundsTransform = CardMorphBounds,
-                zIndexInOverlay = 1f,
-            )
-        }
-    }
-}
 
 /** 退场动画期间数据已经清空时，继续用最后一次有效的值画完。 */
 @Composable
@@ -1416,22 +1453,26 @@ private fun DetailBodySkeleton() {
 
 // ============================== 封面起飞点（demo-15） ==============================
 
-/** 各卡片封面在根坐标里的位置，安装成功时封面从这里起飞；只在布局阶段写、起飞时读。 */
-private val LocalCoverAnchors = staticCompositionLocalOf<MutableMap<String, Rect>?> { null }
+/** 各卡片封面的布局坐标引用；滚动期间只更新引用，真正起飞时再按需计算 boundsInRoot。 */
+private val LocalCoverAnchors = staticCompositionLocalOf<MutableMap<String, LayoutCoordinates>?> { null }
 
 /** 详情卡片头的封面登记时加的前缀：同一张卡在详情和列表里各有一个位置，详情优先。 */
 private const val DetailAnchorPrefix = "detail:"
 
-/** 登记封面位置（不受滚动容器裁剪，取真实位置）；离开组合时注销，免得从已经滚走的卡片起飞。 */
+private fun resolveCoverBounds(anchors: Map<String, LayoutCoordinates>, cardKey: String): Rect? {
+    val coords = anchors[DetailAnchorPrefix + cardKey]?.takeIf { it.isAttached }
+        ?: anchors[cardKey]?.takeIf { it.isAttached }
+        ?: return null
+    return runCatching { coords.boundsInRoot() }.getOrNull()?.takeUnless { it.isEmpty }
+}
+
+/** 登记封面坐标引用；离开组合时注销，免得从已经滚走的卡片起飞。 */
 @Composable
 internal fun Modifier.coverAnchor(key: String): Modifier {
     val anchors = LocalCoverAnchors.current ?: return this
     val anchorKey = if (LocalDetailVisibility.current != null) DetailAnchorPrefix + key else key
     DisposableEffect(anchors, anchorKey) { onDispose { anchors.remove(anchorKey) } }
-    return onGloballyPositioned {
-        val bounds = it.boundsInRoot()
-        if (bounds.isEmpty) anchors.remove(anchorKey) else anchors[anchorKey] = bounds
-    }
+    return onGloballyPositioned { anchors[anchorKey] = it }
 }
 
 // ============================== 失败告警抖动（demo-06）与按钮进度（demo-05） ==============================
@@ -1461,10 +1502,17 @@ private fun VersionHeading(count: Int) {
 }
 
 /**
- * 下载按钮的文字：没在下这个版本时是 [idle]；[compact] 用于列表行，下载时只写百分比；正在下时显示阶段，下载阶段的百分比用里程表数字按位滚动。
+ * 下载按钮的文字：没在下这个版本时直接渲染静态 Text（省掉列表每行一个 AnimatedContent）；
+ * 一旦开始下载再切到滚轮与里程表数字动画。
  */
 @Composable
 internal fun DownloadButtonLabel(progress: DownloadState?, idle: String, compact: Boolean = false) {
+    var everDownloading by remember { mutableStateOf(progress != null) }
+    if (progress != null && !everDownloading) everDownloading = true
+    if (!everDownloading && progress == null) {
+        Text(idle, maxLines = 1)
+        return
+    }
     var lastPercent by remember { mutableIntStateOf(0) }
     val currentPercent = progress?.percent
     if (currentPercent != null) lastPercent = currentPercent.coerceIn(0, 100)

@@ -99,7 +99,8 @@ class MarketController(
     /** 列表正在用的搜索词。 */
     private var searched by mutableStateOf("")
 
-    var sort by mutableStateOf(SortDownloads)
+    /** 当前排序，默认推荐（Forge 的 `updated`：精选置顶 + 最近更新），不持久化，每次冷启动回到默认。 */
+    var sort by mutableStateOf(SortUpdated)
         private set
 
     var tag by mutableStateOf("")
@@ -125,9 +126,10 @@ class MarketController(
     var tags by mutableStateOf<List<String>>(emptyList())
         private set
 
-    /** 模组 ID → 已缓存的封面文件路径。 */
-    var covers by mutableStateOf<Map<String, String>>(emptyMap())
-        private set
+    private val coverMap = androidx.compose.runtime.mutableStateMapOf<String, String>()
+
+    /** 模组 ID → 已缓存的封面文件路径（按 key 粒度订阅，避免单张封面到位触发整表重组）。 */
+    val covers: Map<String, String> get() = coverMap
 
     var detail by mutableStateOf<MarketModDetail?>(null)
         private set
@@ -635,34 +637,39 @@ class MarketController(
             .mapValues { it.value.version }
 
     private fun loadResourceCovers(summaries: List<ResourceSummary>) {
-        val withCover = summaries.filter { !it.coverUrl.isNullOrBlank() }
+        val withCover = summaries.filter { !it.coverUrl.isNullOrBlank() && "res:${it.id}" !in coverMap }
         if (withCover.isEmpty()) return
-        val known = covers.toMutableMap()
-        val pending = mutableListOf<ResourceSummary>()
-        for (s in withCover) {
-            val key = "res:${s.id}"
-            val cached = container.coverStore.cached(key, s.coverUrl)
-            if (cached != null) known[key] = cached.path else pending += s
-        }
-        covers = known
-        if (pending.isEmpty()) return
+        val currentBase = baseUrl
         scope.launch {
+            val (known, pending) = withContext(Dispatchers.IO) {
+                val found = mutableListOf<Pair<String, String>>()
+                val missing = mutableListOf<ResourceSummary>()
+                for (s in withCover) {
+                    val key = "res:${s.id}"
+                    val cached = container.coverStore.cached(key, s.coverUrl)
+                    if (cached != null) found += key to cached.path else missing += s
+                }
+                found to missing
+            }
+            if (baseUrl != currentBase) return@launch
+            for ((k, p) in known) {
+                if (coverMap[k] != p) coverMap[k] = p
+            }
+            if (pending.isEmpty()) return@launch
             val gate = Semaphore(6)
             val results = pending.map { s ->
                 async(Dispatchers.IO) {
                     gate.withPermit {
                         val key = "res:${s.id}"
-                        val file = container.coverStore.ensure(client, baseUrl, key, s.coverUrl)
+                        val file = container.coverStore.ensure(client, currentBase, key, s.coverUrl)
                         key to file?.path
                     }
                 }
             }.awaitAll()
-            val updated = covers.toMutableMap()
-            var changed = false
+            if (baseUrl != currentBase) return@launch
             for ((k, p) in results) {
-                if (p != null) { updated[k] = p; changed = true }
+                if (p != null && coverMap[k] != p) coverMap[k] = p
             }
-            if (changed) covers = updated
         }
     }
 
@@ -672,6 +679,7 @@ class MarketController(
         settings.marketConsentVersion = com.hiynet.aspatoys.data.settings.AppSettings.CurrentConsentVersion
         consentGranted = true
         showConsent = false
+        message = null
         val pending = pendingDetail
         pendingDetail = null
         if (pending != null) {
@@ -694,7 +702,6 @@ class MarketController(
         showConsent = false
         val hadPending = pendingDetail != null
         pendingDetail = null
-        message = "未同意免责声明，本次不会连接市场。"
         if (hadPending) onNavigation(MarketNavigation.DETAIL_CLOSED)
     }
 
@@ -715,7 +722,7 @@ class MarketController(
             pinned = emptyList()
             stickers.reset()
         }
-        if (baseUrlChanged) covers = emptyMap()
+        if (baseUrlChanged) coverMap.clear()
         checkModUpdates()
         if (!consentGranted) {
             showConsent = true
@@ -1106,48 +1113,53 @@ class MarketController(
     // ============================== 封面 ==============================
 
     private fun loadCovers(summaries: List<MarketModSummary>) {
-        val withCover = summaries.filter { !it.coverUrl.isNullOrBlank() }
+        val withCover = summaries.filter { !it.coverUrl.isNullOrBlank() && it.id !in coverMap }
         if (withCover.isEmpty()) return
 
-        val known = covers.toMutableMap()
-        val pending = mutableListOf<MarketModSummary>()
-        for (summary in withCover) {
-            val cached = container.coverStore.cached(summary.id, summary.coverUrl)
-            if (cached != null) known[summary.id] = cached.path else pending += summary
-        }
-        covers = known
-        if (pending.isEmpty()) return
-
+        val currentBase = baseUrl
         scope.launch {
+            val (known, pending) = withContext(Dispatchers.IO) {
+                val found = mutableListOf<Pair<String, String>>()
+                val missing = mutableListOf<MarketModSummary>()
+                for (summary in withCover) {
+                    val cached = container.coverStore.cached(summary.id, summary.coverUrl)
+                    if (cached != null) found += summary.id to cached.path else missing += summary
+                }
+                found to missing
+            }
+            if (baseUrl != currentBase) return@launch
+            for ((id, path) in known) {
+                if (coverMap[id] != path) coverMap[id] = path
+            }
+            if (pending.isEmpty()) return@launch
+
             val gate = Semaphore(6)
             val results = pending.map { summary ->
                 async(Dispatchers.IO) {
                     gate.withPermit {
-                        val file = container.coverStore.ensure(client, baseUrl, summary.id, summary.coverUrl)
+                        val file = container.coverStore.ensure(client, currentBase, summary.id, summary.coverUrl)
                         summary.id to file?.path
                     }
                 }
             }.awaitAll()
-            val updated = covers.toMutableMap()
-            var changed = false
+            if (baseUrl != currentBase) return@launch
             for ((id, path) in results) {
-                if (path != null) {
-                    updated[id] = path
-                    changed = true
-                }
+                if (path != null && coverMap[id] != path) coverMap[id] = path
             }
-            if (changed) covers = updated
         }
     }
 
     private fun ensureCover(modId: String, coverUrl: String?) {
         if (coverUrl.isNullOrBlank()) return
-        if (covers[modId] != null) return
+        if (coverMap[modId] != null) return
+        val currentBase = baseUrl
         scope.launch {
             val file = withContext(Dispatchers.IO) {
-                container.coverStore.ensure(client, baseUrl, modId, coverUrl)
+                container.coverStore.ensure(client, currentBase, modId, coverUrl)
             }
-            if (file != null) covers = covers + (modId to file.path)
+            if (file != null && baseUrl == currentBase && coverMap[modId] != file.path) {
+                coverMap[modId] = file.path
+            }
         }
     }
 

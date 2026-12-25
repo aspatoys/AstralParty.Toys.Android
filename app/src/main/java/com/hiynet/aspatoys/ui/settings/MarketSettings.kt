@@ -64,8 +64,8 @@ internal fun MarketSettings(
                 },
             )
         }
-        ToysGroup(title = "免责声明") {
-            ToysRow("查看说明", value = if (granted) "已同意" else "未同意", onClick = { reading = true })
+        ToysGroup(title = "服务协议与免责声明") {
+            ToysRow("查看条款", value = if (granted) "已同意" else "未同意", onClick = { reading = true })
             if (granted) ToysRow(
                 "撤回同意",
                 subtitle = "市场会关闭，下次进入时重新询问。",

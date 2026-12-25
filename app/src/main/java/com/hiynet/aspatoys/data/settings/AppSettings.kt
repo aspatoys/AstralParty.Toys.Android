@@ -238,7 +238,7 @@ class AppSettings(context: Context) {
 
     companion object {
         /** 免责说明的版本：文案有实质变化时提高它，会重新询问一次（与桌面版一致）。 */
-        const val CurrentConsentVersion = 2
+        const val CurrentConsentVersion = 3
 
         /** 「我的账号」免责声明版本。 */
         const val CurrentAccountConsentVersion = 1
