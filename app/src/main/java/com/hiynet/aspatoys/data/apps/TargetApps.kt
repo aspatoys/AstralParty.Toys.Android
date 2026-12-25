@@ -28,16 +28,13 @@ data class TargetApp(
 }
 
 /**
- * 目标应用列表的纯逻辑：解析、排序、过滤。全部是纯函数，放在 JVM 单测里跑。
+ * 目标应用列表的纯逻辑：解析、排序、搜索。全部是纯函数，放在 JVM 单测里跑。
  *
  * 安卓侧真正取列表的是 [InstalledAppRepository]，这里只负责"拿到的一堆字符串怎么用"。
  */
 object TargetApps {
 
-    /** 列表默认停在"推荐"，但一键就能切到"全部应用"。 */
-    enum class Filter { Recommended, All }
-
-    /** 包名或应用名里带这些片段就当作"很可能就是目标游戏"，只影响推荐里的排序。 */
+    /** 包名或应用名里带这些片段就当作"很可能就是目标游戏"，排在列表最前面。 */
     private val NameHints = listOf("astralparty", "feimo", "jxpd", "吉星", "派星")
 
     /**
@@ -77,32 +74,31 @@ object TargetApps {
         return NameHints.any { haystack.contains(it) }
     }
 
-    /** 默认包永远在最前；然后是已知渠道、装过加载器的、有数据目录的、名字像游戏的。 */
+    /** 是否属于「可能是目标游戏」的候选应用，用于列表置顶。 */
+    fun isLikelyGame(app: TargetApp): Boolean =
+        app.hasLoader || app.isDefault || app.knownChannel || looksLikeGame(app)
+
+    /**
+     * 直接展示全部应用，把可能是目标游戏的依次置顶：
+     * 已装加载器 → 已装默认官包 → 已装已知渠道 → 已装且名称/包名像游戏的 → 未装的默认官包占位 → 其余有数据目录的应用 → 其余按名称排序。
+     */
     fun rank(apps: List<TargetApp>): List<TargetApp> =
         apps.sortedWith(
-            compareByDescending<TargetApp> { it.isDefault }
-                .thenByDescending { it.knownChannel }
-                .thenByDescending { it.hasLoader }
+            compareByDescending<TargetApp> { it.hasLoader }
+                .thenByDescending { it.installed && it.isDefault }
+                .thenByDescending { it.installed && it.knownChannel }
+                .thenByDescending { it.installed && looksLikeGame(it) }
+                .thenByDescending { it.isDefault }
                 .thenByDescending { it.hasDataDir }
-                .thenByDescending { looksLikeGame(it) }
                 .thenBy { it.displayLabel.lowercase() }
                 .thenBy { it.packageName },
         )
 
-    /**
-     * [Filter.Recommended] 只是"缩小到最可能的那几个"，不是白名单：
-     * 找不到就切到 [Filter.All]，搜索也是在全量里搜。
-     */
-    fun visible(apps: List<TargetApp>, filter: Filter, query: String): List<TargetApp> {
-        val base = when (filter) {
-            Filter.All -> apps
-            Filter.Recommended -> apps.filter {
-                it.isDefault || it.knownChannel || it.hasLoader || it.hasDataDir || looksLikeGame(it)
-            }
-        }
+    /** 在全部应用里按关键词筛选（保留原有置顶排序）。 */
+    fun visible(apps: List<TargetApp>, query: String): List<TargetApp> {
         val needle = query.trim().lowercase()
-        if (needle.isEmpty()) return base
-        return base.filter {
+        if (needle.isEmpty()) return apps
+        return apps.filter {
             it.packageName.lowercase().contains(needle) || it.label.lowercase().contains(needle)
         }
     }

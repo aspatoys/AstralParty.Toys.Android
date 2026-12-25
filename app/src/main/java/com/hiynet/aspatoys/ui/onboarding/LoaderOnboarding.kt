@@ -763,12 +763,13 @@ private fun TargetAction(
     anchor: Modifier,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // 清单本身在滚动，应用列表给个固定高度，在里面单独滚。
+        // 清单本身在滚动，应用列表给个固定高度，在里面单独滚；首次安装引导缺少应用列表权限时主动申请。
         TargetAppList(
             repository = repository,
             currentPackage = gamePackage,
             onSelect = onSelect,
             modifier = Modifier.fillMaxWidth().height(340.dp),
+            autoRequestPermission = true,
         )
         if (!AndroidPaths.isGamePackage(gamePackage)) Text(
             "这个应用不在已知的渠道服里，确认它真的是吉星派对再继续。",
