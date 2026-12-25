@@ -1,0 +1,135 @@
+name: 问题反馈 / Bug Report
+description: 反馈 AstralParty.Toys.Android 的异常、权限故障、加载器注入或自定义功能问题
+title: "[Bug] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！移动端问题受机型、系统 ROM 与 Shizuku / Root 权限差异影响较大，提交时请尽量使用应用内置的「**分享诊断日志**」功能并上传 ZIP 压缩包。
+
+        > **分流提示**：
+        > - 如果是**Windows 桌面端工具箱**问题，请移步 [AstralParty.Toys 仓库](https://github.com/higashitaniyume/AstralParty.Toys/issues/new/choose)；
+        > - 如果是**第三方市场模组自身问题**，请优先联系对应模组作者；
+        > - **安全漏洞**请勿公开提交，请走 [私密漏洞上报通道](https://github.com/aspatoys/AstralParty.Toys.Android/security/advisories/new)。
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已更新到最新正式版 APK，并确认问题依然可复现
+          required: true
+        - label: 我已搜索现有 Issue，确认未重复提交相同问题
+          required: true
+        - label: 我知晓 Issue 为公开页面，已确认不上传账号凭据、房间密码或个人隐私信息
+          required: true
+
+  - type: dropdown
+    id: module
+    attributes:
+      label: 受影响的功能模块
+      options:
+        - Shizuku / Root 授权与存储权限
+        - 加载器安装、更新与热更补丁注入
+        - 游戏内悬浮窗、快捷键映射与变速
+        - 已装模组管理、启停与配置编辑
+        - MOD 市场浏览、下载与校验
+        - 自定义（Content Patcher / 卡面 / 角色 / 战损立绘 / 音效 / 主页背景 / 字体）
+        - 资源 MOD（含 Windows UnityFS 资源包跨端转换）
+        - 我的账号
+        - 应用闪退、自更新或界面显示
+        - 其它
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: 应用版本
+      description: 可在底栏「设置 → 关于」页面顶部查看（含括号内的版本号）。
+      placeholder: 例如：v2.x.x (20xxx)
+    validations:
+      required: true
+
+  - type: input
+    id: device_env
+    attributes:
+      label: 设备型号、Android 版本与系统 ROM
+      description: 不同厂商系统对 Shizuku、Android/data 权限及后台保活限制差异很大，请务必注明。
+      placeholder: 例如：小米 14 / Android 15 / HyperOS 2.0（arm64-v8a）
+    validations:
+      required: true
+
+  - type: dropdown
+    id: privilege_mode
+    attributes:
+      label: 提权授权模式
+      options:
+        - Shizuku（无线调试启动）
+        - Shizuku（电脑 ADB 启动）
+        - Root（Magisk / KernelSU / APatch 等）
+        - 尚未授权 / 无法连接 Shizuku 或 Root
+    validations:
+      required: true
+
+  - type: input
+    id: game_info
+    attributes:
+      label: 游戏渠道与版本（选填）
+      placeholder: 例如：国服 com.feimo.astralparty，游戏版本 3.3.0-2.0.0
+    validations:
+      required: false
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤
+      description: 请尽量写清触发前的操作步骤、预期结果和实际现象（如有操作弹窗的报错信息，可在弹窗中点击「复制日志」粘贴）。
+      placeholder: |
+        ### 复现步骤
+        1. 打开 ...
+        2. 点击 ...
+        3. 出现 ...
+
+        ### 预期行为
+        ...
+
+        ### 实际行为
+        ...
+    validations:
+      required: true
+
+  - type: markdown
+    attributes:
+      value: |
+        ### 📎 如何导出并上传诊断日志（强烈推荐）
+
+        在 **AstralParty.Toys.Android** 中，以下任意入口均可一键打包 `aspatoys-diagnostics-<时间戳>.zip`：
+        1. 首页底栏「**概览**」→ 点击「**分享诊断日志**」（最快捷）；
+        2. 「**概览**」→「**加载器**」→ 点击「**导出诊断日志**」；
+        3. 底栏「**设置**」→「**关于**」→ 点击「**导出诊断日志**」。
+
+        **上传方法**：
+        - 点击后会拉起系统分享面板，先将压缩包保存到手机「文件管理」或传到电脑，再拖拽/选择上传到下方输入框。
+        - 若在安装/注入等操作弹窗中报错，也可以直接点击弹窗内的「**复制日志**」粘贴到下方。
+
+        > **隐私说明**：诊断压缩包已自动包含设备环境、Shizuku/Root 状态、分离的 `logcat-toys.txt` 与 `logcat-game.txt` 以及加载器日志，并**自动脱敏账号凭据、token 与敏感配置**，不包含 DLL 与资源包二进制文件。
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 诊断日志压缩包 / 截图 / 报错日志
+      description: 将分享保存的 aspatoys-diagnostics-*.zip、截图或复制的操作日志粘贴/上传到此处。如果应用直接闪退无法进入页面，请说明闪退时机并尽量提供截图或系统崩溃信息。
+      placeholder: 在此处上传 aspatoys-diagnostics-*.zip 或粘贴日志与截图...
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充说明（选填）
+      description: 例如是否安装了多个游戏渠道包、是否开启了「所有文件访问权限」、或者是否从 Windows 端同步了方案/资源包。
+    validations:
+      required: false
