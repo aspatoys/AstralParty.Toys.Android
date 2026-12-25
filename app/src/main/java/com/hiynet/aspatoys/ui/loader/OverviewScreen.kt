@@ -60,6 +60,7 @@ import com.hiynet.aspatoys.installer.FolderPackageResolver
 import com.hiynet.aspatoys.installer.LoaderInstaller
 import com.hiynet.aspatoys.installer.RootShell
 import com.hiynet.aspatoys.installer.ShizukuShell
+import com.hiynet.aspatoys.ui.components.DevelopersSection
 import com.hiynet.aspatoys.ui.components.MessageBanner
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.components.Pill
@@ -199,6 +200,7 @@ fun OverviewScreen(
                 onClick = diagnosticExport::start,
             )
         }
+        DevelopersSection()
     }
 }
 
