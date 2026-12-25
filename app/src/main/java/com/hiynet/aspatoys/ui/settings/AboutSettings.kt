@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -114,6 +115,7 @@ internal fun AboutSettings(settings: AppSettings, bottomInset: Dp, onBack: () ->
             )
             ContributorCard("TenkinMori", "https://github.com/TenkinMori", "https://space.bilibili.com/3546911206280055", openUrl)
             ContributorCard("囚魚玖", "https://github.com/Aperfish", "https://space.bilibili.com/354301784", openUrl)
+            ContributorCard("企鹅鹅", "https://github.com/higashitaniyume", null, openUrl)
         }
 
         ToysGroup(title = "开源仓库") {
@@ -123,8 +125,29 @@ internal fun AboutSettings(settings: AppSettings, bottomInset: Dp, onBack: () ->
         }
 
         ToysGroup { ToysRow("开源许可", value = "AGPL-3.0") }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = { openUrl(ForgeTermsUrl) }) {
+                Text("用户协议", style = MaterialTheme.typography.bodySmall)
+            }
+            Text(
+                "|",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+            TextButton(onClick = { openUrl(ForgePrivacyUrl) }) {
+                Text("隐私协议", style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 }
+
+private const val ForgeTermsUrl = "https://forge.hiynet.com/terms"
+private const val ForgePrivacyUrl = "https://forge.hiynet.com/privacy"
 
 /** 用浏览器或对应的应用打开链接；打不开就复制到剪贴板。 */
 @Composable
@@ -143,9 +166,9 @@ private fun rememberUrlOpener(): (String) -> Unit {
     }
 }
 
-/** 开发者卡片：名字和两个主页按钮，手指划过时有全息高光。 */
+/** 开发者卡片：名字和主页按钮，手指划过时有全息高光。 */
 @Composable
-private fun ContributorCard(name: String, githubUrl: String, bilibiliUrl: String, onOpenUrl: (String) -> Unit) {
+private fun ContributorCard(name: String, githubUrl: String, bilibiliUrl: String?, onOpenUrl: (String) -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth().holographicSheen(ToysShape.Large),
         shape = ToysShape.Large,
@@ -158,7 +181,9 @@ private fun ContributorCard(name: String, githubUrl: String, bilibiliUrl: String
         ) {
             Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             ToysPillButton("GitHub", { onOpenUrl(githubUrl) }, Modifier.semantics { contentDescription = "$name 的 GitHub" })
-            ToysPillButton("B 站", { onOpenUrl(bilibiliUrl) }, Modifier.semantics { contentDescription = "$name 的哔哩哔哩" })
+            if (!bilibiliUrl.isNullOrBlank()) {
+                ToysPillButton("B 站", { onOpenUrl(bilibiliUrl) }, Modifier.semantics { contentDescription = "$name 的哔哩哔哩" })
+            }
         }
     }
 }
