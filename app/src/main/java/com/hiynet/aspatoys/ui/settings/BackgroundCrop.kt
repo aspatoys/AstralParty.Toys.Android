@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -81,12 +82,15 @@ internal fun BackgroundCropHost() {
         }
     }
     ToysFloating {
-        BackgroundCropScreen(
-            image = image,
-            initial = appearance.frame,
-            onCancel = close,
-            onDone = { appearance.saveFrame(it); close() },
-        )
+        // 换图后马上打开时，新图可能晚一拍才到：按图重建，不拿上一张图的取景接着用。
+        key(appearance.image) {
+            BackgroundCropScreen(
+                image = image,
+                initial = appearance.frame,
+                onCancel = close,
+                onDone = { appearance.saveFrame(it); close() },
+            )
+        }
     }
 }
 

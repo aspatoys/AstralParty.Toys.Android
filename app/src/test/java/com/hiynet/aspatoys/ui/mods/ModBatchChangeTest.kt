@@ -118,7 +118,8 @@ class ModBatchChangeTest {
     fun oneStuckModDoesNotStopTheOthersAndIsNamed() = session { mods, _, _ ->
         fs.stuck += "A"
         mods.setEnabledMany(mods.installed, false)
-        until { mods.busyModIds.isEmpty() && mods.states()["B"] == false }
+        // 提示文字在重扫之后才写，只等开关状态会偶尔早一步。
+        until { mods.busyModIds.isEmpty() && mods.message != null }
         assertEquals(mapOf("A" to true, "B" to false, "C" to false), mods.states())
         assertTrue(mods.message.orEmpty().contains("A：目录被占用"))
     }

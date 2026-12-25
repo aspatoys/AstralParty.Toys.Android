@@ -93,7 +93,13 @@ internal class Appearance private constructor(private val app: Context) {
             frame = nextFrame
             tones = readTones()
         }
-        if (image.isEmpty()) shown = null
+        if (image.isEmpty()) {
+            // 移除背景后不再有新的请求来替换它们，在这里放掉。
+            shown = null
+            sharp = null
+            rendered = null
+            requests.value = null
+        }
         blur = settings.backgroundBlur
         transparency = settings.interfaceTransparency
         themeColor = ThemeColor.fromPreference(settings.themeColor)
