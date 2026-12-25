@@ -207,7 +207,8 @@ class AccountSession(
     private fun buildOverview(uid: Long, p: ParsedPlayer, show: ParsedShowPlayer?): AccountOverview {
         val expNeed = catalog.expNeedForLevel(p.level)
         val sortedRoles = p.roles.sortedWith(
-            compareByDescending<AccountRoleEntry> { it.fightCount }
+            compareByDescending<AccountRoleEntry> { it.effectiveFightCount }
+                .thenByDescending { it.fightCount }
                 .thenByDescending { it.level }
                 .thenBy { it.heroId },
         )
@@ -306,6 +307,8 @@ class AccountSession(
         const val CMD_GET_GUILDS_C2S = 9041
 
         private const val HEARTBEAT_INTERVAL_MS = 5_000L
+        private const val CONDITION_TOTAL_CHARACTER_DONE = 17
+        private const val CONDITION_TOTAL_CHARACTER_WIN = 18
         private const val REPLAY_CDN_CN = "https://sereplaycn.feimogames.com/prod/"
         private const val REPLAY_CDN_JP = "https://sereplayjp.feimogames.com/prod/"
 
@@ -362,6 +365,8 @@ class AccountSession(
             val achieveIds = mutableListOf<Int>()
             val winMaps = mutableMapOf<Int, Int>()
             val roles = mutableListOf<AccountRoleEntry>()
+            val doneByHero = mutableMapOf<Int, Int>()
+            val winByHero = mutableMapOf<Int, Int>()
 
             while (r.hasNext()) {
                 val tag = r.nextTag() ?: break
@@ -389,6 +394,7 @@ class AccountSession(
                             if (fixed.heroId > 0) roles += fixed
                         }
                     }
+                    f == 21 && w == ProtoReader.WIRE_LENGTH -> parsePlayerTaskConditions(r.readSlice(), doneByHero, winByHero)
                     f == 25 && w == ProtoReader.WIRE_32BIT -> level = r.readFixed32()
                     f == 26 && w == ProtoReader.WIRE_32BIT -> exp = r.readFixed32()
                     f == 28 && w == ProtoReader.WIRE_VARINT -> createTime = r.readSInt64()
@@ -439,6 +445,13 @@ class AccountSession(
                     else -> r.skip(w)
                 }
             }
+            val hasCharacterTaskStats = doneByHero.isNotEmpty() || winByHero.isNotEmpty()
+            val enrichedRoles = roles.map { role ->
+                val done = doneByHero[role.heroId]
+                val wins = winByHero[role.heroId]
+                    ?: if (hasCharacterTaskStats && ((done ?: 0) > 0 || role.fightCount > 0)) 0 else null
+                role.copy(winCount = wins, doneCount = done)
+            }
             return ParsedPlayer(
                 id = id,
                 nick = nick,
@@ -453,8 +466,79 @@ class AccountSession(
                 praiseNum = praiseNum,
                 achieveIds = achieveIds,
                 winMaps = winMaps,
-                roles = roles,
+                roles = enrichedRoles,
             )
+        }
+
+        private fun parsePlayerTaskConditions(
+            r: ProtoReader,
+            doneByHero: MutableMap<Int, Int>,
+            winByHero: MutableMap<Int, Int>,
+        ) {
+            while (r.hasNext()) {
+                val tag = r.nextTag() ?: break
+                val f = ProtoReader.fieldNumber(tag)
+                val w = ProtoReader.wireType(tag)
+                if (f == 11 && w == ProtoReader.WIRE_LENGTH) {
+                    val entry = r.readSlice()
+                    var mapKey = 0
+                    var condDataBytes: ProtoReader? = null
+                    while (entry.hasNext()) {
+                        val et = entry.nextTag() ?: break
+                        val ef = ProtoReader.fieldNumber(et)
+                        val ew = ProtoReader.wireType(et)
+                        when {
+                            ef == 1 && ew == ProtoReader.WIRE_32BIT -> mapKey = entry.readFixed32()
+                            ef == 2 && ew == ProtoReader.WIRE_LENGTH -> condDataBytes = entry.readSlice()
+                            else -> entry.skip(ew)
+                        }
+                    }
+                    condDataBytes?.let { data ->
+                        var condType = mapKey
+                        val pairs = mutableListOf<Pair<Int, Int>>()
+                        while (data.hasNext()) {
+                            val dt = data.nextTag() ?: break
+                            val df = ProtoReader.fieldNumber(dt)
+                            val dw = ProtoReader.wireType(dt)
+                            when {
+                                df == 1 && dw == ProtoReader.WIRE_32BIT -> {
+                                    val v = data.readFixed32()
+                                    if (condType == 0) condType = v
+                                }
+                                df == 2 && dw == ProtoReader.WIRE_LENGTH -> {
+                                    val p = data.readSlice()
+                                    var count = 0
+                                    var heroId = 0
+                                    while (p.hasNext()) {
+                                        val pt = p.nextTag() ?: break
+                                        val pf = ProtoReader.fieldNumber(pt)
+                                        val pw = ProtoReader.wireType(pt)
+                                        when {
+                                            pf == 1 && pw == ProtoReader.WIRE_32BIT -> count = p.readFixed32()
+                                            pf == 2 && pw == ProtoReader.WIRE_32BIT -> heroId = p.readFixed32()
+                                            else -> p.skip(pw)
+                                        }
+                                    }
+                                    if (heroId > 0 && count >= 0) pairs += heroId to count
+                                }
+                                else -> data.skip(dw)
+                            }
+                        }
+                        val target = when (condType) {
+                            CONDITION_TOTAL_CHARACTER_DONE -> doneByHero
+                            CONDITION_TOTAL_CHARACTER_WIN -> winByHero
+                            else -> null
+                        }
+                        if (target != null) {
+                            for ((heroId, count) in pairs) {
+                                target[heroId] = count
+                            }
+                        }
+                    }
+                } else {
+                    r.skip(w)
+                }
+            }
         }
 
         private fun parseRoleCard(r: ProtoReader, fallbackHeroId: Int): AccountRoleEntry {

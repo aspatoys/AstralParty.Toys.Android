@@ -92,7 +92,26 @@ data class AccountRoleEntry(
     val fightCount: Int,
     val breakthrough: Boolean,
     val collected: Boolean,
-)
+    val winCount: Int? = null,
+    val doneCount: Int? = null,
+) {
+    /** 兼容仅通过任务统计记录的试玩/对局场次，与 Windows Toys 口径一致。 */
+    val effectiveFightCount: Int
+        get() = maxOf(fightCount, doneCount ?: 0)
+
+    /** 胜率分母优先取完成对局数，其次回退角色卡场次。 */
+    val winBase: Int
+        get() = if (doneCount != null && doneCount > 0) doneCount else fightCount
+
+    /** 角色胜率（0.0..100.0）；无胜场统计或未出战时为 null。 */
+    val winRatePercent: Double?
+        get() {
+            val wins = winCount ?: return null
+            val base = winBase
+            if (base <= 0) return null
+            return wins.coerceIn(0, base) * 100.0 / base
+        }
+}
 
 enum class FriendPresence(val label: String) {
     ONLINE("在线"),

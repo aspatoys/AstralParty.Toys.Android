@@ -2,8 +2,6 @@ package com.hiynet.aspatoys.ui.account
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -13,11 +11,8 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridItemScope
@@ -25,7 +20,6 @@ import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -41,19 +35,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.hiynet.aspatoys.R
+import androidx.compose.ui.unit.sp
 import com.hiynet.aspatoys.data.account.AccountFriendEntry
 import com.hiynet.aspatoys.data.account.AccountGameCatalog
-import com.hiynet.aspatoys.data.account.AccountMatchPlayer
-import com.hiynet.aspatoys.data.account.AccountMatchSummary
 import com.hiynet.aspatoys.data.account.AccountModeNames
 import com.hiynet.aspatoys.data.account.AccountOverview
 import com.hiynet.aspatoys.data.account.AccountRoleEntry
@@ -62,7 +50,6 @@ import com.hiynet.aspatoys.data.account.PlayerLookupResult
 import com.hiynet.aspatoys.ui.components.InfoLine
 import com.hiynet.aspatoys.ui.components.MessageBanner
 import com.hiynet.aspatoys.ui.components.MoreMenu
-import com.hiynet.aspatoys.ui.components.Pill
 import com.hiynet.aspatoys.ui.components.ToysExpandableRow
 import com.hiynet.aspatoys.ui.components.ToysFilterToggle
 import com.hiynet.aspatoys.ui.components.ToysGroup
@@ -77,14 +64,11 @@ import com.hiynet.aspatoys.ui.components.lazyGridPanel
 import com.hiynet.aspatoys.ui.components.rememberPageInsets
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.motion.ErrorCapsule
-import com.hiynet.aspatoys.ui.motion.MotionExpandable
 import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.RollingNumber
 import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
-import com.hiynet.aspatoys.ui.motion.rotateOnExpand
 import com.hiynet.aspatoys.ui.motion.shake
 import com.hiynet.aspatoys.ui.theme.ToysShape
-import com.hiynet.aspatoys.ui.theme.rowHighlight
 import com.hiynet.aspatoys.ui.theme.toysPanel
 
 /** 连上之后的数据页：上面是自己的档案，下面按分类看角色、好友、战绩，或者查别的玩家。 */
@@ -111,7 +95,7 @@ internal fun AccountData(
         val roles = remember(overview.roles, controller.roleQuery, controller.onlyPlayedRoles, language) {
             val query = controller.roleQuery.trim()
             overview.roles.filter { role ->
-                (!controller.onlyPlayedRoles || role.fightCount > 0) &&
+                (!controller.onlyPlayedRoles || role.effectiveFightCount > 0) &&
                     (query.isEmpty() || catalog.heroName(role.heroId, language).contains(query, ignoreCase = true) || role.heroId.toString().contains(query))
             }
         }
@@ -128,10 +112,15 @@ internal fun AccountData(
             AccountController.Tab.LOOKUP -> lookup?.recentMatches.orEmpty()
             else -> emptyList()
         }
-        // 好友和战绩一行一行连在一起，画成同一块面板。
+        LaunchedEffect(controller.activeTab, overview.recentMatches) {
+            if (controller.activeTab == AccountController.Tab.MATCHES) {
+                controller.ensureMatchesAnalyzed()
+            }
+        }
+        // 好友一行一行连在一起，画成同一块面板；战绩与查玩家采用独立回放预览卡片。
         val panel = when (controller.activeTab) {
             AccountController.Tab.FRIENDS -> friends.map { "friend:${it.uid}" }
-            else -> matches.map { "match:${it.stableKey}" }
+            else -> emptyList()
         }
 
         LazyVerticalGrid(
@@ -199,12 +188,27 @@ internal fun AccountData(
 
                 AccountController.Tab.MATCHES -> if (matches.isEmpty()) item(span = line, key = "matches-empty") {
                     ToysGroup { ToysRow("还没有近期战绩") }
+                } else item(span = line, key = "matches-progress") {
+                    MatchAnalysisProgressBar(
+                        matches = matches,
+                        analyses = controller.replayAnalyses,
+                        onCancel = { controller.cancelReplayAnalysis(forLookup = false) },
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
                 }
 
                 AccountController.Tab.LOOKUP -> {
                     item(span = line, key = "lookup-field") { LookupField(controller) }
                     if (lookup != null) item(span = line, key = "lookup-result") {
-                        PlayerCard(lookup, catalog, language, motion().padding(bottom = 16.dp))
+                        PlayerCard(lookup, catalog, language, motion().padding(bottom = 12.dp))
+                    }
+                    if (matches.isNotEmpty()) item(span = line, key = "lookup-progress") {
+                        MatchAnalysisProgressBar(
+                            matches = matches,
+                            analyses = controller.replayAnalyses,
+                            onCancel = { controller.cancelReplayAnalysis(forLookup = true) },
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
                     }
                 }
             }
@@ -212,19 +216,23 @@ internal fun AccountData(
             items(matches, span = { line() }, key = { "match:${it.stableKey}" }) { match ->
                 val expanded = controller.expandedMatchKey == match.stableKey
                 val owner = if (controller.activeTab == AccountController.Tab.LOOKUP) lookup?.uid ?: overview.uid else overview.uid
-                MatchRow(
+                val cleanReplayId = match.replayId.trim()
+                ReplayMatchCard(
                     match = match,
-                    mapId = match.mapId ?: controller.replayMapIds[match.replayId],
+                    region = overview.region,
+                    mapId = match.mapId ?: controller.replayMapIds[cleanReplayId],
                     ownerUid = owner,
-                    expanded = expanded,
-                    loading = controller.matchDetailLoadingKey == match.stableKey,
-                    error = if (expanded) controller.matchDetailError else null,
-                    players = controller.matchDetails[match.stableKey],
+                    analysisState = controller.replayAnalyses[cleanReplayId],
+                    detailExpanded = expanded,
+                    detailLoading = controller.matchDetailLoadingKey == match.stableKey,
+                    detailError = if (expanded) controller.matchDetailError else null,
+                    detailPlayers = controller.matchDetails[match.stableKey],
                     catalog = catalog,
                     language = language,
-                    onToggle = { controller.toggleMatchDetail(owner, match) },
+                    onRetryAnalysis = { controller.retryReplayAnalysis(cleanReplayId) },
+                    onToggleDetail = { controller.toggleMatchDetail(owner, match) },
                     onLookupPlayer = { controller.lookupPlayer(it.toString()) },
-                    modifier = motion(),
+                    modifier = motion().padding(bottom = 12.dp),
                 )
             }
         }
@@ -333,14 +341,38 @@ internal fun publicLabel(career: Boolean, matches: Boolean): String = when {
 
 @Composable
 private fun RoleCard(role: AccountRoleEntry, catalog: AccountGameCatalog, language: String, modifier: Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val winRate = role.winRatePercent
     Column(
-        modifier.fillMaxWidth().toysPanel(ToysShape.Medium).padding(horizontal = 4.dp, vertical = 10.dp),
+        modifier.fillMaxWidth().toysPanel(ToysShape.Medium).padding(horizontal = 4.dp, vertical = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         HeroAvatarBox(heroId = role.heroId, catalog = catalog, size = 48.dp)
-        Text(catalog.heroName(role.heroId, language), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text("${role.fightCount} 场", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Text(
+            catalog.heroName(role.heroId, language),
+            style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            "${role.effectiveFightCount} 场",
+            style = MaterialTheme.typography.labelSmall.copy(lineHeight = 14.sp),
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            winRate?.let { "胜率 ${percentText(it)}" } ?: "—",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 13.sp),
+            color = when {
+                winRate == null -> scheme.onSurfaceVariant.copy(alpha = 0.6f)
+                winRate >= 50.0 -> scheme.primary
+                else -> scheme.onSurfaceVariant
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -363,96 +395,6 @@ internal fun friendDetail(friend: AccountFriendEntry): String = listOfNotNull(
         else -> null
     },
 ).joinToString("，")
-
-// ============================== 战绩 ==============================
-
-/** 一局战绩，点开看同局玩家（demo-09）；点玩家去查档案。 */
-@Composable
-private fun MatchRow(
-    match: AccountMatchSummary,
-    mapId: Int?,
-    ownerUid: Long,
-    expanded: Boolean,
-    loading: Boolean,
-    error: String?,
-    players: List<AccountMatchPlayer>?,
-    catalog: AccountGameCatalog,
-    language: String,
-    onToggle: () -> Unit,
-    onLookupPlayer: (Long) -> Unit,
-    modifier: Modifier,
-) {
-    val scheme = MaterialTheme.colorScheme
-    Column(modifier.padding(horizontal = 4.dp)) {
-        ToysLazyRow(
-            Modifier.semantics { stateDescription = if (expanded) "已展开" else "已收起" },
-            onActive = {},
-            onClick = onToggle,
-        ) {
-            if (mapId != null) MapThumbBox(mapId = mapId, catalog = catalog, width = 60.dp, height = 44.dp)
-            else HeroAvatarBox(heroId = match.heroId, catalog = catalog, size = 44.dp)
-            ToysRowText(
-                mapId?.let { catalog.mapName(it, language) } ?: AccountModeNames.mapTypeName(match.mapType),
-                listOfNotNull(
-                    match.heroId.takeIf { it > 0 }?.let { catalog.heroName(it, language) },
-                    accountTime(match.timeSec, short = true).takeIf { it.isNotEmpty() },
-                ).joinToString("，"),
-            )
-            if (match.rank > 0) Pill(
-                "第 ${match.rank} 名",
-                if (match.rank == 1) scheme.primaryContainer else scheme.secondaryContainer,
-                if (match.rank == 1) scheme.onPrimaryContainer else scheme.onSecondaryContainer,
-            )
-            Icon(
-                painterResource(R.drawable.ic_expand_more),
-                contentDescription = null,
-                tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp).rotateOnExpand(expanded),
-            )
-        }
-        MotionExpandable(expanded) {
-            Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                when {
-                    loading -> Text("正在读取同局玩家…", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-                    error != null -> MessageBanner(error)
-                    players.isNullOrEmpty() -> Text("服务器没有给出这一局的明细。", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-                    else -> players.forEach { PlayerRow(it, it.uid == ownerUid, catalog, language) { onLookupPlayer(it.uid) } }
-                }
-                val source = listOfNotNull(
-                    AccountModeNames.mapTypeName(match.mapType),
-                    match.version.takeIf { it.isNotBlank() }?.let { "版本 $it" },
-                    match.replayId.takeIf { it.isNotBlank() }?.let { "回放 $it" },
-                ).joinToString("，")
-                Text(source, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlayerRow(player: AccountMatchPlayer, owner: Boolean, catalog: AccountGameCatalog, language: String, onOpen: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(ToysShape.Small)
-            .background(if (owner) scheme.primaryContainer else scheme.rowHighlight)
-            .clickable(role = Role.Button, onClickLabel = "看玩家档案", onClick = onOpen)
-            .heightIn(min = 52.dp)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(if (player.rank > 0) "${player.rank}" else "", Modifier.width(18.dp), style = MaterialTheme.typography.titleSmall)
-        HeroAvatarBox(heroId = player.heroId, catalog = catalog, size = 36.dp)
-        ToysRowText(
-            player.name + if (player.gaveUp) "（中途退出）" else "",
-            "${catalog.heroName(player.heroId, language)}，${player.inMatchLevel} 星，星币 ${player.gold}",
-            subtitleMaxLines = 1,
-        )
-        PlayerAvatarBox(headIcon = player.headIcon, fallback = player.name, catalog = catalog, size = 28.dp)
-    }
-}
 
 // ============================== 查玩家 ==============================
 

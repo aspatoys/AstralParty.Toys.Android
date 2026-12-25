@@ -26,6 +26,7 @@ import com.hiynet.aspatoys.data.account.FriendPresence
 import com.hiynet.aspatoys.ui.components.Pill
 import com.hiynet.aspatoys.ui.motion.RollingNumber
 import com.hiynet.aspatoys.ui.theme.ToysShape
+import java.text.NumberFormat
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -133,6 +134,32 @@ internal fun MapThumbBox(mapId: Int, catalog: AccountGameCatalog, width: Dp, hei
     }
 }
 
+@Composable
+internal fun RelicIconBox(relicId: Int, fallback: String, catalog: AccountGameCatalog, size: Dp) {
+    val image by produceState<ImageBitmap?>(null, relicId) {
+        value = withContext(Dispatchers.IO) { catalog.loadRelicIcon(relicId) }
+    }
+    Box(
+        modifier = Modifier.size(size),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (image != null) {
+            Image(
+                bitmap = image!!,
+                contentDescription = fallback,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text(
+                fallback.take(1).ifBlank { "?" },
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 /** 一格数字：大号的值，小号的名称。值按位滚动。 */
 @Composable
 internal fun Metric(label: String, value: String, modifier: Modifier = Modifier) {
@@ -166,3 +193,5 @@ internal fun accountTime(epochSec: Long, short: Boolean = false, zone: ZoneId = 
 }
 
 internal fun percentText(value: Double): String = String.format(Locale.US, "%.1f%%", value)
+
+internal fun formatCount(value: Int): String = NumberFormat.getIntegerInstance(Locale.US).format(value)
