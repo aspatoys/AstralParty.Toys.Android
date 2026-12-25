@@ -30,6 +30,7 @@ import com.hiynet.aspatoys.data.settings.StorageAccess
 import com.hiynet.aspatoys.data.settings.ThemeMode
 import com.hiynet.aspatoys.data.updates.GitHubUpdates
 import com.hiynet.aspatoys.data.updates.Updates
+import com.hiynet.aspatoys.ui.components.RowChevron
 import com.hiynet.aspatoys.ui.components.ToysGroup
 import com.hiynet.aspatoys.ui.components.ToysGroupScope
 import com.hiynet.aspatoys.ui.components.ToysMenuItem
@@ -40,11 +41,13 @@ import com.hiynet.aspatoys.ui.components.ToysTopBar
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
 import com.hiynet.aspatoys.ui.motion.toysShuttle
-import com.hiynet.aspatoys.ui.theme.rememberBackgroundImage
+import com.hiynet.aspatoys.ui.theme.Appearance
+import com.hiynet.aspatoys.ui.theme.ThemeColor
 import com.hiynet.aspatoys.ui.theme.rememberThemeMode
 
 /** 有自己一页的设置。主题和内容语言选一下就完，直接放在列表里。 */
 enum class SettingsSection(val title: String, val iconRes: Int) {
+    COLOR("主题颜色", R.drawable.ic_settings_color),
     BACKGROUND("应用背景", R.drawable.ic_settings_wallpaper),
     OVERLAY("游戏内悬浮窗", R.drawable.ic_nav_mods),
     UPDATES("软件更新", R.drawable.ic_settings_info),
@@ -93,6 +96,7 @@ fun SettingsScreen(
                 onChanged = onChanged,
                 onOpen = { last = it; current = it },
             )
+            SettingsSection.COLOR -> ThemeColorSettings(bottomInset, back)
             SettingsSection.BACKGROUND -> BackgroundSettings(settings, bottomInset, back)
             SettingsSection.OVERLAY -> OverlaySettings(settings, bottomInset, back)
             SettingsSection.UPDATES -> UpdateSettings(bottomInset, back)
@@ -117,7 +121,7 @@ private fun SettingsDirectory(
     val context = LocalContext.current
     val updates = remember { Updates.get(context) }
     val theme by rememberThemeMode(settings)
-    val background by rememberBackgroundImage(settings)
+    val appearance = remember(context) { Appearance.get(context) }
     var language by remember { mutableStateOf(settings.languageOverride) }
 
     @Composable
@@ -143,10 +147,23 @@ private fun SettingsDirectory(
                         selected = theme,
                         onSelect = { if (it != theme) settings.themeMode = it },
                         equalWidth = false,
+                        onPanel = true,
                     ) { mode, _ -> Text(themeLabel(mode), style = MaterialTheme.typography.labelLarge, maxLines = 1) }
                 },
             )
-            Entry(SettingsSection.BACKGROUND, if (background.isEmpty()) "默认" else "自选图片")
+            ToysRow(
+                title = SettingsSection.COLOR.title,
+                key = SettingsSection.COLOR,
+                icon = SettingsSection.COLOR.iconRes,
+                value = themeColorLabel(appearance.themeColor),
+                onClick = { onOpen(SettingsSection.COLOR) },
+                trailing = {
+                    ColorDot(MaterialTheme.colorScheme.primary, 20.dp)
+                    RowChevron()
+                },
+                modifier = Modifier.testTag("settings.color"),
+            )
+            Entry(SettingsSection.BACKGROUND, if (appearance.image.isEmpty()) "默认" else "自选图片")
             Entry(SettingsSection.OVERLAY)
         }
 
@@ -181,6 +198,13 @@ private fun themeLabel(mode: ThemeMode): String = when (mode) {
     ThemeMode.SYSTEM -> "系统"
     ThemeMode.LIGHT -> "浅色"
     ThemeMode.DARK -> "深色"
+}
+
+private fun themeColorLabel(color: ThemeColor): String = when (color) {
+    ThemeColor.Wallpaper -> "跟随壁纸"
+    ThemeColor.Image -> "跟随背景"
+    is ThemeColor.Preset -> color.color.label
+    is ThemeColor.Custom -> "自定义"
 }
 
 /** 存储权限有没有给；从系统设置里回来时重新查一次。 */

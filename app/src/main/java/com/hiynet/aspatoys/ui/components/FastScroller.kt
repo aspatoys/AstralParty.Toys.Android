@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.specOrSnap
 import com.hiynet.aspatoys.ui.theme.ToysMotion
+import com.hiynet.aspatoys.ui.theme.onPage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -195,7 +196,7 @@ fun BoxScope.FastScroller(
             Surface(
                 modifier = if (reducedMotion) Modifier else Modifier.animateContentSize(MotionSprings.Snappy.spec(IntSize(1, 1))),
                 shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
-                color = scheme.secondaryContainer.copy(alpha = 0.96f),
+                color = scheme.onPage(scheme.secondaryContainer).copy(alpha = 0.96f),
                 contentColor = scheme.onSecondaryContainer,
                 border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.35f)),
                 shadowElevation = 6.dp,

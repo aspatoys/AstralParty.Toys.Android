@@ -49,6 +49,7 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.ui.motion.MotionSprings
+import com.hiynet.aspatoys.ui.theme.ToysFloating
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import com.hiynet.aspatoys.ui.theme.ToysShape
 
@@ -70,8 +71,8 @@ fun ToysMenu(
     items: List<ToysMenuItem>,
     alignEnd: Boolean = false,
 ) {
-    val scheme = MaterialTheme.colorScheme
     ToysPopover(open = open, onDismiss = onDismiss, alignEnd = alignEnd) {
+        val scheme = MaterialTheme.colorScheme
         items.forEach { item ->
             val color = when {
                 item.danger -> scheme.error
@@ -145,14 +146,16 @@ fun ToysPopover(
             else fadeOut(tween(ToysMotion.Fast)) +
                 scaleOut(tween(ToysMotion.Exit), targetScale = 0.94f, transformOrigin = origin),
         ) {
-            Surface(
-                shape = ToysShape.Medium,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shadowElevation = 6.dp,
-                // 四周留出阴影的位置，否则会被弹窗边界裁掉。
-                modifier = Modifier.padding(8.dp).widthIn(min = 160.dp, max = 260.dp),
-            ) {
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(4.dp), content = content)
+            ToysFloating {
+                Surface(
+                    shape = ToysShape.Medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shadowElevation = 6.dp,
+                    // 四周留出阴影的位置，否则会被弹窗边界裁掉。
+                    modifier = Modifier.padding(8.dp).widthIn(min = 160.dp, max = 260.dp),
+                ) {
+                    Column(Modifier.verticalScroll(rememberScrollState()).padding(4.dp), content = content)
+                }
             }
         }
     }

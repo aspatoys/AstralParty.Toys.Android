@@ -57,12 +57,14 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import com.hiynet.aspatoys.data.settings.AppSettings
 import com.hiynet.aspatoys.data.settings.OverlayOptions
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
 import com.hiynet.aspatoys.ui.theme.OverlayPalette
 import com.hiynet.aspatoys.ui.theme.isDark
+import com.hiynet.aspatoys.ui.theme.rememberSavedThemeColor
 import com.hiynet.aspatoys.ui.theme.toysPanel
 import kotlin.math.PI
 import kotlin.math.cos
@@ -93,7 +95,8 @@ internal fun OverlayPreview(
     val display = context.resources.displayMetrics
     val geometry = remember(display.widthPixels, display.heightPixels, options) { OverlayGeometry.of(display.widthPixels, display.heightPixels, options) }
     val rows = remember(options.groups, mods) { overlayPreviewRows(options.groups, mods) }
-    val colors = remember(context, dark) { OverlayPalette.colors(context, dark) }
+    val themeColor by rememberSavedThemeColor(remember(context) { AppSettings(context) })
+    val colors = remember(context, dark, themeColor) { OverlayPalette.colors(context, dark) }
     val art by produceState<OverlayArt?>(null, context) { value = withContext(Dispatchers.IO) { OverlayArt.load(context) } }
     val measurer = rememberTextMeasurer(cacheSize = 64)
 
@@ -165,6 +168,7 @@ internal fun OverlayPreview(
                 selected = expanded,
                 onSelect = onExpandedChange,
                 equalWidth = false,
+                onPanel = true,
             ) { value, _ -> Text(if (value) "展开" else "收起", style = MaterialTheme.typography.labelLarge, maxLines = 1) }
         }
     }

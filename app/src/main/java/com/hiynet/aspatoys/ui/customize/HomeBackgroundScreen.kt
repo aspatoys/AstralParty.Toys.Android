@@ -152,6 +152,7 @@ internal fun HomeBackgroundScreen(
                         SlidingPillSegmentedRow(
                             options = listOf(720, 1080),
                             selected = controller.videoMaxHeight,
+                            onPanel = true,
                             onSelect = controller::selectVideoResolution,
                             enabled = enabled,
                             equalWidth = false,

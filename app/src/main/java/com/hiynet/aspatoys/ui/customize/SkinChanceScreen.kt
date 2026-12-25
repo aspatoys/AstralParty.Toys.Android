@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -46,6 +45,7 @@ import com.hiynet.aspatoys.ui.components.BlockedGroup
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
 import com.hiynet.aspatoys.ui.components.MoreMenu
 import com.hiynet.aspatoys.ui.components.RefreshAction
+import com.hiynet.aspatoys.ui.components.ToysAlertDialog
 import com.hiynet.aspatoys.ui.components.ToysExpandableRow
 import com.hiynet.aspatoys.ui.components.ToysFilterButton
 import com.hiynet.aspatoys.ui.components.ToysFilterToggle
@@ -267,7 +267,7 @@ private fun SkinEditor(controller: SkinChanceController, skin: SkinChanceReposit
         var hp by remember { mutableStateOf("40") }
         val value = hp.toIntOrNull()
         val valid = value != null && value in 1..100 && skin.stages.none { it.hpPercent == value }
-        AlertDialog(onDismissRequest = { addOpen = false }, title = { Text("添加血量档位") }, text = {
+        ToysAlertDialog(onDismissRequest = { addOpen = false }, title = { Text("添加血量档位") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 HintText("这一档管的血量上限（1~100，不能和已有档位重复）。添加后为它选一张图。")
                 NumberField("血量上限 %", hp, { hp = it }, decimal = false, error = when {
@@ -282,7 +282,7 @@ private fun SkinEditor(controller: SkinChanceController, skin: SkinChanceReposit
     }
     if (rawOpen) {
         var text by remember(skin.rawJson) { mutableStateOf(skin.rawJson) }
-        AlertDialog(onDismissRequest = { rawOpen = false }, title = { Text("编辑 config.json") }, text = {
+        ToysAlertDialog(onDismissRequest = { rawOpen = false }, title = { Text("编辑 config.json") }, text = {
             DialogColumn {
                 HintText("原样编辑这张皮肤的配置。模组不支持 // 注释，保存前会校验 stages。")
                 OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth(), textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace), minLines = 8)

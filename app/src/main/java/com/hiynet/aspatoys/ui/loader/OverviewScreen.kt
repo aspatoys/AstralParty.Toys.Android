@@ -83,6 +83,7 @@ import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
 import com.hiynet.aspatoys.ui.profiles.ModProfilesController
 import com.hiynet.aspatoys.ui.profiles.ProfileStrip
 import com.hiynet.aspatoys.ui.theme.ToysShape
+import com.hiynet.aspatoys.ui.theme.onPage
 import com.hiynet.cesiumloader.core.AndroidPaths
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -222,10 +223,10 @@ private fun Hero(step: OverviewStep, enabled: Boolean, onAction: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             RollingReel(targetState = step.title, direction = { _, _ -> direction }, label = "overview-title") {
-                Text(it, style = MaterialTheme.typography.headlineLarge)
+                Text(it, style = MaterialTheme.typography.headlineLarge.onPage())
             }
             RollingReel(targetState = step.detail, direction = { _, _ -> direction }, label = "overview-detail") {
-                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(it, style = MaterialTheme.typography.bodyMedium.onPage(), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Column(
@@ -339,6 +340,7 @@ private fun ToysGroupScope.AccessRow(
             SlidingPillSegmentedRow(
                 options = listOf(AppSettings.PrivilegeShizuku, AppSettings.PrivilegeRoot),
                 selected = if (root) AppSettings.PrivilegeRoot else AppSettings.PrivilegeShizuku,
+                onPanel = true,
                 onSelect = { next ->
                     if (next != selected) {
                         selected = next
@@ -416,14 +418,14 @@ private fun TargetGame(mods: ModsController, label: String, granted: Boolean, en
         Column(Modifier.weight(1f, fill = false)) {
             Text(
                 if (showPackageSubtitle) label else gamePackage,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.onPage(),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (showPackageSubtitle) {
                 Text(
                     gamePackage,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.onPage(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -440,7 +442,7 @@ private fun TargetGame(mods: ModsController, label: String, granted: Boolean, en
             modifier = Modifier.size(20.dp),
         )
     }
-    error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+    error?.let { Text(it, style = MaterialTheme.typography.bodySmall.onPage(), color = MaterialTheme.colorScheme.error) }
 
     if (showApps) {
         TargetAppPicker(

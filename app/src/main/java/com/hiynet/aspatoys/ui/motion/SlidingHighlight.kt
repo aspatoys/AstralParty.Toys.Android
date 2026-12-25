@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.ui.theme.AstralPartyToysTheme
 import com.hiynet.aspatoys.ui.theme.ToysShape
+import com.hiynet.aspatoys.ui.theme.onPage
 import com.hiynet.aspatoys.ui.theme.segmentPill
 import com.hiynet.aspatoys.ui.theme.segmentTrack
 import kotlinx.coroutines.flow.collect
@@ -372,18 +373,21 @@ fun <T : Any> SlidingPillSegmentedRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     equalWidth: Boolean = true,
-    trackColor: Color = MaterialTheme.colorScheme.segmentTrack,
-    pillColor: Color = MaterialTheme.colorScheme.segmentPill,
+    /** 放在面板里时传 true：面板已经垫了一层，轨道不用再盖实。 */
+    onPanel: Boolean = false,
     label: @Composable (option: T, selected: Boolean) -> Unit,
 ) {
     // 轨道内边距 4dp，内外圆角正好差 4dp，两条弧线同心。
     val trackShape = ToysShape.Medium
     val pillShape = ToysShape.Small
     val reduced = rememberMotionReduced()
+    val scheme = MaterialTheme.colorScheme
+    // 半透明的滑块下面会透出阴影，看着像脏了一块。
+    val lift = if (scheme.segmentPill.alpha < 1f) 0.dp else 1.dp
     SlidingHighlightBox(
         selectedKey = selected,
-        modifier = modifier.clip(trackShape).background(trackColor).padding(4.dp),
-        highlight = { SlidingHighlightDefaults.Pill(color = pillColor, shape = pillShape) },
+        modifier = modifier.clip(trackShape).background(if (onPanel) scheme.segmentTrack else scheme.onPage(scheme.segmentTrack)).padding(4.dp),
+        highlight = { SlidingHighlightDefaults.Pill(color = scheme.segmentPill, shape = pillShape, shadowElevation = lift) },
     ) {
         Row(
             Modifier.then(if (equalWidth) Modifier.fillMaxWidth() else Modifier).selectableGroup(),

@@ -54,7 +54,9 @@ fun OverlayAppearanceSync(settings: AppSettings) {
         checked = true
         if (repaired) Toasts.show(context, "已修复悬浮窗，重新启动游戏后生效")
     }
-    LaunchedEffect(mode, systemDark, root, permission, resumed) {
+    // 主题颜色变了，游戏里的悬浮窗也要跟着换。拖色相时松手才算数。
+    val color by rememberSavedThemeColor(settings)
+    LaunchedEffect(mode, color, systemDark, root, permission, resumed) {
         withContext(Dispatchers.IO) {
             runCatching {
                 val tokens = OverlayPalette.tokens(context)

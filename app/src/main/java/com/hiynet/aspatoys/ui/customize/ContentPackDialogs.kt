@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -26,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import com.hiynet.aspatoys.data.contentpatcher.ContentPackManager
 import com.hiynet.aspatoys.data.contentpatcher.ContentPackManifest
+import com.hiynet.aspatoys.ui.components.ToysAlertDialog
 import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
 import com.hiynet.aspatoys.ui.motion.ValidatedField
 import java.text.SimpleDateFormat
@@ -85,7 +85,7 @@ internal fun CreateContentPackDialog(
         else -> "我的卡面皮肤"
     }
 
-    AlertDialog(
+    ToysAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("新建内容包") },
         text = {
@@ -198,7 +198,7 @@ internal fun EditManifestDialog(
         }
     }
 
-    AlertDialog(
+    ToysAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("内容包信息") },
         text = {
@@ -268,7 +268,7 @@ internal fun AddCustomAudioDialog(
     val cleanTarget = target.trim().removePrefix("Audio:").removePrefix("audio:").trim()
     val valid = ContentPackManager.isValidAssetKey(cleanTarget)
 
-    AlertDialog(
+    ToysAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("添加目录外的音效") },
         text = {
@@ -327,7 +327,7 @@ internal fun AudioMetaDialog(
     }
     var loop by remember(row.key) { mutableStateOf(row.loop) }
 
-    AlertDialog(
+    ToysAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("通道和音量") },
         text = {

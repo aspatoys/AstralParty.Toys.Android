@@ -19,7 +19,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -48,6 +47,7 @@ import com.hiynet.aspatoys.data.mods.ConfigField
 import com.hiynet.aspatoys.data.mods.ConfigFieldHints
 import com.hiynet.aspatoys.data.mods.KeyNames
 import com.hiynet.aspatoys.data.mods.ModConfigText
+import com.hiynet.aspatoys.ui.components.ToysBottomSheet
 import com.hiynet.aspatoys.ui.components.ToysExpandableRow
 import com.hiynet.aspatoys.ui.components.ToysGroup
 import com.hiynet.aspatoys.ui.components.ToysGroupScope
@@ -304,10 +304,9 @@ private fun KeyPickerSheet(
     onPick: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(
+    ToysBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         KeyPickerContent(title, current, defaultKey, cleared) {
             onPick(it)

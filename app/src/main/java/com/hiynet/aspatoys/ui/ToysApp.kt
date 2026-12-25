@@ -1,7 +1,11 @@
 package com.hiynet.aspatoys.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.hiynet.aspatoys.ui.components.Operations
@@ -95,9 +99,13 @@ import com.hiynet.aspatoys.ui.motion.motionSpec
 import com.hiynet.aspatoys.ui.motion.toysShuttle
 import com.hiynet.aspatoys.ui.profiles.ModProfilesController
 import com.hiynet.aspatoys.ui.profiles.ModProfilesSheet
+import com.hiynet.aspatoys.ui.settings.BackgroundCropHost
 import com.hiynet.aspatoys.ui.settings.DownloadSourceSettings
+import com.hiynet.aspatoys.ui.theme.Appearance
+import com.hiynet.aspatoys.ui.theme.LocalGlass
 import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.dock
+import com.hiynet.aspatoys.ui.theme.toysBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.hiynet.aspatoys.ui.account.AccountController
@@ -379,14 +387,20 @@ private fun WorkspaceApp(
         LocalSystemReducedMotion provides reducedMotion,
         LocalDockFlights provides dockFlights,
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val context = LocalContext.current
+        val cropping = remember(context) { Appearance.get(context) }.let { it.cropping && it.hasImage }
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize()
+                // 裁剪页盖住整个应用时，下面的内容不给读屏和键盘焦点。
+                .then(if (cropping) Modifier.clearAndSetSemantics { }.focusProperties { canFocus = false } else Modifier),
+        ) {
             val wide = maxWidth >= 600.dp
             val modal = destination == Destination.MARKET && market.showingDetail
             val density = LocalDensity.current
             val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
             val imeBottomDp = with(density) { WindowInsets.ime.getBottom(density).toDp() }
 
-            ToysBackdrop(settings = container.settings)
+            ToysBackdrop()
             if (wide) {
                 Row(modifier = Modifier.fillMaxSize()) {
                     MarketNavigation(modal, market::dismissDetails) {
@@ -398,7 +412,7 @@ private fun WorkspaceApp(
                                         .only(WindowInsetsSides.Start + WindowInsetsSides.Top + WindowInsetsSides.Bottom),
                                 )
                                 .verticalScroll(rememberScrollState()),
-                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                            containerColor = LocalGlass.current?.run { navigation(solid.surfaceContainerLow) } ?: MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
                         ) {
                             Spacer(Modifier.height(12.dp))
                             Destination.entries.filter { it != Destination.LOADER && it != Destination.SOURCES }.forEach { item ->
@@ -502,26 +516,7 @@ private fun WorkspaceApp(
                                     .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
                             ),
                     )
-                    // 列表从底栏下面滚过去：越靠近屏幕底边越淡，底栏四周不会露出半截文字。
-                    // 市场详情的面板也从这里滚过去，那时换成面板的颜色。
-                    val fade by animateColorAsState(
-                        if (modal) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.background,
-                        motionSpec(MotionSprings.Smooth),
-                        label = "dock-fade",
-                    )
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(navBottomDp + 96.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to fade.copy(alpha = 0f),
-                                    0.7f to fade.copy(alpha = 0.9f),
-                                    1f to fade,
-                                ),
-                            ),
-                    )
+                    DockFade(modal, Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(navBottomDp + 96.dp))
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -554,7 +549,42 @@ private fun WorkspaceApp(
             // 安装成功后封面飞进导航图标（demo-15）：画在最上层，不拦截触摸。
             DockFlightOverlay(dockFlights)
         }
+        BackgroundCropHost()
     }
+}
+
+/**
+ * 列表从底栏下面滚过去：越靠近屏幕底边越淡，底栏四周不会露出半截文字。
+ * 市场详情的面板也从这里滚过去，那时换成面板的颜色。
+ *
+ * 有背景图时不能盖一条纯色：改成把背景原样画在上面，再让它从透明渐变到不透明，看起来就是内容自己淡掉了。
+ */
+@Composable
+private fun DockFade(modal: Boolean, modifier: Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    if (LocalGlass.current == null) {
+        val fade by animateColorAsState(
+            if (modal) scheme.surfaceContainerLow else scheme.background,
+            motionSpec(MotionSprings.Smooth),
+            label = "dock-fade",
+        )
+        Box(modifier.background(Brush.verticalGradient(0f to fade.copy(alpha = 0f), 0.7f to fade.copy(alpha = 0.9f), 1f to fade)))
+        return
+    }
+    val tint by animateColorAsState(
+        if (modal) scheme.surfaceContainerLow else scheme.surfaceContainerLow.copy(alpha = 0f),
+        motionSpec(MotionSprings.Smooth),
+        label = "dock-fade-tint",
+    )
+    // 只有这一窄条单独成层，内容是静止的，滚动时不会重画。
+    Box(
+        modifier
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(Brush.verticalGradient(0f to Color.Transparent, 0.7f to Color.Black.copy(alpha = 0.9f), 1f to Color.Black), blendMode = BlendMode.DstIn)
+            },
+    ) { Box(Modifier.fillMaxSize().toysBackdrop(tint)) }
 }
 
 // 详情层与列表共用一棵布局树，导航区也应属于模态遮罩。
@@ -737,7 +767,7 @@ internal fun ToysDock(
             modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth(),
             shape = RoundedCornerShape(32.dp),
             // 列表会从底栏下面滚过去，所以只留一点点透明，免得文字透上来。
-            color = scheme.dock.copy(alpha = 0.94f),
+            color = LocalGlass.current?.run { navigation(solid.dock) } ?: scheme.dock.copy(alpha = 0.94f),
             border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.35f)),
             shadowElevation = 0.dp,
         ) {

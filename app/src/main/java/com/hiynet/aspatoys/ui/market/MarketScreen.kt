@@ -52,7 +52,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -87,6 +86,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -123,6 +123,7 @@ import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.components.PackageReportContent
 import com.hiynet.aspatoys.ui.components.SkeletonList
 import com.hiynet.aspatoys.ui.components.Snackbars
+import com.hiynet.aspatoys.ui.components.ToysAlertDialog
 import com.hiynet.aspatoys.ui.components.lazyRowsPanel
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.motion.MotionDurations
@@ -133,9 +134,13 @@ import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.motion.SlidingHighlightBox
 import com.hiynet.aspatoys.ui.motion.shake
 import com.hiynet.aspatoys.ui.motion.shimmerSweep
+import com.hiynet.aspatoys.ui.theme.LocalGlass
+import com.hiynet.aspatoys.ui.theme.ToysFloating
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import com.hiynet.aspatoys.ui.theme.ToysShape
+import com.hiynet.aspatoys.ui.theme.onPage
 import com.hiynet.aspatoys.ui.theme.rowHighlight
+import com.hiynet.aspatoys.ui.theme.toysBackdrop
 import com.hiynet.aspatoys.ui.theme.toysPanel
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -455,7 +460,7 @@ fun MarketScreen(
                     controller.dismissReport()
                 },
                 properties = DialogProperties(usePlatformDefaultWidth = false),
-            ) {
+            ) { ToysFloating {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth(0.9f)
@@ -489,7 +494,7 @@ fun MarketScreen(
                         ) { Text("完成") }
                     }
                 }
-            }
+            } }
         }
         }
     }
@@ -558,7 +563,7 @@ internal fun MarketConsentDialog(
             append("。")
         }
     }
-    AlertDialog(
+    ToysAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("市场服务协议与免责声明") },
         text = {
@@ -630,13 +635,13 @@ private fun ConsentGateBox(onReview: () -> Unit) {
     ) {
         Text(
             "未同意服务协议与免责声明，市场已关闭",
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.titleMedium.onPage(),
             fontWeight = FontWeight.SemiBold,
         )
         Spacer(Modifier.height(6.dp))
         Text(
             "未同意前 App 不会连接市场服务。如需使用，请重新阅读并确认相关条款。",
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall.onPage(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(12.dp))
@@ -775,9 +780,9 @@ private fun DetailLayer(
                             .fillMaxWidth()
                             .fillMaxHeight(0.9f),
                         shape = ToysShape.Large,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        color = if (LocalGlass.current != null) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
-                        Column {
+                        Column(detailBackdrop()) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -796,6 +801,11 @@ private fun DetailLayer(
         }
     }
 }
+
+/** 详情盖在列表上面，不能透出列表的字。有背景图时直接画背景再铺一层面板色，看起来和页面里的面板一样透。 */
+@Composable
+private fun detailBackdrop(): Modifier =
+    if (LocalGlass.current == null) Modifier else Modifier.toysBackdrop(MaterialTheme.colorScheme.surfaceContainerLow)
 
 /** 竖屏详情面板：外观照 ModalBottomSheet（顶部大圆角 + 把手），把手可以往下拖关闭。 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -857,10 +867,10 @@ private fun DetailSheetSurface(
             .offset { IntOffset(0, drag.roundToInt()) }
             .nestedScroll(nestedDrag),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        color = BottomSheetDefaults.ContainerColor,
+        color = if (LocalGlass.current != null) Color.Transparent else BottomSheetDefaults.ContainerColor,
         tonalElevation = 1.dp,
     ) {
-        Column(modifier = if (reducedMotion) Modifier else Modifier.animateContentSize()) {
+        Column(modifier = detailBackdrop().then(if (reducedMotion) Modifier else Modifier.animateContentSize())) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

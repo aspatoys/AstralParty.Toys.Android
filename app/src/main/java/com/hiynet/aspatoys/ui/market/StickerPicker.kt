@@ -35,7 +35,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -72,10 +71,12 @@ import com.hiynet.aspatoys.data.market.StickerCatalog
 import com.hiynet.aspatoys.data.market.StickerCategory
 import com.hiynet.aspatoys.data.market.StickerTarget
 import com.hiynet.aspatoys.data.market.filter
+import com.hiynet.aspatoys.ui.components.ToysBottomSheet
 import com.hiynet.aspatoys.ui.components.ToysIconButton
 import com.hiynet.aspatoys.ui.components.ToysPillButton
 import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.motionSpec
+import com.hiynet.aspatoys.ui.theme.ToysFloating
 import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.rowHighlight
 import com.hiynet.aspatoys.ui.theme.toysInset
@@ -88,7 +89,7 @@ import kotlinx.coroutines.launch
 internal fun StickerPicker(stickers: StickerController, target: StickerTarget) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    ModalBottomSheet(onDismissRequest = stickers::closePicker, sheetState = sheet, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+    ToysBottomSheet(onDismissRequest = stickers::closePicker, sheetState = sheet) {
         StickerPickerContent(
             stickers = stickers,
             target = target,
@@ -378,8 +379,10 @@ private fun StickerCell(
 private fun StickerPreview(stickers: StickerController, sticker: Sticker, mine: Boolean, onPick: () -> Unit, onDismiss: () -> Unit) {
     val favorite = sticker.id in stickers.favorites
     Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = ToysShape.Sheet, color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.widthIn(max = 320.dp)) {
-            StickerPreviewContent(stickers, sticker, favorite, mine, onPick)
+        ToysFloating {
+            Surface(shape = ToysShape.Sheet, color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.widthIn(max = 320.dp)) {
+                StickerPreviewContent(stickers, sticker, favorite, mine, onPick)
+            }
         }
     }
 }

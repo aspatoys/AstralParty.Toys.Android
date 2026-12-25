@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.IntOffset
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
 import com.hiynet.aspatoys.ui.components.MoreMenu
 import com.hiynet.aspatoys.ui.components.SelectionBar
+import com.hiynet.aspatoys.ui.components.ToysAlertDialog
+import com.hiynet.aspatoys.ui.components.ToysBottomSheet
 import com.hiynet.aspatoys.ui.components.ToysExpandableRow
 import com.hiynet.aspatoys.ui.components.ToysGroup
 import com.hiynet.aspatoys.ui.components.ToysIconButton
@@ -64,12 +66,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -82,6 +82,7 @@ import com.hiynet.aspatoys.ui.motion.SlidingHighlightBox
 import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
 import com.hiynet.aspatoys.ui.motion.toysShuttle
 import com.hiynet.aspatoys.ui.theme.ToysShape
+import com.hiynet.aspatoys.ui.theme.onPage
 import com.hiynet.aspatoys.ui.theme.rowHighlight
 import com.hiynet.aspatoys.ui.theme.toysPanel
 import kotlinx.coroutines.launch
@@ -199,7 +200,7 @@ fun ModsScreen(
     }
 
     if (controller.checking) {
-        AlertDialog(
+        ToysAlertDialog(
             onDismissRequest = { },
             title = { Text("正在检查") },
             text = {
@@ -216,7 +217,7 @@ fun ModsScreen(
     // 安装进度画在全局进度面板（Operations）里；检查报告等面板关掉再弹出，免得两层叠在一起。
     val report = controller.report
     if (showReport && report != null && Operations.current == null) {
-        ModalBottomSheet(
+        ToysBottomSheet(
             onDismissRequest = {
                 showReport = false
                 controller.dismissReport()
@@ -484,8 +485,8 @@ private fun SelectionTopBar(count: Int, allPicked: Boolean, onPickAll: (Boolean)
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         ToysIconButton(R.drawable.ic_close, "退出多选", onClose, Modifier.offset(x = (-12).dp))
         Row(Modifier.weight(1f).offset(x = (-8).dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("已选", style = MaterialTheme.typography.titleLarge)
-            RollingNumber(count.toLong(), style = MaterialTheme.typography.titleLarge)
+            Text("已选", style = MaterialTheme.typography.titleLarge.onPage())
+            RollingNumber(count.toLong(), style = MaterialTheme.typography.titleLarge.onPage())
         }
         ToysPillButton(if (allPicked) "取消全选" else "全选", { onPickAll(!allPicked) }, tonal = false)
     }

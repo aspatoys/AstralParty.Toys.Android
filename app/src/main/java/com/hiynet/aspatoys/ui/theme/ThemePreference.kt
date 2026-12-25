@@ -8,17 +8,6 @@ import androidx.compose.runtime.remember
 import com.hiynet.aspatoys.data.settings.AppSettings
 import com.hiynet.aspatoys.data.settings.ThemeMode
 
-@Composable
-fun rememberBackgroundImage(settings: AppSettings): State<String> {
-    val image = remember(settings) { mutableStateOf(settings.backgroundImage) }
-    DisposableEffect(settings) {
-        val unsubscribe = settings.observeBackgroundImage { image.value = it }
-        image.value = settings.backgroundImage
-        onDispose { unsubscribe() }
-    }
-    return image
-}
-
 /** Observes only appearance preferences; data-controller reload callbacks stay untouched. */
 @Composable
 fun rememberThemeMode(settings: AppSettings): State<ThemeMode> {
@@ -29,4 +18,17 @@ fun rememberThemeMode(settings: AppSettings): State<ThemeMode> {
         onDispose { unsubscribe() }
     }
     return mode
+}
+
+/** 已经保存的主题颜色，连同从背景图里取到的那个颜色：任何一个变了，导出给悬浮窗的配色就不一样。 */
+@Composable
+internal fun rememberSavedThemeColor(settings: AppSettings): State<Pair<String, Int?>> {
+    fun read() = settings.themeColor.let { it to if (it == ThemeColor.Image.preferenceValue) settings.backgroundSeed else null }
+    val color = remember(settings) { mutableStateOf(read()) }
+    DisposableEffect(settings) {
+        val unsubscribe = settings.observeAppearance { color.value = read() }
+        color.value = read()
+        onDispose { unsubscribe() }
+    }
+    return color
 }

@@ -69,6 +69,7 @@ import com.hiynet.aspatoys.ui.motion.RollingNumber
 import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
 import com.hiynet.aspatoys.ui.motion.shake
 import com.hiynet.aspatoys.ui.theme.ToysShape
+import com.hiynet.aspatoys.ui.theme.onPage
 import com.hiynet.aspatoys.ui.theme.toysPanel
 
 /** 连上之后的数据页：上面是自己的档案，下面按分类看角色、好友、战绩，或者查别的玩家。 */
@@ -248,7 +249,7 @@ private fun FilterBlock(query: String, onQuery: (String) -> Unit, placeholder: S
             Text(
                 hint,
                 Modifier.weight(1f).padding(horizontal = 4.dp),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.onPage(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
@@ -467,7 +468,7 @@ private fun PlayerCard(player: PlayerLookupResult, catalog: AccountGameCatalog, 
                 else -> "对方没有公开战绩。"
             },
             Modifier.padding(horizontal = 4.dp),
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.onPage(),
             color = scheme.onSurfaceVariant,
         )
     }

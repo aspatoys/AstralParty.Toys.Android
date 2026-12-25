@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -63,6 +62,7 @@ import com.hiynet.aspatoys.data.settings.OverlayGroup
 import com.hiynet.aspatoys.data.settings.OverlayOptions
 import com.hiynet.aspatoys.data.settings.OverlayOptionsStore
 import com.hiynet.aspatoys.ui.components.Snackbars
+import com.hiynet.aspatoys.ui.components.ToysAlertDialog
 import com.hiynet.aspatoys.ui.components.ToysExpandableRow
 import com.hiynet.aspatoys.ui.components.ToysFloatingBar
 import com.hiynet.aspatoys.ui.components.ToysGroup
@@ -82,6 +82,7 @@ import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.rotateOnExpand
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import com.hiynet.aspatoys.ui.theme.ToysShape
+import com.hiynet.aspatoys.ui.theme.onPage
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -229,7 +230,7 @@ internal fun OverlaySettings(settings: AppSettings, bottomInset: Dp, onBack: () 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     "模组分组，对应悬浮窗里的「模组配置」页",
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.onPage(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
@@ -306,7 +307,7 @@ internal fun OverlaySettings(settings: AppSettings, bottomInset: Dp, onBack: () 
 
             Text(
                 "面板的不透明度在游戏里调：打开悬浮窗，进「设置」页。",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.onPage(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
@@ -341,7 +342,7 @@ private fun percent(value: Float): String = "${(value * 100).roundToInt()}%"
 @Composable
 private fun AddGroupDialog(onAdd: (String) -> Unit, onDismiss: () -> Unit) {
     var name by rememberSaveable { mutableStateOf("") }
-    AlertDialog(
+    ToysAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("添加分组") },
         text = {

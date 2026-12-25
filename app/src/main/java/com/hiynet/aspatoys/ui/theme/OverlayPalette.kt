@@ -1,10 +1,7 @@
 package com.hiynet.aspatoys.ui.theme
 
 import android.content.Context
-import android.os.Build
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 
@@ -49,13 +46,11 @@ internal object OverlayPalette {
         Token("scrim", .32f, .18f),
     )
 
-    /** Resolves the same scheme [AstralPartyToysTheme] would use for [dark]. */
-    internal fun scheme(context: Context, dark: Boolean): ColorScheme = when {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        dark -> DarkColorScheme
-        else -> LightColorScheme
-    }
+    /**
+     * Resolves the same scheme [AstralPartyToysTheme] would use for [dark], including the saved theme colour.
+     * The translucent surfaces shown over a background image are not applied: the overlay has its own opacity.
+     */
+    internal fun scheme(context: Context, dark: Boolean): ColorScheme = savedScheme(context, dark)
 
     /** `light.role=#AARRGGBB` then `dark.role=#AARRGGBB` lines; empty when unavailable. */
     fun tokens(context: Context): String {

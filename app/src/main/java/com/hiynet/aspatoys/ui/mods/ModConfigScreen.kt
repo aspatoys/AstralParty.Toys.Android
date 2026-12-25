@@ -48,6 +48,7 @@ import com.hiynet.aspatoys.ui.components.ConfirmDialog
 import com.hiynet.aspatoys.ui.components.MessageBanner
 import com.hiynet.aspatoys.ui.components.SkeletonDetail
 import com.hiynet.aspatoys.ui.theme.ToysShape
+import com.hiynet.aspatoys.ui.theme.onPage
 
 /**
  * 模组配置独立页面：表单改值 + 文本兜底。
@@ -163,7 +164,7 @@ fun ModConfigScreen(
 
         Text(
             "保存后马上写进配置文件。支持热重载的模组立即生效，其余的下一局或下次启动生效。",
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall.onPage(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp),
         )

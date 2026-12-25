@@ -60,6 +60,7 @@ import com.hiynet.aspatoys.ui.motion.rotateOnExpand
 import com.hiynet.aspatoys.ui.theme.Gold
 import com.hiynet.aspatoys.ui.theme.GoldLight
 import com.hiynet.aspatoys.ui.theme.ToysShape
+import com.hiynet.aspatoys.ui.theme.onPage
 import com.hiynet.aspatoys.ui.theme.rowHighlight
 import com.hiynet.aspatoys.ui.theme.toysInset
 import com.hiynet.aspatoys.ui.theme.toysPanel
@@ -112,7 +113,7 @@ internal fun MatchAnalysisProgressBar(
         Text(
             if (active > 0) "并发解析回放中：$done / ${validIds.size} 局"
             else "已解析 $done / ${validIds.size} 局回放",
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall.onPage(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )

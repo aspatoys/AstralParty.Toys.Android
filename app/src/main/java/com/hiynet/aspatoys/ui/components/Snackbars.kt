@@ -1,6 +1,7 @@
 package com.hiynet.aspatoys.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import com.hiynet.aspatoys.ui.theme.ToysFloating
 import com.hiynet.aspatoys.ui.theme.ToysShape
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.withLock
@@ -204,7 +205,7 @@ private const val UndoStagger = 38
 private fun <T> UndoBarSpring() = MotionSprings.Spec360x30.spec<T>()
 
 @Composable
-private fun AnimatedVisibilityScope.UndoBar(data: SnackbarData, reducedMotion: Boolean, onAction: () -> Unit) {
+private fun AnimatedVisibilityScope.UndoBar(data: SnackbarData, reducedMotion: Boolean, onAction: () -> Unit) = ToysFloating {
     val colors = undoBarColors()
     val visuals = data.visuals
     Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.BottomCenter) {
@@ -295,7 +296,7 @@ fun ToysFloatingBar(
 
 /** 浮在页面底部的深色条：从下方弹入，退场时下沉。 */
 @Composable
-private fun FloatingSurface(visible: Boolean, modifier: Modifier, content: @Composable (UndoBarColors) -> Unit) {
+private fun FloatingSurface(visible: Boolean, modifier: Modifier, content: @Composable (UndoBarColors) -> Unit) = ToysFloating {
     val reducedMotion = rememberReducedMotion()
     AnimatedVisibility(
         visible = visible,

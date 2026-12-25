@@ -51,7 +51,9 @@ import com.hiynet.aspatoys.ui.components.ToysMenuItem
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.ValidatedField
+import com.hiynet.aspatoys.ui.theme.ToysFloating
 import com.hiynet.aspatoys.ui.theme.ToysShape
+import com.hiynet.aspatoys.ui.theme.onPage
 import com.hiynet.aspatoys.ui.theme.toysInset
 import com.hiynet.aspatoys.ui.theme.toysPanel
 import kotlinx.coroutines.delay
@@ -108,14 +110,16 @@ private fun ProgressPill(visible: Boolean, text: String, modifier: Modifier) {
         exit = fadeOut(),
         label = "customize-progress",
     ) {
-        Surface(shape = ToysShape.Full, color = MaterialTheme.colorScheme.surfaceContainerHighest, shadowElevation = 4.dp) {
-            Row(
-                Modifier.heightIn(min = 40.dp).padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                Text(shown, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        ToysFloating {
+            Surface(shape = ToysShape.Full, color = MaterialTheme.colorScheme.surfaceContainerHighest, shadowElevation = 4.dp) {
+                Row(
+                    Modifier.heightIn(min = 40.dp).padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Text(shown, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
     }
@@ -128,7 +132,7 @@ fun CustomizePanel(modifier: Modifier = Modifier, content: @Composable ColumnSco
 
 @Composable
 fun HintText(text: String, modifier: Modifier = Modifier, error: Boolean = false) {
-    Text(text, modifier, style = MaterialTheme.typography.bodySmall,
+    Text(text, modifier, style = MaterialTheme.typography.bodySmall.onPage(),
         color = if (error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
 }
 

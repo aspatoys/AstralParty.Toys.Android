@@ -12,6 +12,7 @@ import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.ui.components.BlockedRow
 import com.hiynet.aspatoys.ui.components.MoreMenu
 import com.hiynet.aspatoys.ui.components.RefreshAction
+import com.hiynet.aspatoys.ui.components.ToysAlertDialog
 import com.hiynet.aspatoys.ui.components.ToysGroup
 import com.hiynet.aspatoys.ui.components.ToysGroupScope
 import com.hiynet.aspatoys.ui.components.ToysMenuItem
@@ -36,7 +37,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -146,7 +146,7 @@ private fun SchemeList(controller: CharacterController, onBack: () -> Unit, bott
     }
     if (createOpen) {
         var name by remember { mutableStateOf("") }
-        AlertDialog(onDismissRequest = { createOpen = false }, title = { Text("新建角色方案") }, text = {
+        ToysAlertDialog(onDismissRequest = { createOpen = false }, title = { Text("新建角色方案") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text("方案名称") }, singleLine = true)
                 HintText("先给搭配起个名字，之后再添加人物皮肤")
@@ -233,7 +233,7 @@ private fun SchemeMetaDialog(name0: String, author0: String, desc0: String, onDi
     var name by remember { mutableStateOf(name0) }
     var author by remember { mutableStateOf(author0) }
     var desc by remember { mutableStateOf(desc0) }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("编辑方案信息") }, text = {
+    ToysAlertDialog(onDismissRequest = onDismiss, title = { Text("编辑方案信息") }, text = {
         DialogColumn {
             OutlinedTextField(name, { name = it }, label = { Text("方案名称") }, singleLine = true)
             OutlinedTextField(author, { author = it }, label = { Text("作者") }, singleLine = true)
@@ -350,7 +350,7 @@ private fun RuleDialog(controller: CharacterController, schemeId: String, rule: 
     val duplicate = scheme?.rules?.any { it.id != rule?.id && it.heroId == hero && it.targetSkinItemId == target } == true
     val needsOfficial = source != CharacterController.Source.CUSTOM
     val valid = hero > 0 && !duplicate && (!needsOfficial || official != 0)
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (rule == null) "添加人物皮肤" else "编辑人物皮肤") }, text = {
+    ToysAlertDialog(onDismissRequest = onDismiss, title = { Text(if (rule == null) "添加人物皮肤" else "编辑人物皮肤") }, text = {
         DialogColumn {
             PickerField("选人物", cat.heroes.map { it.id to it.name.ifBlank { "角色 ${it.id}" } }, hero, {
                 if (it != hero) { hero = it; target = 0; official = 0; pkg = "" }
@@ -447,7 +447,7 @@ private fun PackageEditor(controller: CharacterController, manifest: CharacterMa
     framesAction?.let { action ->
         var fps by remember { mutableStateOf("15") }
         var loop by remember { mutableStateOf(action !in setOf("Show", "Talent", "Die", "Lose")) }
-        AlertDialog(onDismissRequest = { framesAction = null }, title = { Text("导入「${CharacterSkinFormat.actionLabel(action)}」动画") }, text = {
+        ToysAlertDialog(onDismissRequest = { framesAction = null }, title = { Text("导入「${CharacterSkinFormat.actionLabel(action)}」动画") }, text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 HintText("已选 ${framesUris.size} 张图片，按文件名排序。")
                 NumberField("帧率 (1~120)", fps, { fps = it })

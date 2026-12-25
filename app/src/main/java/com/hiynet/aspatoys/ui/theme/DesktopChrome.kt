@@ -1,10 +1,8 @@
 package com.hiynet.aspatoys.ui.theme
 
-import android.os.Build
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -14,23 +12,32 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
-import com.hiynet.aspatoys.data.settings.AppSettings
-import com.hiynet.aspatoys.data.settings.BackgroundImages
+import kotlin.math.ceil
 
 /** Desktop motion.css timing. Compose animations still honor the system animator scale. */
 object ToysMotion {
@@ -40,48 +47,71 @@ object ToysMotion {
     val Easing = CubicBezierEasing(0.2f, 0.7f, 0.2f, 1f)
 }
 
-/** A static, GPU-blurred image: scrolling and tab changes never restart a background animation. */
+/**
+ * 整个应用最底下的一层：页面底色，设了背景图就画图，再盖一层薄薄的页面底色（见 [Glass.veil]）。
+ *
+ * 虚化在 [Appearance] 里提前算好，这里只是画一张静态的图，滚动和切页都不会重新计算，
+ * Android 9–11 上也一样有效。
+ */
 @Composable
-fun ToysBackdrop(settings: AppSettings, modifier: Modifier = Modifier) {
-    val imageName by rememberBackgroundImage(settings)
+fun ToysBackdrop(modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val images = remember(context, settings) { BackgroundImages(context, settings) }
-    val customImage by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, imageName) {
-        value = runCatching { images.load(imageName)?.asImageBitmap() }.getOrNull()
-    }
-    val base = MaterialTheme.colorScheme.background
-    val dark = base.luminance() < 0.5f
+    val density = LocalDensity.current.density
+    val appearance = remember(context) { Appearance.get(context) }
+    Box(modifier.fillMaxSize().onSizeChanged { appearance.resize(it.width, it.height, density) }.toysBackdrop())
+}
 
-    Box(modifier = modifier.fillMaxSize().background(base)) {
-        val imported = customImage
-        if (imported != null && imageName.isNotEmpty()) {
-            val supportsGpuBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-            val imageModifier = if (supportsGpuBlur) {
-                Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { scaleX = 1.12f; scaleY = 1.12f }
-                    .blur(24.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
-            } else {
-                Modifier.fillMaxSize()
+/**
+ * 画和 [ToysBackdrop] 一样的底，并且对齐到窗口里的同一个位置，看上去就像直接透到最下面。
+ *
+ * 浮在页面上、又不该露出下面内容的整块东西（市场详情、底栏后面的渐隐）用它，
+ * 上面再铺 [tint]（面板色）就和页面里的面板一样。没有背景图时只画 [tint]，不透明。
+ */
+@Composable
+internal fun Modifier.toysBackdrop(tint: Color = Color.Transparent): Modifier {
+    val context = LocalContext.current
+    val appearance = remember(context) { Appearance.get(context) }
+    val base = MaterialTheme.colorScheme.background
+    val veil = LocalGlass.current?.veil
+    val place = remember { BackdropPlace() }
+    return this
+        .onGloballyPositioned { place.update(it) }
+        .drawBehind {
+            drawRect(base)
+            val picture = appearance.shown?.bitmap
+            if (veil != null) {
+                val window = place.window
+                if (picture != null && window != IntSize.Zero) translate(-place.offset.x, -place.offset.y) { drawCovering(picture, window) }
+                drawRect(veil)
             }
-            Image(
-                bitmap = imported,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = imageModifier,
-            )
-            // Android 9–11 上 Modifier.blur 不生效，提高前景渐变遮罩不透明度以保证文字可读性。
-            val gradientStops = when {
-                dark && supportsGpuBlur -> listOf(base.copy(alpha = 0.50f), base.copy(alpha = 0.72f), base.copy(alpha = 0.94f))
-                dark -> listOf(base.copy(alpha = 0.72f), base.copy(alpha = 0.84f), base.copy(alpha = 0.96f))
-                supportsGpuBlur -> listOf(base.copy(alpha = 0.83f), base.copy(alpha = 0.90f), base.copy(alpha = 0.97f))
-                else -> listOf(base.copy(alpha = 0.90f), base.copy(alpha = 0.94f), base.copy(alpha = 0.98f))
-            }
-            Box(
-                Modifier.fillMaxSize().background(Brush.verticalGradient(gradientStops)),
-            )
+            if (tint.alpha > 0f) drawRect(tint)
         }
+}
+
+/** 这一块在窗口里的位置。只在绘制时读，位置变了只重画，不重组。 */
+private class BackdropPlace {
+    var offset by mutableStateOf(Offset.Zero)
+        private set
+    var window by mutableStateOf(IntSize.Zero)
+        private set
+
+    fun update(coordinates: LayoutCoordinates) {
+        offset = coordinates.positionInRoot()
+        window = coordinates.findRootCoordinates().size
     }
+}
+
+/** 居中铺满 [area]，不变形、不露边。图已经按屏幕比例裁好，正常情况下就是一比一放上去。 */
+private fun DrawScope.drawCovering(image: ImageBitmap, area: IntSize) {
+    val scale = maxOf(area.width.toFloat() / image.width, area.height.toFloat() / image.height)
+    val width = ceil(image.width * scale).toInt()
+    val height = ceil(image.height * scale).toInt()
+    drawImage(
+        image,
+        dstOffset = IntOffset((area.width - width) / 2, (area.height - height) / 2),
+        dstSize = IntSize(width, height),
+        filterQuality = FilterQuality.Low,
+    )
 }
 
 /** Cosmetic only: leaves click handling, hit targets and accessibility semantics with the caller. */

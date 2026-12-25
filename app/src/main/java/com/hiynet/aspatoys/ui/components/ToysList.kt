@@ -62,6 +62,7 @@ import com.hiynet.aspatoys.ui.motion.rotateOnExpand
 import com.hiynet.aspatoys.ui.theme.AstralPartyToysTheme
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import com.hiynet.aspatoys.ui.theme.ToysShape
+import com.hiynet.aspatoys.ui.theme.onPage
 import com.hiynet.aspatoys.ui.theme.rowHighlight
 import com.hiynet.aspatoys.ui.theme.toysPanel
 
@@ -90,7 +91,7 @@ fun ToysGroup(
         if (title != null) {
             Text(
                 title,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.onPage(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
@@ -321,6 +322,8 @@ fun ToysSliderRow(
     onValueChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    /** 松手（或键盘调完）时调用，适合在这里保存。 */
+    onValueChangeFinished: (() -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.45f).padding(start = 12.dp, end = 12.dp, top = 10.dp)) {
@@ -331,6 +334,7 @@ fun ToysSliderRow(
         Slider(
             value = value,
             onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished,
             enabled = enabled,
             valueRange = range,
             modifier = Modifier.semantics { contentDescription = title; stateDescription = valueText },
@@ -475,7 +479,7 @@ private fun RowLayout(
 
 /** 行尾箭头：会进入下一页。 */
 @Composable
-private fun RowChevron() {
+internal fun RowChevron() {
     Icon(
         painter = painterResource(R.drawable.ic_chevron_right),
         contentDescription = null,

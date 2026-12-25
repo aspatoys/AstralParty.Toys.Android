@@ -3,7 +3,6 @@ package com.hiynet.aspatoys.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -43,7 +42,7 @@ fun ConfirmDialog(
         }
     }
     val scheme = MaterialTheme.colorScheme
-    AlertDialog(
+    ToysAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {

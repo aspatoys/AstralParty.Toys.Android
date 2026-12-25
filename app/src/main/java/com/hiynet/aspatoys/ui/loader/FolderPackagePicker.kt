@@ -1,5 +1,6 @@
 package com.hiynet.aspatoys.ui.loader
 
+import com.hiynet.aspatoys.ui.components.ToysAlertDialog
 import com.hiynet.aspatoys.ui.components.ToysPopover
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
@@ -34,7 +35,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -106,7 +106,7 @@ internal fun FolderPackagePickerDialog(
         query = ""
     }
 
-    AlertDialog(
+    ToysAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("选择包体文件夹") },
         text = {

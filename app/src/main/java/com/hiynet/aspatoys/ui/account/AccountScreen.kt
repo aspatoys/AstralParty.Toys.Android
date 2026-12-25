@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,6 +31,7 @@ import com.hiynet.aspatoys.ui.components.ConfirmDialog
 import com.hiynet.aspatoys.ui.components.InfoLine
 import com.hiynet.aspatoys.ui.components.MessageBanner
 import com.hiynet.aspatoys.ui.components.MoreMenu
+import com.hiynet.aspatoys.ui.components.ToysAlertDialog
 import com.hiynet.aspatoys.ui.components.ToysChoiceRow
 import com.hiynet.aspatoys.ui.components.ToysExpandableRow
 import com.hiynet.aspatoys.ui.components.ToysGroup
@@ -43,6 +43,7 @@ import com.hiynet.aspatoys.ui.components.ToysRow
 import com.hiynet.aspatoys.ui.components.ToysTopBar
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.motion.toysShuttle
+import com.hiynet.aspatoys.ui.theme.onPage
 
 /** 「我的账号」当前在哪一步：先看说明，再连接，连上之后看数据。 */
 private enum class AccountStage { CONSENT, CONNECT, DATA }
@@ -202,7 +203,7 @@ private fun AccountConnect(
             Text(
                 "先退出游戏。连接会把正在玩的同一个账号顶下线。",
                 Modifier.padding(horizontal = 4.dp),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.onPage(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -297,7 +298,7 @@ private fun AccountTutorialDialog(
     onOpenLoader: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    ToysAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("获取登录信息教程") },
         text = {

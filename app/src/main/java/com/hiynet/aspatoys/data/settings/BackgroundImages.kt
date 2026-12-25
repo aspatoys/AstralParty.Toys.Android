@@ -2,7 +2,6 @@ package com.hiynet.aspatoys.data.settings
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import kotlinx.coroutines.Dispatchers
@@ -54,7 +53,7 @@ class BackgroundImages(context: Context, private val settings: AppSettings) {
             }
             ensureActive()
             val previous = settings.backgroundImage
-            settings.backgroundImage = target.name
+            settings.replaceBackground(target.name)
             committed = true
             imageFile(previous)?.delete()
         } finally {
@@ -66,12 +65,41 @@ class BackgroundImages(context: Context, private val settings: AppSettings) {
 
     suspend fun reset() = withContext(Dispatchers.IO) {
         val previous = settings.backgroundImage
-        settings.backgroundImage = ""
+        settings.replaceBackground("")
         imageFile(previous)?.delete()
     }
 
-    suspend fun load(name: String): Bitmap? = withContext(Dispatchers.IO) {
-        imageFile(name)?.takeIf { it.isFile }?.let { BitmapFactory.decodeFile(it.path) }
+    /** 整张图，长边不超过 [maxSide]。用完就放掉，不要留着。 */
+    suspend fun load(name: String, maxSide: Int = Int.MAX_VALUE): Bitmap? = withContext(Dispatchers.IO) {
+        val file = imageFile(name)?.takeIf { it.isFile } ?: return@withContext null
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+            val scale = minOf(1f, maxSide.toFloat() / maxOf(info.size.width, info.size.height))
+            if (scale < 1f) decoder.setTargetSize(
+                (info.size.width * scale).roundToInt().coerceAtLeast(1),
+                (info.size.height * scale).roundToInt().coerceAtLeast(1),
+            )
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+    }
+
+    /** [frame] 在宽高 [width] × [height] 的屏幕上露出的那一块。原图不够大时不放大，画的时候再放。可能就是 [full] 本身。 */
+    suspend fun crop(full: Bitmap, frame: BackgroundFrame, width: Int, height: Int): Bitmap = withContext(Dispatchers.Default) {
+        val rect = frame.crop(full.width, full.height, width.toFloat() / height)
+        val scale = minOf(1f, width / rect.width)
+        val left = rect.left.roundToInt().coerceIn(0, full.width - 1)
+        val top = rect.top.roundToInt().coerceIn(0, full.height - 1)
+        val cropped = Bitmap.createBitmap(
+            full, left, top,
+            rect.width.roundToInt().coerceIn(1, full.width - left),
+            rect.height.roundToInt().coerceIn(1, full.height - top),
+        )
+        val result = BackgroundPixels.shrink(
+            cropped,
+            (cropped.width * scale).roundToInt().coerceAtLeast(1),
+            (cropped.height * scale).roundToInt().coerceAtLeast(1),
+        )
+        if (cropped !== full && cropped !== result) cropped.recycle()
+        result
     }
 
     private fun imageFile(name: String): File? =

@@ -24,13 +24,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -65,6 +63,8 @@ import com.hiynet.aspatoys.data.apps.InstalledAppsAccess
 import com.hiynet.aspatoys.data.apps.TargetApp
 import com.hiynet.aspatoys.data.apps.TargetApps
 import com.hiynet.aspatoys.ui.components.Snackbars
+import com.hiynet.aspatoys.ui.components.ToysAlertDialog
+import com.hiynet.aspatoys.ui.components.ToysBottomSheet
 import com.hiynet.aspatoys.ui.components.ToysPillButton
 import com.hiynet.aspatoys.ui.components.ToysSearchField
 import com.hiynet.aspatoys.ui.motion.shake
@@ -94,7 +94,7 @@ fun TargetAppPicker(
     if (!visible) return
     var manual by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+    ToysBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -362,7 +362,7 @@ private fun ManualPackageDialog(
     var rejectCount by remember { mutableIntStateOf(0) }
     val trimmed = value.trim()
     val valid = AndroidPaths.isValidPackageName(trimmed)
-    AlertDialog(
+    ToysAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("手动输入包名") },
         text = {

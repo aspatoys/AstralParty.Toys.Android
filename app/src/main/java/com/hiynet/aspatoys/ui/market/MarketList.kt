@@ -57,6 +57,7 @@ import com.hiynet.aspatoys.ui.motion.RollingNumber
 import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
 import com.hiynet.aspatoys.ui.motion.shake
 import com.hiynet.aspatoys.ui.theme.ToysShape
+import com.hiynet.aspatoys.ui.theme.onPage
 import com.hiynet.aspatoys.ui.theme.rowHighlight
 
 /** 列表上方：搜索框、模组 / 资源分段器、排序和筛选。 */
@@ -401,7 +402,7 @@ internal fun MarketFooter(controller: MarketController) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-            Text("正在加载更多…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("正在加载更多…", style = MaterialTheme.typography.bodySmall.onPage(), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -409,6 +410,6 @@ internal fun MarketFooter(controller: MarketController) {
 @Composable
 private fun FooterText(text: String) {
     Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-        Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(text, style = MaterialTheme.typography.bodySmall.onPage(), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

@@ -43,14 +43,57 @@ class AppSettings(context: Context) {
         set(value) { prefs.edit().putString(KeyThemeMode, value.preferenceValue).apply() }
 
     /** Empty selects the bundled backdrop. Only app-private imported filenames are stored. */
-    var backgroundImage: String
+    val backgroundImage: String
         get() = prefs.getString(KeyBackgroundImage, "") ?: ""
-        set(value) { prefs.edit().putString(KeyBackgroundImage, value).apply() }
 
-    fun observeBackgroundImage(onChanged: (String) -> Unit): () -> Unit {
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == KeyBackgroundImage) onChanged(backgroundImage)
-        }
+    /** 背景图露出哪一块；换图时一起换掉。 */
+    var backgroundFrame: BackgroundFrame
+        get() = BackgroundFrame.decode(prefs.getString(KeyBackgroundFrame, null))
+        set(value) { prefs.edit().putString(KeyBackgroundFrame, value.encode()).apply() }
+
+    /** 背景图的虚化，0 是完全清楚。 */
+    var backgroundBlur: Int
+        get() = prefs.getInt(KeyBackgroundBlur, DefaultBackgroundBlur).coerceIn(0, MaxBackgroundBlur)
+        set(value) { prefs.edit().putInt(KeyBackgroundBlur, value.coerceIn(0, MaxBackgroundBlur)).apply() }
+
+    /** 有背景图时界面有多透明，数值越大越透。 */
+    var interfaceTransparency: Int
+        get() = prefs.getInt(KeyTransparency, DefaultTransparency).coerceIn(0, MaxTransparency)
+        set(value) { prefs.edit().putInt(KeyTransparency, value.coerceIn(0, MaxTransparency)).apply() }
+
+    /** 主题颜色，格式见 `ui/theme/ThemeColor`；空串是跟随系统壁纸。 */
+    var themeColor: String
+        get() = prefs.getString(KeyThemeColor, "") ?: ""
+        set(value) { prefs.edit().putString(KeyThemeColor, value).apply() }
+
+    /** 从现在这张背景图里取到的颜色；换了图还没重新取时是 null。 */
+    val backgroundSeed: Int?
+        get() = prefs.getString(KeyBackgroundSeed, null)?.split('|')
+            ?.takeIf { it.size == 2 && it[0] == backgroundImage }?.get(1)?.toLongOrNull(16)?.toInt()
+
+    fun saveBackgroundSeed(image: String, argb: Int) {
+        prefs.edit().putString(KeyBackgroundSeed, "$image|%08X".format(argb)).apply()
+    }
+
+    /** 上次量到的背景明暗，下次启动时图还没读出来就能先用上。竖屏和横屏露出的不一样，各记一份。 */
+    fun backgroundTone(landscape: Boolean): BackgroundTone? =
+        prefs.getString(toneKey(landscape), null)?.split('|')
+            ?.takeIf { it.size == 3 && it[0] == backgroundImage && it[1] == backgroundFrame.encode() }?.let { BackgroundTone.decode(it[2]) }
+
+    fun saveBackgroundTone(landscape: Boolean, image: String, frame: BackgroundFrame, tone: BackgroundTone) {
+        prefs.edit().putString(toneKey(landscape), "$image|${frame.encode()}|${tone.encode()}").apply()
+    }
+
+    private fun toneKey(landscape: Boolean) = if (landscape) "$KeyBackgroundTone.landscape" else KeyBackgroundTone
+
+    /** 换图时取景一起清掉，中间不会拿旧取景去裁新图。 */
+    fun replaceBackground(image: String) {
+        prefs.edit().putString(KeyBackgroundImage, image).remove(KeyBackgroundFrame).apply()
+    }
+
+    /** 背景、透明度、主题颜色里有任何一项变了。 */
+    fun observeAppearance(onChanged: () -> Unit): () -> Unit {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key == null || key in AppearanceKeys) onChanged() }
         prefs.registerOnSharedPreferenceChangeListener(listener)
         return { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
@@ -264,6 +307,11 @@ class AppSettings(context: Context) {
         const val MaxRecentStickers = 24
         const val MaxFavoriteStickers = 200
 
+        const val MaxBackgroundBlur = 100
+        const val DefaultBackgroundBlur = 0
+        const val MaxTransparency = 60
+        const val DefaultTransparency = 40
+
         private val VoterLock = Any()
 
         const val PrivilegeShizuku = "shizuku"
@@ -279,6 +327,15 @@ class AppSettings(context: Context) {
         private const val KeyLanguage = "ui.language"
         private const val KeyThemeMode = "ui.theme"
         private const val KeyBackgroundImage = "ui.background"
+        private const val KeyBackgroundFrame = "ui.background.frame"
+        private const val KeyBackgroundBlur = "ui.background.blur"
+        private const val KeyBackgroundTone = "ui.background.tone"
+        private const val KeyBackgroundSeed = "ui.background.seed"
+        private const val KeyTransparency = "ui.transparency"
+        private const val KeyThemeColor = "ui.themeColor"
+        private val AppearanceKeys = setOf(
+            KeyBackgroundImage, KeyBackgroundFrame, KeyBackgroundBlur, KeyBackgroundSeed, KeyTransparency, KeyThemeColor,
+        )
         private const val KeyPrivilegeMode = "privilege.mode"
         private const val KeyGamePackage = "game.package"
         private const val KeyOnboardingCompleted = "onboarding.completed"

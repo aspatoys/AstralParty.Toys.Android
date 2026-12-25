@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
@@ -29,7 +30,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.ui.motion.RollingReel
+import com.hiynet.aspatoys.ui.theme.LocalGlass
 import com.hiynet.aspatoys.ui.theme.ToysShape
+import com.hiynet.aspatoys.ui.theme.onPage
 import com.hiynet.aspatoys.ui.theme.toysPressFeedback
 
 /**
@@ -57,7 +60,7 @@ fun ToysTopBar(
             }
             Text(
                 title,
-                style = if (onBack != null) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                style = (if (onBack != null) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium).onPage(),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
@@ -70,7 +73,7 @@ fun ToysTopBar(
         if (!subtitle.isNullOrBlank()) {
             Text(
                 subtitle,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.onPage(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 4.dp),
             )
@@ -147,7 +150,8 @@ fun ToysPillButton(
         colors = if (tonal) {
             ButtonDefaults.buttonColors(containerColor = scheme.primaryContainer, contentColor = scheme.onPrimaryContainer)
         } else {
-            ButtonDefaults.textButtonColors()
+            // 有背景图时垫一层面板色，写在图上也看得清。
+            ButtonDefaults.textButtonColors(containerColor = if (LocalGlass.current != null) scheme.surfaceContainerLow else Color.Transparent)
         },
         contentPadding = PaddingValues(horizontal = 14.dp),
         interactionSource = interactions,

@@ -25,7 +25,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +41,7 @@ import com.hiynet.aspatoys.data.resources.GameResourceMods
 import com.hiynet.aspatoys.data.resources.ResourcePack
 import com.hiynet.aspatoys.installer.ShizukuShell
 import com.hiynet.aspatoys.ui.components.RefreshAction
+import com.hiynet.aspatoys.ui.components.ToysAlertDialog
 import com.hiynet.aspatoys.ui.components.ToysGroup
 import com.hiynet.aspatoys.ui.components.ToysIconButton
 import com.hiynet.aspatoys.ui.components.ToysLazyList
@@ -266,7 +266,7 @@ private fun ResourcePackEditor(pack: ResourcePack, enabledHere: Boolean, control
     var name by remember(pack.id) { mutableStateOf(pack.name) }
     var confirmDelete by remember(pack.id) { mutableStateOf(false) }
     var removing by remember(pack.id) { mutableStateOf<String?>(null) }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text("资源 MOD") }, text = {
+    ToysAlertDialog(onDismissRequest = onDismiss, title = { Text("资源 MOD") }, text = {
         DialogColumn {
             OutlinedTextField(name, { name = it }, label = { Text("名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             if (name.trim() != pack.name) TextButton(onClick = { controller.rename(pack.id, name) },

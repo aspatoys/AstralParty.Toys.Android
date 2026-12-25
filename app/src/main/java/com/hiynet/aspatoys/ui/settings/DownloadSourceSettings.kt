@@ -44,6 +44,7 @@ import com.hiynet.aspatoys.ui.motion.ErrorCapsule
 import com.hiynet.aspatoys.ui.motion.MotionExpandable
 import com.hiynet.aspatoys.ui.motion.shake
 import com.hiynet.aspatoys.ui.theme.ToysShape
+import com.hiynet.aspatoys.ui.theme.onPage
 
 /** 下载源：选一个，或者填自己的镜像，可以先测哪个快。应用和加载器的更新共用，设置页和加载器页都能进来。 */
 @Composable
@@ -141,7 +142,7 @@ internal fun DownloadSourceSettings(bottomInset: Dp, onBack: () -> Unit) {
 
         Text(
             "更新应用和加载器都从选中的源下载。",
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall.onPage(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp),
         )

@@ -1,21 +1,21 @@
 package com.hiynet.aspatoys.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.unit.dp
 
 /** 备用浅色配色（系统低于 Android 12 或不支持动态配色时使用）。 */
@@ -117,6 +117,7 @@ private val ToysShapes = Shapes(
  * - 浅色：页面 = surfaceContainer，面板 = surfaceContainerLowest（白）；
  * - 深色：页面 = background，面板 = surfaceContainer（比页面亮一档）。
  *
+ * 设了背景图时再由 [glassOf] 把这些底色变成半透明。
  * 游戏内悬浮窗取的是未换过的原始配色（见 [OverlayPalette.scheme]），不受影响。
  */
 internal fun ColorScheme.layered(): ColorScheme =
@@ -132,15 +133,21 @@ val ColorScheme.rowHighlight: Color get() = if (isDark) surfaceContainerHigh els
 /** 分段器的轨道和滑块（demo-05）。滑块必须比轨道亮，看起来才是浮起来的。 */
 internal val ColorScheme.segmentTrack: Color get() = if (isDark) surfaceContainerHigh else surfaceContainerHighest
 internal val ColorScheme.segmentPill: Color
-    get() = if (isDark) onSurface.copy(alpha = 0.16f).compositeOver(segmentTrack) else surfaceContainerLowest
+    get() = when {
+        !isDark -> surfaceContainerLowest
+        // 半透明时下面可能是很亮的图，滑块少提亮一点，字才够清楚。
+        segmentTrack.alpha < 1f -> onSurface.copy(alpha = 0.13f).compositeOver(segmentTrack)
+        else -> onSurface.copy(alpha = 0.16f).compositeOver(segmentTrack)
+    }
 
 /** 悬浮在列表上方的底栏。 */
 internal val ColorScheme.dock: Color get() = if (isDark) surfaceContainerHigh else surface
 
 /**
- * Android 原生主题：
- * 默认开启 Material You 动态配色（基于用户壁纸生成调色板），
- * 低于 Android 12 (API 31) 时回退至经典配色。
+ * 应用主题。配色来自设置里的「主题颜色」，默认是壁纸动态配色（Android 12 以下用备用配色）；
+ * 设了背景图时再换成半透明的版本，见 [Glass]。
+ *
+ * @param dynamicColor 传 false 时不看设置，固定用备用配色，给预览和测试用。
  */
 @Composable
 fun AstralPartyToysTheme(
@@ -149,18 +156,26 @@ fun AstralPartyToysTheme(
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val appearance = if (dynamicColor && !LocalInspectionMode.current) remember(context) { Appearance.get(context) } else null
+    val source = if (appearance == null) { if (darkTheme) DarkColorScheme else LightColorScheme } else {
+        val configuration = LocalConfiguration.current // 系统换壁纸会触发配置变化，动态配色要跟着重新读。
+        remember(context, configuration, darkTheme, appearance.themeColor, appearance.imageSeed) {
+            themeScheme(context, darkTheme, appearance.themeColor, appearance.imageSeed)
         }
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
+    }
+    val solid = remember(source) { source.layered() }
+    val glass = if (appearance?.hasImage != true) null else {
+        val tone = appearance.tone
+        val transparency = appearance.transparency
+        remember(solid, transparency, tone) { glassOf(solid, transparency, tone) }
     }
 
-    MaterialTheme(
-        colorScheme = remember(colorScheme) { colorScheme.layered() },
-        typography = Typography,
-        shapes = ToysShapes,
-        content = content,
-    )
+    CompositionLocalProvider(LocalGlass provides glass) {
+        MaterialTheme(
+            colorScheme = glass?.scheme ?: solid,
+            typography = Typography,
+            shapes = ToysShapes,
+            content = content,
+        )
+    }
 }

@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -39,6 +38,7 @@ import androidx.compose.ui.unit.Dp
 import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.ui.components.MoreMenu
 import com.hiynet.aspatoys.ui.components.RefreshAction
+import com.hiynet.aspatoys.ui.components.ToysAlertDialog
 import com.hiynet.aspatoys.ui.components.ToysFilterButton
 import com.hiynet.aspatoys.ui.components.ToysGroup
 import com.hiynet.aspatoys.ui.components.ToysMenuItem
@@ -137,7 +137,7 @@ internal fun CardCustomizationScreen(controller: CardCustomizationController, on
             )
         }
     }
-    if (create) AlertDialog(onDismissRequest = { create = false }, title = { Text("新建卡牌方案") }, text = {
+    if (create) ToysAlertDialog(onDismissRequest = { create = false }, title = { Text("新建卡牌方案") }, text = {
         OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("方案名称") }, singleLine = true, modifier = Modifier.testTag("cards.profile.name"))
     }, confirmButton = { TextButton(onClick = { create = false; controller.create(name) }, enabled = name.isNotBlank()) { Text("创建") } }, dismissButton = { TextButton(onClick = { create = false }) { Text("取消") } })
     delete?.let { id ->
@@ -179,7 +179,7 @@ internal fun CardCustomizationScreen(controller: CardCustomizationController, on
         onConfirm = { restoreDefault = false; controller.apply(CardPackageStore.GameDefault) },
         onDismiss = { restoreDefault = false },
     )
-    if (addCard && editing != null) AlertDialog(onDismissRequest = { addCard = false }, title = { Text("添加卡面") }, text = {
+    if (addCard && editing != null) ToysAlertDialog(onDismissRequest = { addCard = false }, title = { Text("添加卡面") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("填写 Win 版使用的卡牌名称、数字 ID 或素材名，例如 UT_HandCard_10001。", style = MaterialTheme.typography.bodySmall)
             OutlinedTextField(binding, onValueChange = { binding = it }, label = { Text("卡牌名称 / ID / 素材名") }, singleLine = true)

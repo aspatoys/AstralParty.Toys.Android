@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -49,6 +48,7 @@ import com.hiynet.aspatoys.data.contentpatcher.ContentPatchDocument
 import com.hiynet.aspatoys.data.contentpatcher.ContentPatchEntry
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
 import com.hiynet.aspatoys.ui.components.MoreMenu
+import com.hiynet.aspatoys.ui.components.ToysAlertDialog
 import com.hiynet.aspatoys.ui.components.ToysFilterButton
 import com.hiynet.aspatoys.ui.components.ToysFilterToggle
 import com.hiynet.aspatoys.ui.components.ToysGroup
@@ -324,7 +324,7 @@ private fun AddCardDialog(onDismiss: () -> Unit, onPick: (String) -> Unit) {
     var input by rememberSaveable { mutableStateOf("") }
     val key = ContentPackManager.normalizeCardTextureKey(input)
     val valid = ContentPackManager.isValidAssetKey(key)
-    AlertDialog(
+    ToysAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("按编号添加卡面") },
         text = {

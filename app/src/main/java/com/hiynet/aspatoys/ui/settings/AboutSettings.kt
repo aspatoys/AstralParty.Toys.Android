@@ -28,6 +28,7 @@ import com.hiynet.aspatoys.ui.components.ToysRow
 import com.hiynet.aspatoys.ui.components.ToysTopBar
 import com.hiynet.aspatoys.ui.components.rememberDiagnosticExport
 import com.hiynet.aspatoys.ui.components.rememberUrlOpener
+import com.hiynet.aspatoys.ui.theme.onPage
 
 @Composable
 internal fun AboutSettings(settings: AppSettings, bottomInset: Dp, onBack: () -> Unit) {
@@ -49,10 +50,10 @@ internal fun AboutSettings(settings: AppSettings, bottomInset: Dp, onBack: () ->
                 modifier = Modifier.size(64.dp),
             )
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Astral Party Toys", style = MaterialTheme.typography.titleLarge)
+                Text("Astral Party Toys", style = MaterialTheme.typography.titleLarge.onPage())
                 Text(
                     "${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）",
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.onPage(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -85,7 +86,7 @@ internal fun AboutSettings(settings: AppSettings, bottomInset: Dp, onBack: () ->
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TextButton(onClick = { openUrl(ForgeTermsUrl) }) {
-                Text("用户协议", style = MaterialTheme.typography.bodySmall)
+                Text("用户协议", style = MaterialTheme.typography.bodySmall.onPage())
             }
             Text(
                 "|",
@@ -93,7 +94,7 @@ internal fun AboutSettings(settings: AppSettings, bottomInset: Dp, onBack: () ->
                 color = MaterialTheme.colorScheme.outlineVariant,
             )
             TextButton(onClick = { openUrl(ForgePrivacyUrl) }) {
-                Text("隐私协议", style = MaterialTheme.typography.bodySmall)
+                Text("隐私协议", style = MaterialTheme.typography.bodySmall.onPage())
             }
         }
     }

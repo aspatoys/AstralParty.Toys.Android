@@ -55,7 +55,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -101,6 +100,7 @@ import com.hiynet.aspatoys.ui.motion.RollingNumber
 import com.hiynet.aspatoys.ui.motion.RollingPercent
 import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.motion.shimmerSweep
+import com.hiynet.aspatoys.ui.theme.ToysFloating
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import com.hiynet.aspatoys.ui.theme.ToysShape
 import kotlinx.coroutines.delay
@@ -386,7 +386,7 @@ fun BoxScope.OperationHost(pillBottomPadding: Dp) {
             sheetState.hide()
             if (!sheetState.isVisible && Operations.current === operation) action()
         }
-        ModalBottomSheet(
+        ToysBottomSheet(
             onDismissRequest = { if (Operations.current === operation) Operations.collapse() },
             sheetState = sheetState,
         ) {
@@ -402,7 +402,7 @@ fun BoxScope.OperationHost(pillBottomPadding: Dp) {
 
 /** 收起后的小胶囊：状态标记 + 标题 + 现在在做什么。点它重新展开面板。 */
 @Composable
-private fun OperationPill(operation: Operations.Operation, onClick: () -> Unit) {
+private fun OperationPill(operation: Operations.Operation, onClick: () -> Unit) = ToysFloating {
     val scheme = MaterialTheme.colorScheme
     Surface(
         onClick = onClick,

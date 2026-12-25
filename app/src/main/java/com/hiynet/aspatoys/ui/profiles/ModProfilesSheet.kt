@@ -17,7 +17,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -39,6 +38,7 @@ import com.hiynet.aspatoys.ui.components.MessageBanner
 import com.hiynet.aspatoys.ui.components.MoreMenu
 import com.hiynet.aspatoys.ui.components.Pill
 import com.hiynet.aspatoys.ui.components.SkeletonList
+import com.hiynet.aspatoys.ui.components.ToysBottomSheet
 import com.hiynet.aspatoys.ui.components.ToysFilterToggle
 import com.hiynet.aspatoys.ui.components.ToysGroup
 import com.hiynet.aspatoys.ui.components.ToysGroupScope
@@ -54,6 +54,7 @@ import com.hiynet.aspatoys.ui.motion.ErrorCapsule
 import com.hiynet.aspatoys.ui.motion.shake
 import com.hiynet.aspatoys.ui.motion.toysShuttle
 import com.hiynet.aspatoys.ui.theme.ToysShape
+import com.hiynet.aspatoys.ui.theme.onPage
 import java.time.Instant
 
 /** 模组方案面板，挂在外壳上：概览和模组页都从这里切换。 */
@@ -61,7 +62,7 @@ import java.time.Instant
 @Composable
 fun ModProfilesSheet(profiles: ModProfilesController) {
     val step = profiles.step ?: return
-    ModalBottomSheet(
+    ToysBottomSheet(
         onDismissRequest = profiles::close,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { !profiles.working }),
         containerColor = MaterialTheme.colorScheme.background,
@@ -280,7 +281,7 @@ fun ProfileStrip(profiles: ModProfilesController, enabled: Boolean) {
             Text(
                 "模组方案",
                 Modifier.weight(1f).padding(horizontal = 4.dp),
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.onPage(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             ToysPillButton("管理", { profiles.open() }, tonal = false)

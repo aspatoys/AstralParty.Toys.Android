@@ -31,6 +31,7 @@ import com.hiynet.aspatoys.ui.components.ToysPillButton
 import com.hiynet.aspatoys.ui.components.ToysRow
 import com.hiynet.aspatoys.ui.components.ToysSwitchRow
 import com.hiynet.aspatoys.ui.components.ToysTopBar
+import com.hiynet.aspatoys.ui.theme.onPage
 
 @Composable
 fun UpdateAutomation() {
@@ -110,7 +111,7 @@ internal fun UpdateSettings(bottomInset: Dp, onBack: () -> Unit) {
 
         Text(
             "安装时由系统确认，不会清空数据。第一次安装需要允许本应用安装未知应用。",
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall.onPage(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 4.dp),
         )

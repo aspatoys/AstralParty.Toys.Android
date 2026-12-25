@@ -7,6 +7,7 @@ import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.ui.components.BlockedRow
 import com.hiynet.aspatoys.ui.components.MoreMenu
 import com.hiynet.aspatoys.ui.components.RefreshAction
+import com.hiynet.aspatoys.ui.components.ToysAlertDialog
 import com.hiynet.aspatoys.ui.components.ToysExpandableRow
 import com.hiynet.aspatoys.ui.components.ToysFilterButton
 import com.hiynet.aspatoys.ui.components.ToysGroup
@@ -30,7 +31,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -185,7 +185,7 @@ internal fun AudioScreen(controller: AudioController, onBack: () -> Unit, bottom
     }
     volumeRow?.let { row ->
         var value by remember(row.key) { mutableFloatStateOf(row.rule?.volume ?: 1f) }
-        AlertDialog(onDismissRequest = { volumeRow = null }, title = { Text("音量倍率") }, text = {
+        ToysAlertDialog(onDismissRequest = { volumeRow = null }, title = { Text("音量倍率") }, text = {
             Column {
                 Text(row.item.label, style = MaterialTheme.typography.bodySmall)
                 Text("%.2f×".format(value), style = MaterialTheme.typography.titleMedium)
@@ -324,7 +324,7 @@ private fun SchemeMetaDialog(
     var author by rememberSaveable { mutableStateOf(initialAuthor) }
     var description by rememberSaveable { mutableStateOf(initialDescription) }
     val idValid = !askId || AudioSchemes.validId(id.trim())
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = {
+    ToysAlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = {
         DialogColumn {
             if (askId) ValidatedField(if (idValid) null else if (id.isBlank()) "不能为空" else "ID 格式不对") { field ->
                 OutlinedTextField(id, { id = it }, label = { Text("方案 ID（目录名）") }, singleLine = true, isError = !idValid,
