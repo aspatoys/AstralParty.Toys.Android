@@ -38,7 +38,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -61,7 +60,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -108,8 +106,6 @@ import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
@@ -117,32 +113,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.hiynet.aspatoys.core.AspatoysProtocol
-import com.hiynet.aspatoys.data.market.MarketClient
 import com.hiynet.aspatoys.data.market.MarketListItem
-import com.hiynet.aspatoys.data.market.MarketModDetail
-import com.hiynet.aspatoys.data.market.MarketModVersion
-import com.hiynet.aspatoys.data.market.ResourceDetail
 import com.hiynet.aspatoys.data.market.ResourceListItem
-import com.hiynet.aspatoys.data.market.ResourceVersion
-import com.hiynet.aspatoys.data.market.StickerKind
-import com.hiynet.aspatoys.data.market.StickerTarget
-import com.hiynet.aspatoys.data.mods.ModPlatforms
 import com.hiynet.aspatoys.ui.Destination
 import com.hiynet.aspatoys.ui.LocalDockFlights
-import com.hiynet.aspatoys.ui.components.CoverThumb
-import com.hiynet.aspatoys.ui.components.EmphasisButton
-import com.hiynet.aspatoys.ui.components.MessageBanner
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.components.PackageReportContent
-import com.hiynet.aspatoys.ui.components.Pill
-import com.hiynet.aspatoys.ui.components.SkeletonBlock
-import com.hiynet.aspatoys.ui.components.SkeletonDetail
-import com.hiynet.aspatoys.ui.components.SkeletonLine
 import com.hiynet.aspatoys.ui.components.SkeletonList
 import com.hiynet.aspatoys.ui.components.Snackbars
 import com.hiynet.aspatoys.ui.components.lazyRowsPanel
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
-import com.hiynet.aspatoys.ui.format.Formats
 import com.hiynet.aspatoys.ui.motion.MotionDurations
 import com.hiynet.aspatoys.ui.motion.MotionEasing
 import com.hiynet.aspatoys.ui.motion.MotionSprings
@@ -154,7 +134,6 @@ import com.hiynet.aspatoys.ui.motion.shimmerSweep
 import com.hiynet.aspatoys.ui.theme.ToysMotion
 import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.rowHighlight
-import com.hiynet.aspatoys.ui.theme.toysInset
 import com.hiynet.aspatoys.ui.theme.toysPanel
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -438,7 +417,8 @@ fun MarketScreen(
             val shown = rememberLatest(detail, keep = detailOpen)
             val header = rememberLatest(modHeader, keep = detailOpen)
             val requestedVersion = rememberLatest(controller.detailRequestedVersion, keep = detailOpen)
-            MarketDetailSheet(controller, shown, header, requestedVersion, sheetInset)
+            val page = remember(shown, controller.baseUrl) { shown?.let { detailPage(controller, it) } }
+            MarketDetailContent(controller, page, header, controller.detailError, requestedVersion, sheetInset)
         }
 
         DetailLayer(
@@ -450,7 +430,8 @@ fun MarketScreen(
             val shown = rememberLatest(resDetail, keep = resDetailOpen)
             val header = rememberLatest(resHeader, keep = resDetailOpen)
             val requestedVersion = rememberLatest(controller.resourceDetailRequestedVersion, keep = resDetailOpen)
-            ResourceDetailSheet(controller, shown, header, requestedVersion, sheetInset)
+            val page = remember(shown, controller.baseUrl) { shown?.let { detailPage(controller, it) } }
+            MarketDetailContent(controller, page, header, controller.resourceDetailError, requestedVersion, sheetInset)
         }
         }
 
@@ -533,291 +514,6 @@ private fun KeepPlaceOnRelayout(state: LazyListState, headers: Int, columns: Int
         kept[0] = item
         kept[1] = target
         state.requestScrollToItem(target)
-    }
-}
-
-@Composable
-private fun MarketDetailSheet(
-    controller: MarketController,
-    detail: MarketModDetail?,
-    header: CardHeader?,
-    requestedVersion: String? = null,
-    bottomInset: Dp = 0.dp,
-) {
-    val context = LocalContext.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(bottom = bottomInset + 28.dp),
-    ) {
-        val error = controller.detailError
-
-        if (error != null) {
-            MessageBanner(error)
-        } else if (header == null) {
-            SkeletonDetail()
-        } else {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.shake(failureTrigger(header.key)),
-            ) {
-                CoverThumb(
-                    path = controller.covers[header.coverKey],
-                    modifier = Modifier.coverAnchor(header.key).cardMorph(header.key, MorphPart.Cover).size(84.dp),
-                    fallback = header.title,
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        header.title,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.cardMorph(header.key, MorphPart.Title),
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    if (detail == null) {
-                        // 卡片头已经到位，其余部分还在路上。
-                        SkeletonLine(0.45f, 11.dp)
-                        return@Column
-                    }
-                    Text(
-                        buildString {
-                            if (detail.author.isNotBlank()) append(detail.author)
-                            append(" · v").append(detail.latestVersion.ifBlank { "?" })
-                            append(" · ").append(Formats.count(detail.downloads)).append(" 次下载")
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (detail.tags.isNotEmpty()) {
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            detail.tags.take(6).forEach { Pill(it) }
-                        }
-                    }
-                }
-            }
-
-            if (detail == null) {
-                DetailBodySkeleton()
-                return@Column
-            }
-
-            if (detail.summary.isNotBlank()) {
-                Spacer(Modifier.height(12.dp))
-                Text(detail.summary, style = MaterialTheme.typography.bodyMedium)
-            }
-
-            if (detail.id.isNotBlank()) {
-                StickerSection(controller.stickers, StickerTarget(StickerKind.MOD, detail.id), Modifier.padding(top = 16.dp))
-                val webUrl = remember(controller.baseUrl, detail.id) {
-                    MarketClient.modWebUrl(controller.baseUrl, detail.id)
-                }
-                Spacer(Modifier.height(12.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    ExternalLinkButton(webUrl, "在浏览器查看模组详情 ↗")
-                    if (isHttpUrl(detail.repositoryUrl)) {
-                        ExternalLinkButton(detail.repositoryUrl, "源码仓库 ↗", outlined = false)
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(12.dp))
-            VersionHeading(detail.versions.size)
-            Spacer(Modifier.height(8.dp))
-            val matchedRequested = remember(detail.versions, requestedVersion) {
-                requestedVersion?.let { wanted ->
-                    detail.versions.firstOrNull { it.version.equals(wanted, ignoreCase = true) }
-                }
-            }
-            val orderedVersions = remember(detail.versions, matchedRequested) {
-                if (matchedRequested == null) detail.versions
-                else listOf(matchedRequested) + detail.versions.filterNot { it === matchedRequested }
-            }
-            if (!requestedVersion.isNullOrBlank() && matchedRequested == null && detail.versions.isNotEmpty()) {
-                MessageBanner(
-                    text = "链接指定的版本 v$requestedVersion 未在当前列表找到，可从下方选择其他版本。",
-                    container = MaterialTheme.colorScheme.secondaryContainer,
-                    content = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-                Spacer(Modifier.height(8.dp))
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (detail.versions.isEmpty()) {
-                    Text(
-                        "市场没有登记版本信息，无法下载。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                orderedVersions.forEach { version ->
-                    val isLatest = version.version.equals(detail.latestVersion, ignoreCase = true)
-                    val isRequested = matchedRequested != null && version === matchedRequested
-                    VersionRow(
-                        version = version,
-                        isLatest = isLatest,
-                        isRequested = isRequested,
-                        emphasize = if (matchedRequested != null) isRequested else isLatest,
-                        downloading = controller.download != null,
-                        progress = controller.download?.takeIf { it.modId == detail.id && it.version == version.version },
-                        onDownload = { controller.downloadVersion(version) },
-                    )
-                }
-            }
-
-            val body = detail.description.ifBlank { detail.readme }
-            if (body.isNotBlank()) {
-                Spacer(Modifier.height(16.dp))
-                HorizontalDivider()
-                Spacer(Modifier.height(12.dp))
-                Text("说明", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(6.dp))
-                Text(body, style = MaterialTheme.typography.bodySmall)
-            }
-
-            if (detail.repositoryUrl.isNotBlank() || detail.license.isNotBlank()) {
-                Spacer(Modifier.height(12.dp))
-                HorizontalDivider()
-                Spacer(Modifier.height(12.dp))
-                if (detail.repositoryUrl.isNotBlank()) {
-                    val repoClickable = isHttpUrl(detail.repositoryUrl)
-                    Text(
-                        "仓库：${detail.repositoryUrl}",
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            textDecoration = if (repoClickable) TextDecoration.Underline else TextDecoration.None,
-                        ),
-                        color = if (repoClickable) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = if (repoClickable) {
-                            Modifier.clickable { openExternalLink(context, detail.repositoryUrl) }.padding(vertical = 4.dp)
-                        } else {
-                            Modifier
-                        },
-                    )
-                }
-                if (detail.license.isNotBlank()) {
-                    Text(
-                        "许可证：${detail.license}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun VersionRow(
-    version: MarketModVersion,
-    isLatest: Boolean,
-    isRequested: Boolean,
-    emphasize: Boolean,
-    downloading: Boolean,
-    progress: DownloadState?,
-    onDownload: () -> Unit,
-) {
-    val windowsOnly = ModPlatforms.windowsOnly(version.platforms)
-    VersionRowFrame(
-        version = version.version,
-        isLatest = isLatest,
-        isRequested = isRequested,
-        facts = buildString {
-            if (version.sizeBytes > 0) append(Formats.bytes(version.sizeBytes)).append(" · ")
-            append("SDK ").append(version.sdkVersion.ifBlank { "未声明" })
-            // 仅 Windows 写在按钮左边，这里不重复。
-            version.platformBadge?.takeIf { !windowsOnly }?.let { append(" · ").append(it) }
-            if (!version.hosted) append(" · 作者直链")
-            if (version.publishedAt.isNotBlank()) append(" · ").append(Formats.dateTime(version.publishedAt))
-        },
-        changelog = version.changelog,
-        windowsOnly = windowsOnly,
-        emphasize = emphasize,
-        downloading = downloading,
-        progress = progress,
-        onDownload = onDownload,
-    )
-}
-
-/**
- * 一个版本：版本号、几项数据、更新说明，右边是安装按钮。模组和资源共用。
- * 只支持 Windows 的版本，按钮左边多一块标签；窄屏或大字体下标签和按钮挪到下面一行，不去挤左边的文字。
- */
-@Composable
-private fun VersionRowFrame(
-    version: String,
-    isLatest: Boolean,
-    isRequested: Boolean,
-    facts: String,
-    changelog: String,
-    windowsOnly: Boolean,
-    emphasize: Boolean,
-    downloading: Boolean,
-    progress: DownloadState?,
-    onDownload: () -> Unit,
-) {
-    val info: @Composable (Modifier) -> Unit = { modifier ->
-        Column(modifier) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("v$version", style = MaterialTheme.typography.titleSmall)
-                if (isRequested) {
-                    Spacer(Modifier.width(6.dp))
-                    Pill("链接指定", MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer)
-                }
-                if (isLatest) {
-                    Spacer(Modifier.width(6.dp))
-                    Pill("最新", MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
-                }
-            }
-            Spacer(Modifier.height(2.dp))
-            Text(facts, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (changelog.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(changelog, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-    // 详情里只有主推版本（链接指定版本或最新版）是主按钮；其余退成线框，一屏不再并排一串实心按钮。
-    val button: @Composable () -> Unit = {
-        EmphasisButton(primary = emphasize, onClick = onDownload, enabled = !downloading) {
-            DownloadButtonLabel(progress, if (windowsOnly) RowAction.WINDOWS_ONLY.label else if (emphasize) "下载并安装" else "安装此版本")
-        }
-    }
-    val row = Modifier.fillMaxWidth().toysInset(ToysShape.Medium).padding(12.dp)
-    if (!windowsOnly) {
-        Row(row, verticalAlignment = Alignment.CenterVertically) {
-            info(Modifier.weight(1f))
-            Spacer(Modifier.width(8.dp))
-            button()
-        }
-        return
-    }
-    BoxWithConstraints(row) {
-        val beside = maxWidth.value / LocalDensity.current.fontScale >= 420
-        if (beside) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                info(Modifier.weight(1f))
-                WindowsOnlyTag()
-                button()
-            }
-        } else {
-            Column {
-                info(Modifier.fillMaxWidth())
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    WindowsOnlyTag()
-                    button()
-                }
-            }
-        }
     }
 }
 
@@ -928,206 +624,11 @@ internal fun resourceTypeLabel(type: String): String = when (type.lowercase()) {
     else -> type.ifBlank { "资源" }
 }
 
-@Composable
-private fun ResourceDetailSheet(
-    controller: MarketController,
-    detail: ResourceDetail?,
-    header: CardHeader?,
-    requestedVersion: String? = null,
-    bottomInset: Dp = 0.dp,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(bottom = bottomInset + 28.dp),
-    ) {
-        if (controller.resourceDetailError != null) {
-            MessageBanner(controller.resourceDetailError!!)
-        } else if (header == null) {
-            SkeletonDetail()
-        } else {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.shake(failureTrigger(header.key)),
-            ) {
-                CoverThumb(
-                    path = controller.covers[header.coverKey],
-                    modifier = Modifier.coverAnchor(header.key).cardMorph(header.key, MorphPart.Cover).size(84.dp),
-                    fallback = header.title,
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    if (detail != null) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Pill(detail.typeName.ifBlank { resourceTypeLabel(detail.type) })
-                            if (detail.contentRating != "general" && detail.contentRating.isNotBlank()) {
-                                Pill(detail.contentRating)
-                            }
-                        }
-                        Spacer(Modifier.height(4.dp))
-                    }
-                    Text(
-                        header.title,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.cardMorph(header.key, MorphPart.Title),
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    if (detail == null) {
-                        SkeletonLine(0.45f, 11.dp)
-                        return@Column
-                    }
-                    Text(
-                        buildString {
-                            if (detail.author.isNotBlank()) append(detail.author)
-                            append(" · v").append(detail.latestVersion.ifBlank { "?" })
-                            append(" · ").append(Formats.count(detail.downloads)).append(" 次下载")
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            if (detail == null) {
-                DetailBodySkeleton()
-                return@Column
-            }
-
-            if (detail.summary.isNotBlank()) {
-                Spacer(Modifier.height(12.dp))
-                Text(detail.summary, style = MaterialTheme.typography.bodyMedium)
-            }
-
-            if (detail.id.isNotBlank()) {
-                StickerSection(controller.stickers, StickerTarget(StickerKind.RESOURCE, detail.id), Modifier.padding(top = 16.dp))
-                val webUrl = remember(controller.baseUrl, detail.id) {
-                    MarketClient.resourceWebUrl(controller.baseUrl, detail.id)
-                }
-                Spacer(Modifier.height(12.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    ExternalLinkButton(webUrl, "在浏览器查看资源详情 ↗")
-                    if (isHttpUrl(detail.repositoryUrl)) {
-                        ExternalLinkButton(detail.repositoryUrl, "源码仓库 ↗", outlined = false)
-                    }
-                }
-            }
-
-            if (detail.type.lowercase() in setOf("card_skin", "character_skin", "audio_skin")) {
-                Spacer(Modifier.height(10.dp))
-                MessageBanner(
-                    text = "该旧版皮肤包下载后将自动转换为 Content Patcher 内容包，并停用旧版冲突皮肤模组。",
-                    container = MaterialTheme.colorScheme.secondaryContainer,
-                    content = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-            }
-
-            Spacer(Modifier.height(16.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(12.dp))
-            VersionHeading(detail.versions.size)
-            Spacer(Modifier.height(8.dp))
-            val matchedRequested = remember(detail.versions, requestedVersion) {
-                requestedVersion?.let { wanted ->
-                    detail.versions.firstOrNull { it.version.equals(wanted, ignoreCase = true) }
-                }
-            }
-            val orderedVersions = remember(detail.versions, matchedRequested) {
-                if (matchedRequested == null) detail.versions
-                else listOf(matchedRequested) + detail.versions.filterNot { it === matchedRequested }
-            }
-            if (!requestedVersion.isNullOrBlank() && matchedRequested == null && detail.versions.isNotEmpty()) {
-                MessageBanner(
-                    text = "链接指定的版本 v$requestedVersion 未在当前列表找到，可从下方选择其他版本。",
-                    container = MaterialTheme.colorScheme.secondaryContainer,
-                    content = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-                Spacer(Modifier.height(8.dp))
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                orderedVersions.forEach { version ->
-                    val isLatest = version.version.equals(detail.latestVersion, ignoreCase = true)
-                    val isRequested = matchedRequested != null && version === matchedRequested
-                    ResourceVersionRow(
-                        version = version,
-                        isLatest = isLatest,
-                        isRequested = isRequested,
-                        emphasize = if (matchedRequested != null) isRequested else isLatest,
-                        downloading = controller.download != null,
-                        progress = controller.download?.takeIf { it.modId == detail.id && it.version == version.version },
-                        onDownload = { controller.downloadResourceVersion(version) },
-                    )
-                }
-            }
-
-            val body = detail.description.ifBlank { detail.readme }
-            if (body.isNotBlank()) {
-                Spacer(Modifier.height(16.dp))
-                HorizontalDivider()
-                Spacer(Modifier.height(12.dp))
-                Text("说明", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(6.dp))
-                Text(body, style = MaterialTheme.typography.bodySmall)
-            }
-
-            if (detail.credits.isNotEmpty() || detail.license.isNotBlank()) {
-                Spacer(Modifier.height(12.dp))
-                HorizontalDivider()
-                Spacer(Modifier.height(12.dp))
-                if (detail.license.isNotBlank()) {
-                    Text("许可证：${detail.license}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                detail.credits.forEach { c ->
-                    Text(
-                        "${c.role.ifBlank { "致谢" }}：${c.name}" + if (c.note.isNotBlank()) "（${c.note}）" else "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ResourceVersionRow(
-    version: ResourceVersion,
-    isLatest: Boolean,
-    isRequested: Boolean,
-    emphasize: Boolean,
-    downloading: Boolean,
-    progress: DownloadState?,
-    onDownload: () -> Unit,
-) {
-    val windowsOnly = ModPlatforms.windowsOnly(version.platforms)
-    VersionRowFrame(
-        version = version.version,
-        isLatest = isLatest,
-        isRequested = isRequested,
-        facts = buildString {
-            if (version.sizeBytes > 0) append(Formats.bytes(version.sizeBytes))
-            if (version.fileCount > 0) append(" · ").append(version.fileCount).append(" 文件")
-            version.platformBadge?.takeIf { !windowsOnly }?.let { append(" · ").append(it) }
-            if (version.publishedAt.isNotBlank()) append(" · ").append(Formats.dateTime(version.publishedAt))
-        },
-        changelog = version.changelog,
-        windowsOnly = windowsOnly,
-        emphasize = emphasize,
-        downloading = downloading,
-        progress = progress,
-        onDownload = onDownload,
-    )
-}
-
-private fun isHttpUrl(url: String): Boolean =
+internal fun isHttpUrl(url: String): Boolean =
     url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)
 
 @Composable
-private fun ExternalLinkButton(url: String, label: String, outlined: Boolean = true) {
+internal fun ExternalLinkButton(url: String, label: String, outlined: Boolean = true) {
     val context = LocalContext.current
     var copied by remember(url) { mutableIntStateOf(0) }
     val modifier = Modifier.shimmerSweep(copied, shape = ToysShape.Full)
@@ -1136,7 +637,7 @@ private fun ExternalLinkButton(url: String, label: String, outlined: Boolean = t
     else TextButton(onClick = open, modifier = modifier) { Text(label) }
 }
 
-private fun openExternalLink(context: Context, url: String, onCopied: () -> Unit = {}) {
+internal fun openExternalLink(context: Context, url: String, onCopied: () -> Unit = {}) {
     val trimmed = url.trim()
     if (!isHttpUrl(trimmed)) return
     val target = AspatoysProtocol.withInternalOrigin(trimmed) ?: trimmed
@@ -1402,18 +903,6 @@ private fun DetailSheetSurface(
     }
 }
 
-/** 卡片头已经就位、正文还在加载时的占位。 */
-@Composable
-private fun DetailBodySkeleton() {
-    Column(modifier = Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SkeletonLine(1f, 11.dp)
-        SkeletonLine(0.92f, 11.dp)
-        SkeletonLine(0.6f, 11.dp)
-        Spacer(Modifier.height(8.dp))
-        repeat(2) { SkeletonBlock(modifier = Modifier.fillMaxWidth(), height = 64.dp, corner = 12.dp) }
-    }
-}
-
 // ============================== 封面起飞点（demo-15） ==============================
 
 /** 各卡片封面在根坐标里的位置，安装成功时封面从这里起飞；只在布局阶段写、起飞时读。 */
@@ -1443,22 +932,6 @@ private val LocalShownFailure = compositionLocalOf<InstallFailure?> { null }
 @Composable
 internal fun failureTrigger(cardKey: String): Long? =
     LocalShownFailure.current?.takeIf { it.cardKey == cardKey }?.serial
-
-/** 「版本」小标题，后面跟着版本数（里程表数字）。 */
-@Composable
-private fun VersionHeading(count: Int) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("版本", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-        if (count > 0) {
-            Spacer(Modifier.width(6.dp))
-            RollingNumber(
-                count.toString(),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
 
 /**
  * 下载按钮的文字：没在下这个版本时是 [idle]；[compact] 用于列表行，下载时只写百分比；正在下时显示阶段，下载阶段的百分比用里程表数字按位滚动。

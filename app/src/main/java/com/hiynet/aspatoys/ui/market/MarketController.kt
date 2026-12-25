@@ -2,6 +2,10 @@ package com.hiynet.aspatoys.ui.market
 
 import androidx.compose.runtime.derivedStateOf
 import com.hiynet.aspatoys.data.market.CheckIssue
+import com.hiynet.aspatoys.data.market.ResourcePreview
+import com.hiynet.aspatoys.data.market.newerMarketVersion
+import com.hiynet.aspatoys.data.mods.SdkVersions
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
@@ -459,6 +463,17 @@ class MarketController(
         applyFilters()
     }
 
+    /** 看某位作者的全部作品：收起详情，按作者名搜索当前这一栏。 */
+    fun showAuthor(author: String) {
+        // 先说明用户在市场里逛起来了，收起详情后就不会跳回来处。
+        onNavigation(MarketNavigation.BROWSED)
+        clearDetails()
+        tag = ""
+        resourceType = ""
+        query = author.trim()
+        submitSearch()
+    }
+
     fun submitSearch() {
         searched = query.trim()
         applyFilters()
@@ -494,6 +509,8 @@ class MarketController(
                 resourceDetail = loaded
                 stickers.refresh(listOf(StickerTarget(StickerKind.RESOURCE, loaded.id)), force = true)
                 ensureCover("res:${loaded.id}", loaded.coverUrl)
+                resourceDetailLoading = false
+                if (installedResources.isEmpty()) installedResources = withContext(Dispatchers.IO) { installedResourceIndex() }
             } catch (failure: MarketException) {
                 if (isActive) resourceDetailError = failure.message
             } catch (failure: Exception) {
@@ -758,6 +775,9 @@ class MarketController(
                 detail = loaded
                 stickers.refresh(listOf(StickerTarget(StickerKind.MOD, loaded.id)), force = true)
                 ensureCover(loaded.id, loaded.coverUrl)
+                detailLoading = false
+                // 从别的页面直接打开详情时列表还没加载过，主按钮要知道装没装。读加载器可能要等 Shizuku，放在内容之后。
+                if (installedVersions.isEmpty()) installedVersions = withContext(Dispatchers.IO) { installedIndex() }
             } catch (failure: MarketException) {
                 if (isActive) detailError = failure.message
             } catch (failure: Exception) {
@@ -779,6 +799,31 @@ class MarketController(
         detailTargetId = null
         detailRequestedVersion = null
         detailError = null
+    }
+
+    /** 详情主按钮：没装就安装，有新版就更新，已经是这一版就写已安装。 */
+    internal fun detailAction(target: StickerTarget, version: String, windowsOnly: Boolean): DetailAction {
+        val id = modKey(target.id)
+        if (target.kind == StickerKind.RESOURCE) {
+            val installed = installedResources[id].orEmpty()
+            return DetailAction.of(version, windowsOnly, installed, SdkVersions.compare(version, installed) > 0, builtIn = false)
+        }
+        val entry = installedVersions[id]
+        val installed = entry?.let { it.version.ifBlank { "?" } }.orEmpty()
+        return DetailAction.of(version, windowsOnly, installed, newerMarketVersion(version, installed), builtIn = id in container.builtInModIds)
+    }
+
+    /** 拉取资源的预览图，和封面共用一份缓存。 */
+    suspend fun loadPreviews(id: String, previews: List<ResourcePreview>) = coroutineScope {
+        val gate = Semaphore(3)
+        for (preview in previews) {
+            val key = previewKey(id, preview)
+            if (key in covers) continue
+            launch {
+                val file = withContext(Dispatchers.IO) { gate.withPermit { container.coverStore.ensure(client, baseUrl, key, preview.url) } }
+                if (file != null) covers = covers + (key to file.path)
+            }
+        }
     }
 
     /** 详情页里选中的版本；为空时按市场登记的 latestVersion 取。 */
@@ -1206,3 +1251,6 @@ internal fun modUpdates(
         if (item.updatable) put(entry.name, item)
     }
 }
+
+/** 预览图在 [MarketController.covers] 里的键。 */
+internal fun previewKey(resourceId: String, preview: ResourcePreview): String = "preview:$resourceId:${preview.sha256.ifBlank { preview.url }.take(16)}"

@@ -149,7 +149,7 @@ internal fun marketVersion(value: String): String =
 
 private val versionPrefix = Regex("^[vV](?=[0-9])")
 
-private fun newerMarketVersion(latest: String, installed: String): Boolean {
+internal fun newerMarketVersion(latest: String, installed: String): Boolean {
     val a = marketVersion(latest)
     val b = marketVersion(installed)
     if (a.firstOrNull()?.isDigit() != true || b.firstOrNull()?.isDigit() != true) return false
