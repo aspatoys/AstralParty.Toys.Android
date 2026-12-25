@@ -1,0 +1,44 @@
+name: 功能建议 / Feature Request
+description: 为 AstralParty.Toys.Android 提出新功能想法或交互优化建议
+title: "[Feature] "
+labels:
+  - enhancement
+body:
+  - type: dropdown
+    id: module
+    attributes:
+      label: 涉及模块
+      options:
+        - 加载器安装与更新
+        - 游戏内悬浮窗与变速
+        - MOD 管理与市场
+        - 自定义（内容包 / 卡面 / 角色 / 音效 / 字体 / 主页背景）
+        - 资源 MOD 与跨端兼容
+        - 与 Windows 端协作同步
+        - 界面体验与其它
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与痛点
+      description: 描述你现在在手机端使用时的不便之处，或希望解决的问题。
+      placeholder: 当我想要 ... 时，目前只能 ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: 期望的实现方案
+      description: 描述你希望功能如何呈现或操作。
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 补充参考或截图（选填）
+    validations:
+      required: false
