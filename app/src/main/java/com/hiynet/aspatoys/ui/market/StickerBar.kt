@@ -52,6 +52,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -112,80 +113,130 @@ private const val CollapsedLines = 3
 
 /**
  * 列表行最下面的一排回应：只占一行，放不下的收成「+N」，行尾是添加按钮。没有回应时整排不显示。
- * 动图在这里只显示静态的一帧，滚动时才不卡。
+ * 动图在这里只显示静态的一帧，滚动时跳过 BoxWithConstraints 子组合与逐位数字动画，避免掉帧。
  */
 @Composable
-internal fun StickerStrip(stickers: StickerController, target: StickerTarget, onMore: () -> Unit, modifier: Modifier = Modifier) {
+internal fun StickerStrip(
+    stickers: StickerController,
+    target: StickerTarget,
+    onMore: () -> Unit,
+    modifier: Modifier = Modifier,
+    availableWidth: Dp = Dp.Unspecified,
+) {
     val items = stickers.state(target)?.stickers.orEmpty()
-    MotionExpandable(items.isNotEmpty(), modifier) {
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-            val widths = rememberPillWidths(items)
-            val measure = rememberCountMeasure()
-            val density = LocalDensity.current
-            val shown = with(density) {
-                stickersThatFit(widths, Gap.roundToPx(), constraints.maxWidth, AddWidth.roundToPx()) { hidden ->
+    if (items.isEmpty()) return
+    val content: @Composable (Int) -> Unit = { maxWidthPx ->
+        val widths = rememberPillWidths(items)
+        val measure = rememberCountMeasure()
+        val density = LocalDensity.current
+        val shown = remember(widths, maxWidthPx, density, measure) {
+            with(density) {
+                stickersThatFit(widths, Gap.roundToPx(), maxWidthPx, AddWidth.roundToPx()) { hidden ->
                     measure("+$hidden") + (PillEnd * 2).roundToPx()
                 }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Pills(items.take(shown)) { StickerPill(stickers, target, it, animate = false) }
-                val hidden = items.size - shown
-                if (hidden > 0) {
-                    PillSurface(
-                        color = MaterialTheme.colorScheme.rowHighlight,
-                        label = "还有 $hidden 种贴纸",
-                        clickLabel = "打开详情",
-                        onClick = onMore,
-                    ) {
-                        RollingNumber("+$hidden", Modifier.padding(horizontal = PillEnd), countStyle(), MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            items.take(shown).forEach { item ->
+                key(item.stickerId) {
+                    Box(Modifier.padding(end = Gap)) {
+                        StickerPill(stickers, target, item, animate = false, lightweight = true)
                     }
                 }
-                Spacer(Modifier.weight(1f))
-                AddIcon(stickers, target)
             }
+            val hidden = items.size - shown
+            if (hidden > 0) {
+                PillSurface(
+                    color = MaterialTheme.colorScheme.rowHighlight,
+                    label = "还有 $hidden 种贴纸",
+                    clickLabel = "打开详情",
+                    onClick = onMore,
+                    pressFeedback = false,
+                ) {
+                    Text(
+                        "+$hidden",
+                        modifier = Modifier.padding(horizontal = PillEnd),
+                        style = countStyle(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            AddIcon(stickers, target)
+        }
+    }
+    if (availableWidth != Dp.Unspecified) {
+        Box(modifier.fillMaxWidth()) {
+            content(with(LocalDensity.current) { availableWidth.roundToPx() })
+        }
+    } else {
+        BoxWithConstraints(modifier.fillMaxWidth()) {
+            content(constraints.maxWidth)
         }
     }
 }
 
-/**
- * 这几张并排的卡片里，贴纸最多的那张要占几行（不超过 [maxLines]，都没有时是 0）。
- * 同一行的卡片都按它留高度，下面才对得齐。
- */
+/** 一整行卡片的贴纸排布：一次测量同时算出共享行数和每张卡能放几枚，避免重复测字。 */
+internal data class CardRowStickerLayout(val lines: Int, val fitsPerCard: List<Int>)
+
 @Composable
-internal fun rememberStickerLines(stickers: StickerController, targets: List<StickerTarget>, width: Dp, maxLines: Int): Int {
-    val gap = with(LocalDensity.current) { Gap.roundToPx() }
-    val available = with(LocalDensity.current) { width.roundToPx() } + gap
-    return targets.maxOfOrNull { target ->
-        stickerLineCount(rememberPillWidths(stickers.state(target)?.stickers.orEmpty(), compact = true), gap, available, maxLines)
-    } ?: 0
+internal fun rememberCardRowStickers(
+    stickers: StickerController,
+    targets: List<StickerTarget>,
+    width: Dp,
+    maxLines: Int,
+): CardRowStickerLayout {
+    val density = LocalDensity.current
+    val gap = with(density) { Gap.roundToPx() }
+    val available = with(density) { width.roundToPx() } + gap
+    val widthLists = targets.map { target ->
+        rememberPillWidths(stickers.state(target)?.stickers.orEmpty(), compact = true)
+    }
+    val lines = remember(widthLists, gap, available, maxLines) {
+        widthLists.maxOfOrNull { stickerLineCount(it, gap, available, maxLines) } ?: 0
+    }
+    val fits = remember(widthLists, gap, available, lines) {
+        if (lines <= 0) List(widthLists.size) { 0 }
+        else widthLists.map { stickersInLines(it, gap, available, lines) }
+    }
+    return CardRowStickerLayout(lines, fits)
 }
 
 /** 卡片最下面的回应：[lines] 行贴纸，放不下的在详情里看；再下面是总次数和添加按钮。图片只显示静态的一帧。 */
 @Composable
-internal fun StickerCardSection(stickers: StickerController, target: StickerTarget, lines: Int, width: Dp, modifier: Modifier = Modifier) {
+internal fun StickerCardSection(
+    stickers: StickerController,
+    target: StickerTarget,
+    lines: Int,
+    fits: Int,
+    width: Dp,
+    modifier: Modifier = Modifier,
+) {
     val state = stickers.state(target)
     val items = state?.stickers.orEmpty()
-    val height by animateDpAsState(
-        (PillHeight + LineGap) * lines,
-        MotionSprings.Smooth.specOrSnap(rememberMotionReduced(), Dp.VisibilityThreshold),
-        label = "sticker-lines",
-    )
+    val height = (PillHeight + LineGap) * lines
     Column(modifier.fillMaxWidth()) {
-        Box(Modifier.height(height)) {
-            if (lines > 0) {
-                val gap = with(LocalDensity.current) { Gap.roundToPx() }
-                val available = with(LocalDensity.current) { width.roundToPx() } + gap
-                val fits = stickersInLines(rememberPillWidths(items, compact = true), gap, available, lines)
+        if (lines > 0) {
+            Box(Modifier.height(height)) {
                 // 每一枚后面都带着间距，行尾那份允许伸到卡片的边距里。
                 FlowRow(
                     Modifier.wrapContentWidth(Alignment.Start, unbounded = true).width(width + Gap),
                     verticalArrangement = Arrangement.spacedBy(LineGap),
                     maxLines = lines,
-                ) { Pills(items.take(fits)) { StickerPill(stickers, target, it, animate = false, compact = true) } }
+                ) {
+                    items.take(fits).forEach { item ->
+                        key(item.stickerId) {
+                            Box(Modifier.padding(end = Gap)) {
+                                StickerPill(stickers, target, item, animate = false, compact = true, lightweight = true)
+                            }
+                        }
+                    }
+                }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { Total(state?.total ?: 0, start = 0.dp) }
+            Box(Modifier.weight(1f)) { Total(state?.total ?: 0, start = 0.dp, animated = false) }
             AddIcon(stickers, target)
         }
     }
@@ -257,7 +308,7 @@ private fun StickerFlow(modifier: Modifier = Modifier, content: @Composable () -
 /** 只有图标的添加按钮，列表行和卡片用。 */
 @Composable
 private fun AddIcon(stickers: StickerController, target: StickerTarget) {
-    PillSurface(Color.Transparent, "添加贴纸", "选一张贴纸", { stickers.openPicker(target) }) {
+    PillSurface(Color.Transparent, "添加贴纸", "选一张贴纸", { stickers.openPicker(target) }, pressFeedback = false) {
         Icon(
             painterResource(R.drawable.ic_sticker_add),
             contentDescription = null,
@@ -283,32 +334,55 @@ private fun AddPill(stickers: StickerController, target: StickerTarget) {
 }
 
 @Composable
-private fun Total(total: Int, start: Dp = 4.dp) {
+private fun Total(total: Int, start: Dp = 4.dp, animated: Boolean = true) {
     if (total <= 0) return
-    RollingNumber(
-        "共 $total 次回应",
-        Modifier.padding(start = start),
-        MaterialTheme.typography.bodySmall,
-        MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    if (animated) {
+        RollingNumber(
+            "共 $total 次回应",
+            Modifier.padding(start = start),
+            MaterialTheme.typography.bodySmall,
+            MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    } else {
+        Text(
+            "共 $total 次回应",
+            modifier = Modifier.padding(start = start),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+    }
 }
 
 /** 一枚回应：贴纸和次数。我回应过的用主题色填充。点一下贴上或取消。 */
 @Composable
-private fun StickerPill(stickers: StickerController, target: StickerTarget, item: StickerCount, animate: Boolean, compact: Boolean = false) {
+private fun StickerPill(
+    stickers: StickerController,
+    target: StickerTarget,
+    item: StickerCount,
+    animate: Boolean,
+    compact: Boolean = false,
+    lightweight: Boolean = false,
+) {
     val scheme = MaterialTheme.colorScheme
-    val container by animateColorAsState(
-        if (item.mine) scheme.primaryContainer else scheme.rowHighlight,
-        tween(MotionDurations.Enter),
-        label = "sticker-pill",
-    )
+    val container = if (lightweight) {
+        if (item.mine) scheme.primaryContainer else scheme.rowHighlight
+    } else {
+        animateColorAsState(
+            if (item.mine) scheme.primaryContainer else scheme.rowHighlight,
+            tween(MotionDurations.Enter),
+            label = "sticker-pill",
+        ).value
+    }
     val sticker = stickers.sticker(item.stickerId)
+    val contentColor = if (item.mine) scheme.onPrimaryContainer else scheme.onSurfaceVariant
     PillSurface(
         color = container,
         label = "${sticker?.groupName?.let { "$it 的贴纸" } ?: "贴纸"}，${item.count} 次回应",
         clickLabel = if (item.mine) "取消回应" else "也贴一个",
         state = if (item.mine) "已回应" else "未回应",
         onClick = { stickers.press(target, item.stickerId, item.imageUrl) },
+        pressFeedback = !lightweight,
     ) {
         Row(
             if (compact) Modifier.padding(start = PillStart - CompactTrim, end = PillEnd - CompactTrim) else Modifier.padding(start = PillStart, end = PillEnd),
@@ -321,11 +395,20 @@ private fun StickerPill(stickers: StickerController, target: StickerTarget, item
                 animate = animate,
                 modifier = Modifier.size(IconSize).stickerPop(stickers.pop?.takeIf { it.target == target && it.stickerId == item.stickerId }),
             )
-            RollingNumber(
-                item.count.toString(),
-                style = countStyle(),
-                color = if (item.mine) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-            )
+            if (lightweight) {
+                Text(
+                    item.count.toString(),
+                    style = countStyle(),
+                    color = contentColor,
+                    maxLines = 1,
+                )
+            } else {
+                RollingNumber(
+                    item.count.toString(),
+                    style = countStyle(),
+                    color = contentColor,
+                )
+            }
         }
     }
 }
@@ -338,12 +421,13 @@ private fun PillSurface(
     clickLabel: String?,
     onClick: () -> Unit,
     state: String? = null,
+    pressFeedback: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val interactions = remember { MutableInteractionSource() }
     Box(
         Modifier
-            .toysPressFeedback(interactions)
+            .then(if (pressFeedback) Modifier.toysPressFeedback(interactions) else Modifier)
             .background(color, ToysShape.Full)
             .clickable(interactions, indication = null, onClickLabel = clickLabel, role = Role.Button, onClick = onClick)
             .semantics {
@@ -359,15 +443,22 @@ private fun PillSurface(
 
 // ============================== 宽度 ==============================
 
+/** 市场列表里所有行共用一份 TextMeasurer（共享字形测量缓存），免得每行各建一份。 */
+internal val LocalStickerCountMeasure = staticCompositionLocalOf<((String) -> Int)?> { null }
+
 @Composable
 private fun countStyle(): TextStyle = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
 
 @Composable
-private fun rememberCountMeasure(): (String) -> Int {
+internal fun rememberSharedStickerCountMeasure(): (String) -> Int {
     val measurer = rememberTextMeasurer()
     val style = countStyle()
     return remember(measurer, style) { { text -> measurer.measure(text, style, maxLines = 1).size.width } }
 }
+
+@Composable
+private fun rememberCountMeasure(): (String) -> Int =
+    LocalStickerCountMeasure.current ?: rememberSharedStickerCountMeasure()
 
 /** 每一枚的宽度。先算好才知道哪些放得下，放不下的不必组合，也就不会去下载图片。 */
 @Composable
@@ -447,16 +538,16 @@ private fun PillVisibility(state: MutableTransitionState<Boolean>, content: @Com
 private val PopTargets = listOf(Offset(-14f, -18f), Offset(0f, -22f), Offset(14f, -18f))
 private const val PopMillis = 700
 
-/** [pop] 换成新的一次时，贴纸弹一下并飞出三颗小粒子（桌面版 `forge-telegram-pop`）。 */
+/** [pop] 换成新的一次时，贴纸弹一下并飞出三颗小粒子（桌面版 `forge-telegram-pop`）。未命中时零状态开销。 */
 @Composable
 private fun Modifier.stickerPop(pop: StickerPop?): Modifier {
+    if (pop == null) return this
     val reduced = rememberMotionReduced()
-    val scale = remember { Animatable(1f) }
-    val flight = remember { Animatable(1f) }
+    if (reduced || SystemClock.uptimeMillis() - pop.at > PopMillis) return this
+    val scale = remember(pop) { Animatable(1f) }
+    val flight = remember(pop) { Animatable(1f) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(pop) {
-        // 滚回来看到的旧点击不补放。
-        if (pop == null || reduced || SystemClock.uptimeMillis() - pop.at > PopMillis) return@LaunchedEffect
         // 给一个初速度，弹簧自己冲到 1.4 倍左右再落回来。单独起协程，点别的贴纸时这一枚照样播完。
         scope.launch { scale.animateTo(1f, MotionSprings.Bouncy.spec(), initialVelocity = 22f) }
         scope.launch {

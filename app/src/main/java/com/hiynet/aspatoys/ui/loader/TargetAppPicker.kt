@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -34,11 +36,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,17 +50,23 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.apps.InstalledAppRepository
+import com.hiynet.aspatoys.data.apps.InstalledAppsAccess
 import com.hiynet.aspatoys.data.apps.TargetApp
 import com.hiynet.aspatoys.data.apps.TargetApps
+import com.hiynet.aspatoys.ui.components.Snackbars
 import com.hiynet.aspatoys.ui.components.ToysPillButton
 import com.hiynet.aspatoys.ui.components.ToysSearchField
-import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
 import com.hiynet.aspatoys.ui.motion.shake
 import com.hiynet.aspatoys.ui.motion.ErrorCapsule
 import com.hiynet.aspatoys.ui.theme.ToysShape
@@ -68,9 +78,8 @@ import kotlinx.coroutines.withContext
 /**
  * 选择目标游戏。
  *
- * 列表来自系统里**全部已安装应用**（`QUERY_ALL_PACKAGES`），默认视图只做排序（"推荐"），
- * 找不到就切「全部应用」，再不行还能从文件夹选或者手动写包名 —— 渠道服的包名我们事先并不知道，
- * 任何一层都不该把用户堵死。
+ * 直接展示系统里**全部已安装应用**（`QUERY_ALL_PACKAGES`），并把可能是目标游戏的条目依次置顶；
+ * 找不到还能搜索、从文件夹选或手动写包名 —— 渠道服包名事先未知，任何一层都不把用户堵死。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -127,6 +136,9 @@ fun TargetAppPicker(
 /**
  * 应用列表本体（弹层和首次引导共用）。[modifier] 必须有确定高度（`weight` / `fillMaxHeight`），
  * 里面是一个 `LazyColumn`。
+ *
+ * [autoRequestPermission] 为 true（首次安装引导流程）时，若当前系统要求「读取应用列表」运行时权限且尚未授予，
+ * 会自动触发一次系统授权弹窗；未获权限或列表疑似被系统限制时会展示一键申请/跳转设置横幅，返回后自动重扫。
  */
 @Composable
 fun TargetAppList(
@@ -134,37 +146,89 @@ fun TargetAppList(
     currentPackage: String,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
+    autoRequestPermission: Boolean = false,
     footer: (@Composable () -> Unit)? = null,
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var apps by remember { mutableStateOf(repository.snapshot()) }
     var loading by remember { mutableStateOf(apps == null) }
     var query by remember { mutableStateOf("") }
-    // 默认就是全量：渠道服的包名事先并不知道，"推荐"只能用来缩小范围，不能当默认视图。
-    var filter by remember { mutableStateOf(TargetApps.Filter.All) }
+    var permissionStatus by remember { mutableStateOf(InstalledAppsAccess.inspect(context)) }
+    var refreshTick by remember { mutableIntStateOf(0) }
+    var autoRequested by rememberSaveable { mutableStateOf(false) }
+    var requestedAtLeastOnce by rememberSaveable { mutableStateOf(false) }
+    var pendingManualRequest by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        requestedAtLeastOnce = true
+        val wasManual = pendingManualRequest
+        pendingManualRequest = false
+        permissionStatus = InstalledAppsAccess.inspect(context)
+        if (granted) {
+            loading = true
+            refreshTick++
+        } else if (wasManual && !InstalledAppsAccess.shouldShowRationale(context)) {
+            if (!InstalledAppsAccess.openPermissionSettings(context)) {
+                Snackbars.show("没能打开系统权限页，请到系统设置 → 应用管理里开启「读取应用列表」。")
+            }
+        }
+    }
+
+    LaunchedEffect(autoRequestPermission) {
+        if (autoRequestPermission && !autoRequested && permissionStatus == InstalledAppsAccess.Status.NEEDS_RUNTIME_REQUEST) {
+            autoRequested = true
+            permissionLauncher.launch(InstalledAppsAccess.PermissionGetInstalledApps)
+        }
+    }
+
+    // 用户从系统权限设置页返回后，自动复查权限并重新枚举应用列表。
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val updated = InstalledAppsAccess.inspect(context)
+                val restricted = apps?.let { InstalledAppsAccess.isListLikelyRestricted(it) } == true
+                if (updated != permissionStatus || restricted) {
+                    permissionStatus = updated
+                    refreshTick++
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(refreshTick) {
         // 有缓存就先画出来，再后台对齐一次；没有就转圈等第一次枚举。
         val fresh = withContext(Dispatchers.IO) { runCatching { repository.refresh() }.getOrNull() }
         if (fresh != null) apps = fresh
+        permissionStatus = InstalledAppsAccess.inspect(context)
         loading = false
     }
 
-    val visible = remember(apps, filter, query) { TargetApps.visible(apps.orEmpty(), filter, query) }
+    val listRestricted = !loading && apps != null && InstalledAppsAccess.isListLikelyRestricted(apps.orEmpty())
+    val showPermissionBanner = permissionStatus != InstalledAppsAccess.Status.GRANTED || listRestricted
+    val visible = remember(apps, query) { TargetApps.visible(apps.orEmpty(), query) }
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ToysSearchField(query, { query = it }, "搜索应用名或包名", onPanel = true)
-        SlidingPillSegmentedRow(
-            options = listOf(TargetApps.Filter.Recommended, TargetApps.Filter.All),
-            selected = filter,
-            onSelect = { filter = it },
-            modifier = Modifier.fillMaxWidth(),
-        ) { option, _ ->
-            Text(
-                if (option == TargetApps.Filter.Recommended) "可能是游戏的" else "全部应用 ${apps?.size ?: 0}",
-                style = MaterialTheme.typography.labelLarge,
-                maxLines = 1,
+        if (showPermissionBanner) {
+            val canRuntime = permissionStatus == InstalledAppsAccess.Status.NEEDS_RUNTIME_REQUEST &&
+                (!requestedAtLeastOnce || InstalledAppsAccess.shouldShowRationale(context))
+            AppListPermissionBanner(
+                canRuntimeRequest = canRuntime,
+                onRequest = {
+                    if (canRuntime) {
+                        pendingManualRequest = true
+                        permissionLauncher.launch(InstalledAppsAccess.PermissionGetInstalledApps)
+                    } else if (!InstalledAppsAccess.openPermissionSettings(context)) {
+                        Snackbars.show("没能打开系统权限页，请到系统设置 → 应用管理里开启「读取应用列表」。")
+                    }
+                },
             )
         }
+        ToysSearchField(query, { query = it }, "搜索应用名或包名", onPanel = true)
         when {
             loading -> Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -175,8 +239,14 @@ fun TargetAppList(
             }
 
             visible.isEmpty() -> Text(
-                "没有找到。看看「全部应用」，或者换个词。",
+                "没有找到匹配的应用，试试换个关键词。",
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            else -> Text(
+                "共 ${apps?.size ?: 0} 个应用，可能是游戏的已置顶",
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -194,6 +264,38 @@ fun TargetAppList(
             }
         }
         footer?.invoke()
+    }
+}
+
+@Composable
+private fun AppListPermissionBanner(
+    canRuntimeRequest: Boolean,
+    onRequest: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(ToysShape.Medium)
+            .background(scheme.tertiaryContainer)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                "未获得「读取应用列表」权限",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = scheme.onTertiaryContainer,
+            )
+            Text(
+                "没有此权限时可能看不到已安装的吉星派对，请先授权读取手机应用列表。",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onTertiaryContainer.copy(alpha = 0.85f),
+            )
+        }
+        ToysPillButton(if (canRuntimeRequest) "去授权" else "权限设置", onRequest)
     }
 }
 

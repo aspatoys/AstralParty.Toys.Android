@@ -8,8 +8,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 
 /**
  * 「我的账号」本地打包素材与配表目录：
- * - 从 `assets/account/gamedata/` 下的 `.bin` 直接解析角色名、地图名、成就名、升级经验；
- * - 从 `assets/account/{characters,maps,avatars}/` 下的 `.webp` 按需解码并 LRU 缓存缩略图。
+ * - 从 `assets/account/gamedata/` 下的 `.bin` 直接解析角色名、地图名、成就名、筹码、怪物、升级经验；
+ * - 从 `assets/account/{characters,maps,avatars,relics}/` 下的 `.webp` 按需解码并 LRU 缓存缩略图。
  */
 class AccountGameCatalog(context: Context) {
     private val assets = context.applicationContext.assets
@@ -20,6 +20,8 @@ class AccountGameCatalog(context: Context) {
     private val heroNames = mutableMapOf<Int, LocalizedText>()
     private val mapNames = mutableMapOf<Int, LocalizedText>()
     private val achieveNames = mutableMapOf<Int, LocalizedText>()
+    private val relics = mutableMapOf<Int, RelicInfo>()
+    private val monsters = mutableMapOf<Int, MonsterInfo>()
     private val levelNeedExp = mutableMapOf<Int, Int>()
 
     private val bitmapCache = object : LruCache<String, ImageBitmap>(10 * 1024) {
@@ -38,6 +40,8 @@ class AccountGameCatalog(context: Context) {
             parseCharacters()
             parseMaps()
             parseAchieves()
+            parseRelics()
+            parseMonsters()
             parsePlayerLevels()
             loaded = true
         }
@@ -58,6 +62,29 @@ class AccountGameCatalog(context: Context) {
         return achieveNames[achieveId]?.pick(language)?.takeIf { it.isNotBlank() } ?: "成就 #$achieveId"
     }
 
+    fun relicName(relicId: Int, language: String = "zh-Hans"): String {
+        ensureLoaded()
+        return relics[relicId]?.name?.pick(language)?.takeIf { it.isNotBlank() } ?: "筹码 #$relicId"
+    }
+
+    fun relicQuality(relicId: Int): RelicQuality {
+        ensureLoaded()
+        return relics[relicId]?.quality ?: RelicQuality.NONE
+    }
+
+    fun relicQualityLabel(relicId: Int, language: String = "zh-Hans"): String =
+        relicQuality(relicId).label(language)
+
+    fun monsterName(monsterId: Int, language: String = "zh-Hans"): String {
+        ensureLoaded()
+        return monsters[monsterId]?.name?.pick(language)?.takeIf { it.isNotBlank() } ?: "首领 #$monsterId"
+    }
+
+    fun isBossMonster(monsterId: Int): Boolean {
+        ensureLoaded()
+        return monsters[monsterId]?.isBoss == true
+    }
+
     fun expNeedForLevel(level: Int): Int {
         ensureLoaded()
         return levelNeedExp[level] ?: 0
@@ -71,6 +98,11 @@ class AccountGameCatalog(context: Context) {
     fun loadMapThumb(mapId: Int): ImageBitmap? {
         if (mapId <= 0) return null
         return loadAssetImage("account/maps/$mapId.webp", reqPx = 320)
+    }
+
+    fun loadRelicIcon(relicId: Int): ImageBitmap? {
+        if (relicId <= 0) return null
+        return loadAssetImage("account/relics/$relicId.webp", reqPx = 96)
     }
 
     fun loadPlayerAvatar(headIcon: Int): ImageBitmap? {
@@ -125,10 +157,67 @@ class AccountGameCatalog(context: Context) {
         parseAchieveTable(data, strings).forEach { (id, text) -> achieveNames[id] = text }
     }
 
+    private fun parseRelics() {
+        val strings = readAssetBytes("account/gamedata/STRRelic.bin")?.let(::parseStringTable).orEmpty()
+        val data = readAssetBytes("account/gamedata/Relic.bin") ?: return
+        parseRelicTable(data, strings).forEach { (id, info) -> relics[id] = info }
+    }
+
+    private fun parseMonsters() {
+        val strings = readAssetBytes("account/gamedata/STRMonster.bin")?.let(::parseStringTable).orEmpty()
+        val data = readAssetBytes("account/gamedata/Monster.bin") ?: return
+        parseMonsterTable(data, strings).forEach { (id, info) -> monsters[id] = info }
+    }
+
     private fun parsePlayerLevels() {
         val data = readAssetBytes("account/gamedata/Player.bin") ?: return
         parsePlayerLevelTable(data).forEach { (lv, exp) -> levelNeedExp[lv] = exp }
     }
+
+    enum class RelicQuality {
+        NONE, BLUE, PURPLE, ORANGE;
+
+        fun label(language: String = "zh-Hans"): String = when (this) {
+            BLUE -> when {
+                language.startsWith("en", ignoreCase = true) -> "Common"
+                language.startsWith("ja", ignoreCase = true) -> "通常"
+                else -> "普通"
+            }
+            PURPLE -> when {
+                language.startsWith("en", ignoreCase = true) -> "Rare"
+                language.startsWith("ja", ignoreCase = true) -> "レア"
+                else -> "稀有"
+            }
+            ORANGE -> when {
+                language.startsWith("en", ignoreCase = true) -> "Legendary"
+                language.startsWith("ja", ignoreCase = true) -> "レジェンド"
+                language.startsWith("zh-Hant", ignoreCase = true) -> "傳說"
+                else -> "传说"
+            }
+            NONE -> ""
+        }
+
+        companion object {
+            fun fromProto(code: Int): RelicQuality = when (code) {
+                1 -> BLUE
+                2 -> PURPLE
+                3 -> ORANGE
+                else -> NONE
+            }
+        }
+    }
+
+    data class RelicInfo(
+        val id: Int,
+        val name: LocalizedText,
+        val quality: RelicQuality,
+    )
+
+    data class MonsterInfo(
+        val id: Int,
+        val name: LocalizedText,
+        val isBoss: Boolean,
+    )
 
     data class LocalizedText(
         val simplified: String,
@@ -308,6 +397,77 @@ class AccountGameCatalog(context: Context) {
                         }
                     }
                     if (level > 0 && needExp > 0) map[level] = needExp
+                } else {
+                    root.skip(wt)
+                }
+            }
+            return map
+        }
+
+        internal fun parseRelicTable(bytes: ByteArray, strings: Map<Int, LocalizedText>): Map<Int, RelicInfo> {
+            val map = HashMap<Int, RelicInfo>(128)
+            val root = ProtoReader(bytes)
+            while (root.hasNext()) {
+                val tag = root.nextTag() ?: break
+                val field = ProtoReader.fieldNumber(tag)
+                val wt = ProtoReader.wireType(tag)
+                if (field == 1 && wt == ProtoReader.WIRE_LENGTH) {
+                    val info = root.readSlice()
+                    var id = 0
+                    var qualityCode = 0
+                    var nameId = 0
+                    while (info.hasNext()) {
+                        val t = info.nextTag() ?: break
+                        val f = ProtoReader.fieldNumber(t)
+                        val w = ProtoReader.wireType(t)
+                        when {
+                            f == 1 && w == ProtoReader.WIRE_32BIT -> id = info.readFixed32()
+                            f == 2 && w == ProtoReader.WIRE_VARINT -> qualityCode = info.readInt32()
+                            f == 7 && w == ProtoReader.WIRE_32BIT -> nameId = info.readFixed32()
+                            else -> info.skip(w)
+                        }
+                    }
+                    if (id > 0) {
+                        val text = strings[nameId] ?: LocalizedText("筹码 #$id", "Relic #$id", "チップ #$id", "籌碼 #$id")
+                        map[id] = RelicInfo(id, text, RelicQuality.fromProto(qualityCode))
+                    }
+                } else {
+                    root.skip(wt)
+                }
+            }
+            return map
+        }
+
+        internal fun parseMonsterTable(bytes: ByteArray, strings: Map<Int, LocalizedText>): Map<Int, MonsterInfo> {
+            val map = HashMap<Int, MonsterInfo>(128)
+            val root = ProtoReader(bytes)
+            while (root.hasNext()) {
+                val tag = root.nextTag() ?: break
+                val field = ProtoReader.fieldNumber(tag)
+                val wt = ProtoReader.wireType(tag)
+                if (field == 1 && wt == ProtoReader.WIRE_LENGTH) {
+                    val info = root.readSlice()
+                    var id = 0
+                    var nameId = 0
+                    var nickId = 0
+                    var monsterType = 0
+                    while (info.hasNext()) {
+                        val t = info.nextTag() ?: break
+                        val f = ProtoReader.fieldNumber(t)
+                        val w = ProtoReader.wireType(t)
+                        when {
+                            f == 1 && w == ProtoReader.WIRE_32BIT -> id = info.readFixed32()
+                            f == 3 && w == ProtoReader.WIRE_32BIT -> nameId = info.readFixed32()
+                            f == 4 && w == ProtoReader.WIRE_32BIT -> nickId = info.readFixed32()
+                            f == 10 && w == ProtoReader.WIRE_VARINT -> monsterType = info.readInt32()
+                            else -> info.skip(w)
+                        }
+                    }
+                    if (id > 0) {
+                        val text = strings[nameId] ?: strings[nickId]
+                            ?: LocalizedText("怪物 #$id", "Monster #$id", "モンスター #$id", "怪物 #$id")
+                        map[id] = MonsterInfo(id, text, isBoss = monsterType == 2)
+                    }
                 } else {
                     root.skip(wt)
                 }

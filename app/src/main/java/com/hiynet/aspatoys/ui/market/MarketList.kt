@@ -54,12 +54,10 @@ import com.hiynet.aspatoys.ui.components.ToysPillButton
 import com.hiynet.aspatoys.ui.components.ToysRow
 import com.hiynet.aspatoys.ui.components.ToysSearchField
 import com.hiynet.aspatoys.ui.motion.RollingNumber
-import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
 import com.hiynet.aspatoys.ui.motion.shake
 import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.rowHighlight
-import com.hiynet.aspatoys.ui.theme.toysPressFeedback
 
 /** 列表上方：搜索框、模组 / 资源分段器、排序和筛选。 */
 @Composable
@@ -93,8 +91,8 @@ private fun MarketSearchField(controller: MarketController) {
 }
 
 private val SortOptions = listOf(
+    MarketController.SortUpdated to "推荐",
     MarketController.SortDownloads to "下载量",
-    MarketController.SortUpdated to "最近更新",
     MarketController.SortName to "名称",
 )
 
@@ -276,7 +274,7 @@ private fun MarketRow(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             CoverThumb(
                 path = coverPath,
-                modifier = Modifier.coverAnchor(cardKey).cardMorph(cardKey, MorphPart.Cover).size(50.dp),
+                modifier = Modifier.coverAnchor(cardKey).size(50.dp),
                 fallback = name,
             )
             Column(Modifier.weight(1f)) {
@@ -286,20 +284,19 @@ private fun MarketRow(
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false).cardMorph(cardKey, MorphPart.Title),
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     if (badge != null) Pill(badge)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    RollingReel(detail, modifier = Modifier.weight(1f), label = "market-row-detail") { text ->
-                        Text(
-                            text,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (action == RowAction.UPDATE) scheme.primary else scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    Text(
+                        detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (action == RowAction.UPDATE) scheme.primary else scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
                     if (tagPlace == TagPlace.DETAIL_LINE) WindowsOnlyTag()
                 }
                 if (tagPlace == TagPlace.OWN_LINE) WindowsOnlyTag(Modifier.padding(top = 4.dp).align(Alignment.End))
@@ -313,7 +310,12 @@ private fun MarketRow(
                 onClick = onAction,
             )
         }
-        StickerStrip(controller.stickers, target, onMore = onOpen)
+        StickerStrip(
+            stickers = controller.stickers,
+            target = target,
+            onMore = onOpen,
+            availableWidth = (width - 24.dp).coerceAtLeast(0.dp),
+        )
     }
 }
 
@@ -371,9 +373,7 @@ internal fun RowActionButton(
             disabledContentColor = if (progress != null) scheme.onPrimaryContainer else scheme.onSurfaceVariant.copy(alpha = 0.6f),
         ),
         contentPadding = PaddingValues(horizontal = sidePadding),
-        interactionSource = interactions,
         modifier = modifier
-            .toysPressFeedback(interactions)
             .defaultMinSize(minWidth = 64.dp)
             .semantics { if (progress == null) contentDescription = "${action.label} $name" },
     ) { DownloadButtonLabel(progress, action.label, compact = true) }

@@ -41,11 +41,11 @@ import com.hiynet.aspatoys.data.market.StickerKind
 import com.hiynet.aspatoys.data.market.StickerTarget
 import com.hiynet.aspatoys.data.market.marketVersion
 import com.hiynet.aspatoys.ui.components.CoverThumb
+import com.hiynet.aspatoys.ui.components.CoverThumbCache
 import com.hiynet.aspatoys.ui.components.Pill
 import com.hiynet.aspatoys.ui.components.SkeletonBlock
 import com.hiynet.aspatoys.ui.components.SkeletonLine
 import com.hiynet.aspatoys.ui.format.Formats
-import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.motion.shake
 import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.rowHighlight
@@ -160,15 +160,26 @@ private fun statsText(sizeBytes: Long, downloads: Long): String =
 /** 一行卡片。[cards] 不满一行时右边留空。 */
 @Composable
 internal fun MarketCardRow(controller: MarketController, grid: CardGrid, cards: List<MarketCardData>, modifier: Modifier = Modifier) {
-    val lines = rememberStickerLines(controller.stickers, cards.map { it.target }, grid.innerWidth, grid.stickerLines)
+    val stickerLayout = rememberCardRowStickers(controller.stickers, cards.map { it.target }, grid.innerWidth, grid.stickerLines)
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(CardGap)) {
-        cards.forEach { card -> key(card.cardKey) { MarketCard(controller, grid, card, lines, Modifier.weight(1f)) } }
+        cards.forEachIndexed { index, card ->
+            key(card.cardKey) {
+                MarketCard(controller, grid, card, stickerLayout.lines, stickerLayout.fitsPerCard[index], Modifier.weight(1f))
+            }
+        }
         repeat(grid.columns - cards.size) { Spacer(Modifier.weight(1f)) }
     }
 }
 
 @Composable
-private fun MarketCard(controller: MarketController, grid: CardGrid, card: MarketCardData, stickerLines: Int, modifier: Modifier) {
+private fun MarketCard(
+    controller: MarketController,
+    grid: CardGrid,
+    card: MarketCardData,
+    stickerLines: Int,
+    stickerFits: Int,
+    modifier: Modifier,
+) {
     val scheme = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     val interactions = remember { MutableInteractionSource() }
@@ -218,7 +229,7 @@ private fun MarketCard(controller: MarketController, grid: CardGrid, card: Marke
                     sidePadding = 0.dp,
                 )
             }
-            StickerCardSection(controller.stickers, card.target, stickerLines, grid.innerWidth, Modifier.padding(top = 4.dp))
+            StickerCardSection(controller.stickers, card.target, stickerLines, stickerFits, grid.innerWidth, Modifier.padding(top = 4.dp))
         }
     }
 }
@@ -248,11 +259,11 @@ private fun CardTitle(card: MarketCardData, narrow: Boolean) {
             style = MaterialTheme.typography.titleSmall,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = modifier.textLines(MaterialTheme.typography.titleSmall).cardMorph(card.cardKey, MorphPart.Title),
+            modifier = modifier.textLines(MaterialTheme.typography.titleSmall),
         )
     }
     val version: @Composable () -> Unit = {
-        RollingReel(card.version, label = "market-card-version") { CardLine(it, MaterialTheme.typography.labelMedium, versionColor) }
+        CardLine(card.version, MaterialTheme.typography.labelMedium, versionColor)
     }
     if (narrow) {
         name(Modifier)
@@ -270,9 +281,14 @@ private fun CardTitle(card: MarketCardData, narrow: Boolean) {
 private fun CardTags(type: String?, tags: List<String>, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
     val height = with(LocalDensity.current) { MaterialTheme.typography.labelSmall.lineHeight.toDp() } + 5.dp
+    val nonBlankTags = remember(tags) { tags.filter { it.isNotBlank() } }
+    if (type == null && nonBlankTags.isEmpty()) {
+        Spacer(modifier.fillMaxWidth().height(height))
+        return
+    }
     FlowRow(modifier.fillMaxWidth().height(height), horizontalArrangement = Arrangement.spacedBy(4.dp), maxLines = 1) {
         if (type != null) Pill(type)
-        tags.filter { it.isNotBlank() }.forEach { Pill(it, scheme.rowHighlight, scheme.onSurfaceVariant) }
+        nonBlankTags.forEach { Pill(it, scheme.rowHighlight, scheme.onSurfaceVariant) }
     }
 }
 
@@ -295,7 +311,6 @@ private fun CardCover(card: MarketCardData, height: Dp) {
             path = card.coverPath,
             modifier = Modifier
                 .coverAnchor(card.cardKey)
-                .cardMorph(card.cardKey, MorphPart.Cover)
                 .aspectRatio(rememberCoverRatio(card.coverPath), matchHeightConstraintsFirst = true),
             fallback = card.name,
         )
@@ -303,25 +318,28 @@ private fun CardCover(card: MarketCardData, height: Dp) {
     }
 }
 
-/** 封面的宽高比。读到之前先按方形，封面多半就是方的。 */
+/** 封面的宽高比。优先复用 CoverThumbCache 一次解码得到的比例，避免二次读盘。 */
 @Composable
 private fun rememberCoverRatio(path: String?): Float {
-    val ratio by produceState(CoverRatios[path] ?: 1f, path) {
-        value = CoverRatios[path] ?: 1f
-        if (path == null || path in CoverRatios) return@produceState
-        val size = withContext(Dispatchers.IO) {
-            BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { BitmapFactory.decodeFile(path, it) }
+    val cached = path?.let { CoverThumbCache.cachedRatio(it) }
+    val ratio by produceState(cached ?: 1f, path) {
+        if (path == null) {
+            value = 1f
+            return@produceState
         }
-        if (size.outWidth > 0 && size.outHeight > 0) {
-            value = size.outWidth.toFloat() / size.outHeight
-            CoverRatios[path] = value
+        CoverThumbCache.cachedRatio(path)?.let {
+            value = it
+            return@produceState
         }
+        val resolved = withContext(Dispatchers.IO) {
+            val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, size)
+            CoverThumbCache.putRatio(path, size.outWidth, size.outHeight)
+        }
+        if (resolved != null) value = resolved
     }
     return ratio
 }
-
-/** 只在主线程上读写。 */
-private val CoverRatios = mutableMapOf<String?, Float>()
 
 /** 卡片排布的骨架：两行，尺寸和真的卡片一样。 */
 @Composable

@@ -5,6 +5,7 @@ import android.content.Context
 import com.hiynet.aspatoys.BuildConfig
 import com.hiynet.aspatoys.core.Http
 import com.hiynet.aspatoys.data.account.AccountGameCatalog
+import com.hiynet.aspatoys.data.account.ReplaySummaryStore
 import com.hiynet.aspatoys.data.loader.LoaderRepo
 import com.hiynet.aspatoys.data.loader.ShizukuLoaderFs
 import com.hiynet.aspatoys.data.market.CoverStore
@@ -30,6 +31,11 @@ class AppContainer(
     val stickerStore = StickerStore(settings.stickerCacheDir)
 
     val accountCatalog = AccountGameCatalog(context)
+
+    val replaySummaryStore = ReplaySummaryStore(
+        cacheDir = File(context.cacheDir, "account-replay-summaries"),
+        isBossMonster = accountCatalog::isBossMonster,
+    )
 
     val builtInModIds by lazy {
         context.assets.list(BuiltinModDeployer.MODS_ASSET_DIR).orEmpty().map { it.lowercase() }.toSet()

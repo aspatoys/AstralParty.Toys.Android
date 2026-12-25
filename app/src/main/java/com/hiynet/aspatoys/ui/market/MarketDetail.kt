@@ -231,7 +231,7 @@ private fun DetailHeader(controller: MarketController, header: CardHeader, page:
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.shake(failureTrigger(header.key))) {
         CoverThumb(
             path = controller.covers[header.coverKey],
-            modifier = Modifier.coverAnchor(header.key).cardMorph(header.key, MorphPart.Cover).size(84.dp),
+            modifier = Modifier.coverAnchor(header.key).size(84.dp),
             fallback = header.title,
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -239,7 +239,6 @@ private fun DetailHeader(controller: MarketController, header: CardHeader, page:
                 header.title,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.cardMorph(header.key, MorphPart.Title),
             )
             // 卡片头已经到位，其余部分还在路上。
             if (page == null) SkeletonLine(0.45f, 11.dp)

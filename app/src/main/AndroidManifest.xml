@@ -27,6 +27,13 @@
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
+    <!--
+      国产定制系统（MIUI / HyperOS / ColorOS / OriginOS / HarmonyOS 等，遵循 T/TAF 108-2022 标准）
+      将「读取应用列表」收归运行时权限；未声明并申请时 getInstalledPackages 只返回空列表或仅本应用。
+      标准 Android 会自动忽略未定义的厂商权限。
+    -->
+    <uses-permission android:name="com.android.permission.GET_INSTALLED_APPS" />
+
     <!-- Shizuku：安装器要写游戏的私有目录，只能借 shell(uid 2000) 身份执行命令。 -->
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 

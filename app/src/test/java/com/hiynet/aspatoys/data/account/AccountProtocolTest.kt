@@ -4,6 +4,7 @@ import com.hiynet.aspatoys.data.market.MarketClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -221,5 +222,88 @@ class AccountProtocolTest {
 
         val levels = AccountGameCatalog.parsePlayerLevelTable(File(dir, "Player.bin").readBytes())
         assertTrue("Expected >= 50 player levels, got ${levels.size}", levels.size >= 50)
+
+        val relicStr = AccountGameCatalog.parseStringTable(File(dir, "STRRelic.bin").readBytes())
+        val relics = AccountGameCatalog.parseRelicTable(File(dir, "Relic.bin").readBytes(), relicStr)
+        assertTrue("Expected >= 80 relics, got ${relics.size}", relics.size >= 80)
+        assertTrue(relics.values.any { it.quality == AccountGameCatalog.RelicQuality.ORANGE })
+
+        val monsterStr = AccountGameCatalog.parseStringTable(File(dir, "STRMonster.bin").readBytes())
+        val monsters = AccountGameCatalog.parseMonsterTable(File(dir, "Monster.bin").readBytes(), monsterStr)
+        assertTrue("Expected >= 30 monsters, got ${monsters.size}", monsters.size >= 30)
+        assertTrue("Expected at least one boss monster", monsters.values.any { it.isBoss })
+    }
+
+    @Test
+    fun parseConnectS2CDecodesPerCharacterWinRateFromTaskCondition1() {
+        fun roleEntry(heroId: Int, fightCount: Int): ByteArray {
+            val card = ProtoWriter().apply {
+                writeFixed32Field(1, heroId)
+                writeFixed32Field(3, 5)
+                writeFixed32Field(6, fightCount)
+            }.toByteArray()
+            return ProtoWriter().apply {
+                writeFixed32Field(1, heroId)
+                writeBytesField(2, card)
+            }.toByteArray()
+        }
+
+        fun condEntry(condType: Int, vararg heroCounts: Pair<Int, Int>): ByteArray {
+            val condData = ProtoWriter().apply {
+                writeFixed32Field(1, condType)
+                for ((heroId, count) in heroCounts) {
+                    val param = ProtoWriter().apply {
+                        writeFixed32Field(1, count)
+                        writeFixed32Field(2, heroId)
+                    }.toByteArray()
+                    writeBytesField(2, param)
+                }
+            }.toByteArray()
+            return ProtoWriter().apply {
+                writeFixed32Field(1, condType)
+                writeBytesField(2, condData)
+            }.toByteArray()
+        }
+
+        val taskBytes = ProtoWriter().apply {
+            writeBytesField(11, condEntry(17, 102 to 353, 104 to 5, 115 to 1))
+            writeBytesField(11, condEntry(18, 102 to 339, 115 to 1))
+        }.toByteArray()
+
+        val playerBytes = ProtoWriter().apply {
+            writeFixed64Field(1, 12345L)
+            writeBytesField(19, roleEntry(102, 353))
+            writeBytesField(19, roleEntry(104, 5))
+            writeBytesField(19, roleEntry(115, 0)) // 试玩角色：fightCount=0 但 doneCount=1
+            writeBytesField(19, roleEntry(105, 0)) // 未出战角色
+            writeBytesField(21, taskBytes)
+        }.toByteArray()
+
+        val connectS2C = ProtoWriter().apply {
+            writeFixed64Field(2, 1L)
+            writeBytesField(4, playerBytes)
+        }.toByteArray()
+
+        val rolesById = AccountSession.parseConnectS2C(connectS2C).player.roles.associateBy { it.heroId }
+
+        val fenni = rolesById.getValue(102)
+        assertEquals(353, fenni.effectiveFightCount)
+        assertEquals(339, fenni.winCount)
+        assertEquals(339 * 100.0 / 353.0, fenni.winRatePercent!!, 1e-4)
+
+        val hoshino = rolesById.getValue(104)
+        assertEquals(5, hoshino.effectiveFightCount)
+        assertEquals(0, hoshino.winCount)
+        assertEquals(0.0, hoshino.winRatePercent!!, 1e-4)
+
+        val misaki = rolesById.getValue(115)
+        assertEquals(1, misaki.effectiveFightCount)
+        assertEquals(1, misaki.winCount)
+        assertEquals(100.0, misaki.winRatePercent!!, 1e-4)
+
+        val unused = rolesById.getValue(105)
+        assertEquals(0, unused.effectiveFightCount)
+        assertNull(unused.winCount)
+        assertNull(unused.winRatePercent)
     }
 }

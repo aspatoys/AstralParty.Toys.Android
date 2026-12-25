@@ -77,4 +77,13 @@ class MarketNavigationTest {
         assertTrue(market.showingDetail)
         assertTrue(events.isEmpty())
     }
+
+    @Test
+    fun decliningThenAcceptingDisclaimerLeavesNoStaleNoticeBanner() {
+        val market = controller(consent = false)
+        market.dismissConsent()
+        assertEquals(null, market.message)
+        market.acceptConsent()
+        assertEquals(null, market.message)
+    }
 }

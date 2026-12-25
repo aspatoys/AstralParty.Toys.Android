@@ -60,6 +60,7 @@ import com.hiynet.aspatoys.installer.FolderPackageResolver
 import com.hiynet.aspatoys.installer.LoaderInstaller
 import com.hiynet.aspatoys.installer.RootShell
 import com.hiynet.aspatoys.installer.ShizukuShell
+import com.hiynet.aspatoys.ui.components.DevelopersSection
 import com.hiynet.aspatoys.ui.components.MessageBanner
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.components.Pill
@@ -71,6 +72,7 @@ import com.hiynet.aspatoys.ui.components.ToysPage
 import com.hiynet.aspatoys.ui.components.ToysPillButton
 import com.hiynet.aspatoys.ui.components.ToysPrimaryButton
 import com.hiynet.aspatoys.ui.components.ToysRow
+import com.hiynet.aspatoys.ui.components.rememberDiagnosticExport
 import com.hiynet.aspatoys.ui.components.rememberReducedMotion
 import com.hiynet.aspatoys.ui.mods.ModsController
 import com.hiynet.aspatoys.ui.motion.MotionExpandable
@@ -89,7 +91,7 @@ import kotlinx.coroutines.withContext
 /**
  * 概览：一句话说清现在的状态，一个主按钮做下一步（见 [overviewStep]）。
  *
- * 细节都收在下面的分组里：有更新的模组、加载器、访问权限、我的账号。
+ * 细节都收在下面的分组里：有更新的模组、加载器、访问权限、我的账号、分享诊断日志。
  *
  * @param bottomInset 底栏或键盘占掉的高度，列表从它们下面滚过去。
  */
@@ -109,6 +111,7 @@ fun OverviewScreen(
 ) {
     val context = LocalContext.current
     val updates = remember { Updates.get(context) }
+    val diagnosticExport = rememberDiagnosticExport(settings)
     val installer = remember(mods.gamePackage) { LoaderInstaller(context.applicationContext, mods.gamePackage) }
     val gamePackage = mods.gamePackage
     val targetLabel = remember(gamePackage) { InstalledAppRepository.appLabel(context, gamePackage) }
@@ -191,8 +194,17 @@ fun OverviewScreen(
                 },
             )
             ToysRow(title = "我的账号", icon = R.drawable.ic_account_box, onClick = onOpenAccount)
+            ToysRow(
+                title = "分享诊断日志",
+                subtitle = if (diagnosticExport.running) "正在打包…" else null,
+                rollingSubtitle = true,
+                icon = R.drawable.ic_share,
+                enabled = !busy && !diagnosticExport.running,
+                onClick = diagnosticExport::start,
+            )
         }
         if (profiles != null) ProfileStrip(profiles, enabled = !busy)
+        DevelopersSection()
     }
 }
 
@@ -400,13 +412,24 @@ private fun TargetGame(mods: ModsController, label: String, granted: Boolean, en
             contentDescription = null,
             modifier = Modifier.size(32.dp).clip(ToysShape.Small),
         )
-        Text(
-            label.ifBlank { gamePackage },
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
+        val showPackageSubtitle = label.isNotBlank() && label != gamePackage
+        Column(Modifier.weight(1f, fill = false)) {
+            Text(
+                if (showPackageSubtitle) label else gamePackage,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (showPackageSubtitle) {
+                Text(
+                    gamePackage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         if (!AndroidPaths.isGamePackage(gamePackage)) {
             Pill("未收录渠道", MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer)
         }

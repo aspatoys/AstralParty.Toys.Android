@@ -61,4 +61,19 @@ class MarketCardsTest {
         first.switchLayout(MarketController.Layout.CARDS)
         assertEquals(MarketController.Layout.CARDS, controller().layout)
     }
+
+    @Test
+    fun sortDefaultsToRecommendedAndIsNotPersistedAcrossLaunches() {
+        val context = FakeAppContext(temporary.root)
+        val settings = AppSettings(context)
+        fun controller() = MarketController(
+            AppContainer(context, settings, AppSettings.Workspace(AppSettings.GamePackage, temporary.root.path)),
+            TestScope(StandardTestDispatcher()),
+        )
+        val first = controller()
+        assertEquals(MarketController.SortUpdated, first.sort)
+        first.updateSort(MarketController.SortDownloads)
+        assertEquals(MarketController.SortDownloads, first.sort)
+        assertEquals(MarketController.SortUpdated, controller().sort)
+    }
 }

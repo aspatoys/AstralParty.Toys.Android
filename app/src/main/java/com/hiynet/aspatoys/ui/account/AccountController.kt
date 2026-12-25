@@ -16,13 +16,21 @@ import com.hiynet.aspatoys.data.account.AccountOverview
 import com.hiynet.aspatoys.data.account.AccountQueryException
 import com.hiynet.aspatoys.data.account.AccountSession
 import com.hiynet.aspatoys.data.account.PlayerLookupResult
+import com.hiynet.aspatoys.data.account.ReplayAnalysisStage
+import com.hiynet.aspatoys.data.account.ReplayAnalysisState
+import com.hiynet.aspatoys.data.account.ReplaySummaryAnalyzer
 import com.hiynet.aspatoys.data.loader.ShizukuLoaderFs
 import com.hiynet.aspatoys.data.settings.AppSettings
 import com.hiynet.aspatoys.ui.components.Snackbars
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
@@ -38,6 +46,7 @@ class AccountController(
 ) {
     private val settings = container.settings
     private val fs = ShizukuLoaderFs()
+    private val replayStore = container.replaySummaryStore
     val catalog = container.accountCatalog
 
     enum class Tab(val label: String) {
@@ -102,8 +111,10 @@ class AccountController(
     var matchDetailError by mutableStateOf<String?>(null)
         private set
 
-    // 异步回放 MapId 缓存（replayId -> mapId）
+    // 异步回放 MapId 与完整摘要缓存（replayId -> mapId / state）
     var replayMapIds by mutableStateOf<Map<String, Int>>(emptyMap())
+        private set
+    var replayAnalyses by mutableStateOf<Map<String, ReplayAnalysisState>>(emptyMap())
         private set
 
     // 按 UID 查玩家
@@ -118,9 +129,15 @@ class AccountController(
     @Volatile
     private var session: AccountSession? = null
     private var connectionJob: Job? = null
-    private var mapLookupJob: Job? = null
+    private var matchesAnalysisJob: Job? = null
+    private var lookupAnalysisJob: Job? = null
+    private val retryJobs = mutableMapOf<String, Job>()
 
     val language: String get() = settings.language()
+
+    /** 本机凭据目录路径（供教程展示，不含敏感内容）。 */
+    val credentialDirectoryPath: String
+        get() = "${container.workspace.loaderRootPath.trimEnd('/')}/${AccountCredentials.DirectoryName}"
 
     fun acceptConsent() {
         settings.myAccountConsentVersion = AppSettings.CurrentAccountConsentVersion
@@ -258,7 +275,10 @@ class AccountController(
                 expandedMatchKey = null
                 matchDetails = emptyMap()
                 loadFriends(force = true)
-                resolveReplayMaps(data.region, data.recentMatches)
+                seedCachedReplaySummaries(data.recentMatches)
+                if (activeTab == Tab.MATCHES) {
+                    startReplayAnalysis(data.region, data.recentMatches, forLookup = false)
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: AccountQueryException) {
@@ -279,8 +299,12 @@ class AccountController(
     fun disconnect() {
         connectionJob?.cancel()
         connectionJob = null
-        mapLookupJob?.cancel()
-        mapLookupJob = null
+        matchesAnalysisJob?.cancel()
+        matchesAnalysisJob = null
+        lookupAnalysisJob?.cancel()
+        lookupAnalysisJob = null
+        retryJobs.values.forEach { it.cancel() }
+        retryJobs.clear()
         val old = session
         session = null
         connected = false
@@ -368,7 +392,7 @@ class AccountController(
             try {
                 val res = withContext(Dispatchers.IO) { s.lookupPlayer(targetUid) }
                 lookupResult = res
-                overview?.region?.let { resolveReplayMaps(it, res.recentMatches) }
+                overview?.region?.let { startReplayAnalysis(it, res.recentMatches, forLookup = true) }
             } catch (e: AccountQueryException) {
                 handleSessionError(e) { lookupError = it }
             } catch (e: Exception) {
@@ -379,22 +403,157 @@ class AccountController(
         }
     }
 
-    private fun resolveReplayMaps(region: String, matches: List<AccountMatchSummary>) {
-        val pending = matches
-            .mapNotNull { it.replayId.takeIf { id -> id.isNotBlank() && id !in replayMapIds } }
-            .distinct()
-            .take(15)
-        if (pending.isEmpty()) return
-        mapLookupJob = scope.launch(Dispatchers.IO) {
-            for (replayId in pending) {
-                val mapId = AccountSession.fetchReplayMapId(region, replayId)
-                if (mapId != null) {
-                    withContext(Dispatchers.Main) {
-                        replayMapIds = replayMapIds + (replayId to mapId)
-                    }
-                }
+    fun ensureMatchesAnalyzed() {
+        val ov = overview ?: return
+        startReplayAnalysis(ov.region, ov.recentMatches, forLookup = false)
+    }
+
+    fun cancelReplayAnalysis(forLookup: Boolean) {
+        if (forLookup) {
+            lookupAnalysisJob?.cancel()
+            lookupAnalysisJob = null
+        } else {
+            matchesAnalysisJob?.cancel()
+            matchesAnalysisJob = null
+        }
+        val list = if (forLookup) lookupResult?.recentMatches.orEmpty() else overview?.recentMatches.orEmpty()
+        val ids = list.map { it.replayId.trim() }.filter { it.isNotEmpty() }.toSet()
+        if (ids.isEmpty()) return
+        val updated = replayAnalyses.toMutableMap()
+        var changed = false
+        for (id in ids) {
+            if (updated[id] is ReplayAnalysisState.Running) {
+                updated[id] = ReplayAnalysisState.Error("已取消解析")
+                changed = true
             }
         }
+        if (changed) replayAnalyses = updated
+    }
+
+    fun retryReplayAnalysis(replayId: String) {
+        val clean = replayId.trim()
+        if (!ReplaySummaryAnalyzer.isValidReplayId(clean)) return
+        val region = overview?.region ?: "china"
+        retryJobs[clean]?.cancel()
+        replayAnalyses = replayAnalyses + (clean to ReplayAnalysisState.Running(ReplayAnalysisStage.DOWNLOADING))
+        retryJobs[clean] = scope.launch {
+            try {
+                val summary = withContext(Dispatchers.IO) {
+                    catalog.ensureLoaded()
+                    replayStore.invalidate(clean)
+                    replayStore.fetchAndAnalyze(clean, region, forceRefresh = true) { stage ->
+                        scope.launch(Dispatchers.Main) {
+                            if (replayAnalyses[clean] is ReplayAnalysisState.Running) {
+                                replayAnalyses = replayAnalyses + (clean to ReplayAnalysisState.Running(stage))
+                            }
+                        }
+                    }
+                }
+                replayAnalyses = replayAnalyses + (clean to ReplayAnalysisState.Done(summary))
+                if (summary.mapId > 0) {
+                    replayMapIds = replayMapIds + (clean to summary.mapId)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                replayAnalyses = replayAnalyses + (clean to ReplayAnalysisState.Error(e.message ?: "回放解析失败"))
+            } finally {
+                retryJobs.remove(clean)
+            }
+        }
+    }
+
+    private fun seedCachedReplaySummaries(matches: List<AccountMatchSummary>) {
+        val validIds = matches.map { it.replayId.trim() }.filter { ReplaySummaryAnalyzer.isValidReplayId(it) }.distinct()
+        if (validIds.isEmpty()) return
+        scope.launch {
+            val cached = withContext(Dispatchers.IO) {
+                validIds.mapNotNull { id -> replayStore.getCached(id)?.let { id to it } }
+            }
+            if (cached.isEmpty()) return@launch
+            val nextStates = replayAnalyses.toMutableMap()
+            val nextMaps = replayMapIds.toMutableMap()
+            for ((id, summary) in cached) {
+                nextStates[id] = ReplayAnalysisState.Done(summary)
+                if (summary.mapId > 0) nextMaps[id] = summary.mapId
+            }
+            replayAnalyses = nextStates
+            replayMapIds = nextMaps
+        }
+    }
+
+    private fun startReplayAnalysis(region: String, matches: List<AccountMatchSummary>, forLookup: Boolean) {
+        val distinctIds = matches
+            .map { it.replayId.trim() }
+            .filter { ReplaySummaryAnalyzer.isValidReplayId(it) }
+            .distinct()
+            .take(MAX_AUTO_ANALYZE_MATCHES)
+        if (distinctIds.isEmpty()) return
+
+        val pendingIds = distinctIds.filter { id ->
+            val current = replayAnalyses[id]
+            current !is ReplayAnalysisState.Done && current !is ReplayAnalysisState.Running
+        }
+        if (pendingIds.isEmpty()) return
+
+        if (forLookup) {
+            lookupAnalysisJob?.cancel()
+        } else if (matchesAnalysisJob?.isActive == true) {
+            return
+        }
+
+        val initial = replayAnalyses.toMutableMap()
+        for (id in pendingIds) {
+            initial[id] = ReplayAnalysisState.Running(ReplayAnalysisStage.QUEUED)
+        }
+        replayAnalyses = initial
+
+        val job = scope.launch {
+            withContext(Dispatchers.IO) { catalog.ensureLoaded() }
+            val semaphore = Semaphore(MAX_CONCURRENT_REPLAY_JOBS)
+            coroutineScope {
+                pendingIds.map { replayId ->
+                    async(Dispatchers.IO) {
+                        val cached = replayStore.getCached(replayId)
+                        if (cached != null) {
+                            withContext(Dispatchers.Main) {
+                                replayAnalyses = replayAnalyses + (replayId to ReplayAnalysisState.Done(cached))
+                                if (cached.mapId > 0) replayMapIds = replayMapIds + (replayId to cached.mapId)
+                            }
+                            return@async
+                        }
+                        semaphore.withPermit {
+                            ensureActive()
+                            try {
+                                val summary = replayStore.fetchAndAnalyze(replayId, region) { stage ->
+                                    scope.launch(Dispatchers.Main) {
+                                        if (replayAnalyses[replayId] is ReplayAnalysisState.Running) {
+                                            replayAnalyses = replayAnalyses + (replayId to ReplayAnalysisState.Running(stage))
+                                        }
+                                    }
+                                }
+                                withContext(Dispatchers.Main) {
+                                    replayAnalyses = replayAnalyses + (replayId to ReplayAnalysisState.Done(summary))
+                                    if (summary.mapId > 0) replayMapIds = replayMapIds + (replayId to summary.mapId)
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (e: Exception) {
+                                withContext(Dispatchers.Main) {
+                                    replayAnalyses = replayAnalyses + (replayId to ReplayAnalysisState.Error(e.message ?: "回放解析失败"))
+                                }
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
+        if (forLookup) lookupAnalysisJob = job else matchesAnalysisJob = job
+    }
+
+    private companion object {
+        private const val MAX_CONCURRENT_REPLAY_JOBS = 3
+        private const val MAX_AUTO_ANALYZE_MATCHES = 15
     }
 
     private fun handleSessionError(e: AccountQueryException, onNonFatal: (String) -> Unit) {

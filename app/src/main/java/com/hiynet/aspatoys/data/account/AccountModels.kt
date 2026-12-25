@@ -92,19 +92,24 @@ data class AccountRoleEntry(
     val fightCount: Int,
     val breakthrough: Boolean,
     val collected: Boolean,
-    /** 任务统计里的胜场和打完的场次；服务器没给时为 null。 */
     val winCount: Int? = null,
     val doneCount: Int? = null,
 ) {
-    /**
-     * 胜率，百分数；算不出来时为 null。口径和 Win 版一致：优先用打完的场次做分母，
-     * 没有就用参战数；胜场比分母多时按分母算。
-     */
+    /** 兼容仅通过任务统计记录的试玩/对局场次，与 Windows Toys 口径一致。 */
+    val effectiveFightCount: Int
+        get() = maxOf(fightCount, doneCount ?: 0)
+
+    /** 胜率分母优先取完成对局数，其次回退角色卡场次。 */
+    val winBase: Int
+        get() = if (doneCount != null && doneCount > 0) doneCount else fightCount
+
+    /** 角色胜率（0.0..100.0）；无胜场统计或未出战时为 null。 */
     val winRatePercent: Double?
         get() {
-            val base = doneCount?.takeIf { it > 0 } ?: fightCount
             val wins = winCount ?: return null
-            return if (base > 0) wins.coerceIn(0, base) * 100.0 / base else null
+            val base = winBase
+            if (base <= 0) return null
+            return wins.coerceIn(0, base) * 100.0 / base
         }
 }
 

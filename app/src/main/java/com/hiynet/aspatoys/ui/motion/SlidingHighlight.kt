@@ -28,9 +28,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -84,12 +84,39 @@ interface SlidingHighlightScope {
     fun Modifier.highlightAnchor(key: Any): Modifier
 }
 
-/** 锚点矩形登记表（相对容器坐标）。 */
+/** 锚点矩形登记表（相对容器坐标）。只在命中 [activeKey] 时才写入快照状态，列表滚动时零重组开销。 */
 @Stable
 internal class SlidingHighlightState {
-    val anchors = mutableStateMapOf<Any, Rect>()
-    val nodes = mutableSetOf<HighlightAnchorNode>()
+    val nodes = HashMap<Any, HighlightAnchorNode>()
     var container: LayoutCoordinates? = null
+    var activeKey: Any? = null
+    var activeTarget by mutableStateOf<Pair<Any, Rect>?>(null)
+
+    fun syncActive(key: Any?) {
+        activeKey = key
+        val rect = key?.let { nodes[it]?.computeRect() }
+        val next = if (key != null && rect != null) key to rect else null
+        if (activeTarget != next) activeTarget = next
+    }
+
+    fun refreshActive() {
+        val key = activeKey ?: return
+        val rect = nodes[key]?.computeRect()
+        val next = rect?.let { key to it }
+        if (activeTarget != next) activeTarget = next
+    }
+
+    fun onNodeChanged(key: Any, node: HighlightAnchorNode) {
+        if (key != activeKey) return
+        val rect = node.computeRect()
+        val next = rect?.let { key to it }
+        if (activeTarget != next) activeTarget = next
+    }
+
+    fun onNodeRemoved(key: Any, node: HighlightAnchorNode) {
+        if (nodes[key] === node) nodes.remove(key)
+        if (key == activeKey && activeTarget != null) activeTarget = null
+    }
 }
 
 private class SlidingHighlightScopeImpl(private val state: SlidingHighlightState) : SlidingHighlightScope {
@@ -144,7 +171,10 @@ fun SlidingHighlightBox(
     val scope = remember(state) { SlidingHighlightScopeImpl(state) }
     val reduced = rememberMotionReduced()
 
-    val target = selectedKey?.let { state.anchors[it] }
+    state.activeKey = selectedKey
+    SideEffect { state.syncActive(selectedKey) }
+
+    val target = state.activeTarget?.takeIf { selectedKey != null && it.first == selectedKey }?.second
     val rect = remember { Animatable(Rect.Zero, Rect.VectorConverter, Rect.VisibilityThreshold) }
     val alpha = remember { Animatable(0f) }
     val tracker = remember { SettleTracker() }
@@ -165,7 +195,10 @@ fun SlidingHighlightBox(
             tracker.shown = false
             return@LaunchedEffect
         }
-        val firstTarget = snapshotFlow { state.anchors[selectedKey] }
+        val firstTarget = snapshotFlow {
+            val current = state.activeTarget
+            if (current != null && current.first == selectedKey) current.second else null
+        }
             .filterNotNull()
             .first()
         when {
@@ -182,7 +215,10 @@ fun SlidingHighlightBox(
             }
             else -> rect.snapTo(firstTarget)
         }
-        snapshotFlow { state.anchors[selectedKey] }.collect { next ->
+        snapshotFlow {
+            val current = state.activeTarget
+            if (current != null && current.first == selectedKey) current.second else null
+        }.collect { next ->
             if (next == null) {
                 tracker.shown = false
             } else {
@@ -197,7 +233,7 @@ fun SlidingHighlightBox(
     Box(
         modifier.onPlaced { coords ->
             state.container = coords
-            state.nodes.forEach { it.recompute() }
+            state.refreshActive()
         },
         contentAlignment = contentAlignment,
     ) {
@@ -233,15 +269,17 @@ private data class HighlightAnchorElement(
 
     override fun update(node: HighlightAnchorNode) {
         if (node.state !== state) {
-            node.state.nodes.remove(node)
-            node.state.anchors.remove(node.key)
+            node.state.onNodeRemoved(node.key, node)
             node.state = state
-            state.nodes.add(node)
+            node.key = key
+            state.nodes[key] = node
+            state.onNodeChanged(key, node)
         } else if (node.key != key) {
-            node.state.anchors.remove(node.key)
+            node.state.onNodeRemoved(node.key, node)
+            node.key = key
+            state.nodes[key] = node
+            state.onNodeChanged(key, node)
         }
-        node.key = key
-        node.recompute()
     }
 
     override fun InspectorInfo.inspectableProperties() {
@@ -257,26 +295,24 @@ internal class HighlightAnchorNode(
     private var lastCoords: LayoutCoordinates? = null
 
     override fun onAttach() {
-        state.nodes.add(this)
+        state.nodes[key] = this
     }
 
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
         lastCoords = coordinates
-        recompute()
+        state.onNodeChanged(key, this)
     }
 
-    fun recompute() {
-        val coordinates = lastCoords ?: return
-        val container = state.container ?: return
-        if (!container.isAttached || !coordinates.isAttached) return
-        val rect = container.localBoundingBoxOf(coordinates, clipBounds = false)
-        if (state.anchors[key] != rect) state.anchors[key] = rect
+    fun computeRect(): Rect? {
+        val coordinates = lastCoords ?: return null
+        val container = state.container ?: return null
+        if (!container.isAttached || !coordinates.isAttached) return null
+        return container.localBoundingBoxOf(coordinates, clipBounds = false)
     }
 
     override fun onDetach() {
         lastCoords = null
-        state.nodes.remove(this)
-        state.anchors.remove(key)
+        state.onNodeRemoved(key, this)
     }
 }
 
