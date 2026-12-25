@@ -206,6 +206,14 @@ class AppSettings(context: Context) {
     val coverCacheDir: File get() = File(app.cacheDir, "market/covers")
     val stickerCacheDir: File get() = File(app.cacheDir, "market/stickers")
 
+    /** 应用自己占的空间，见 [StorageUsage]。 */
+    fun storageUsage() = StorageUsage(
+        cacheDir = app.cacheDir,
+        imageDirs = listOf(coverCacheDir, stickerCacheDir, File(app.cacheDir, "customize/character-previews"), File(app.cacheDir, "customize/skinchance-previews")),
+        downloadsDir = downloadsDir,
+        ownsDownloads = downloadsDir == defaultDownloadsDir(),
+    )
+
     /** 「我的账号」免责声明版本：须明确告知连接会踢掉游戏客户端在线状态。 */
     var myAccountConsentVersion: Int
         get() = prefs.getInt(KeyAccountConsentVersion, 0)

@@ -1,15 +1,18 @@
 package com.hiynet.aspatoys.ui.settings
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import com.hiynet.aspatoys.data.apps.InstalledAppRepository
 import com.hiynet.aspatoys.data.settings.AppSettings
 import com.hiynet.aspatoys.data.settings.StorageAccess
+import com.hiynet.aspatoys.data.settings.StorageKind
 import com.hiynet.aspatoys.data.updates.Updates
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.components.Snackbars
@@ -19,6 +22,10 @@ import com.hiynet.aspatoys.ui.components.ToysPillButton
 import com.hiynet.aspatoys.ui.components.ToysRow
 import com.hiynet.aspatoys.ui.components.ToysTopBar
 import com.hiynet.aspatoys.ui.components.rememberStoragePermissionRequest
+import com.hiynet.aspatoys.ui.format.Formats
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun StorageSettings(
@@ -62,6 +69,7 @@ internal fun StorageSettings(
                 trailing = { if (!grantedHere) ToysPillButton("去授权", request) },
             )
         }
+        CleanupGroup(settings, downloads)
         ToysGroup(title = "目录") {
             ToysRow(
                 "当前管理的游戏",
@@ -84,6 +92,51 @@ internal fun StorageSettings(
                 hint = "市场下载的包放在这里。",
                 onSave = { saveDownloads(it, "下载目录已保存。") },
                 onReset = { saveDownloads("", "已恢复默认目录。") },
+            )
+        }
+    }
+}
+
+/** 应用自己占的空间，一类一行，点「清理」就清。 */
+@Composable
+private fun CleanupGroup(settings: AppSettings, downloads: String) {
+    val scope = rememberCoroutineScope()
+    val usage = remember(downloads) { settings.storageUsage() }
+    var sizes by remember { mutableStateOf<Map<StorageKind, Long>>(emptyMap()) }
+    var clearing by remember { mutableStateOf<StorageKind?>(null) }
+
+    suspend fun measure() {
+        sizes = withContext(Dispatchers.IO) { StorageKind.entries.associateWith(usage::sizeOf) }
+    }
+    LaunchedEffect(usage) { measure() }
+    ToysGroup(title = "可以清掉的空间") {
+        StorageKind.entries.forEach { kind ->
+            val size = sizes[kind]
+            ToysRow(
+                title = kind.title,
+                key = kind,
+                subtitle = kind.note,
+                value = when {
+                    size == null -> "…"
+                    size == 0L -> "没有"
+                    else -> Formats.bytes(size)
+                },
+                trailing = {
+                    ToysPillButton(
+                        if (clearing == kind) "清理中…" else "清理",
+                        {
+                            clearing = kind
+                            scope.launch {
+                                val freed = withContext(Dispatchers.IO) { usage.clear(kind) }
+                                measure()
+                                clearing = null
+                                Snackbars.show("腾出了 ${Formats.bytes(freed)}")
+                            }
+                        },
+                        // 正在下载或安装时先不清，免得删掉它们正在用的文件。
+                        enabled = clearing == null && !Operations.busy && (size ?: 0L) > 0L,
+                    )
+                },
             )
         }
     }
