@@ -20,6 +20,9 @@ data class LoaderSnapshot(
     val error: String?,
 )
 
+/** [LoaderRepo.setEnabledAll] 里没有切换成功的一个。 */
+data class ModChangeFailure(val entry: ModEntry, val reason: String)
+
 /**
  * 加载器目录的唯一入口。
  *
@@ -114,6 +117,42 @@ class LoaderRepo(
         requireReady()
         val result = installer.setEnabled(layout(), entry.name, entry.directoryName, enabled, log)
         if (result.changed) invalidate()
+        return result
+    }
+
+    /**
+     * 一次启停多个模组。普通情况合并成一条 shell，剩下的（有重复副本、旧平铺文件、搬移没成功的）逐个处理。
+     *
+     * 单个失败不影响其余的；返回没有切换成功的模组和原因。
+     */
+    @Synchronized
+    fun setEnabledAll(changes: List<Pair<ModEntry, Boolean>>, log: (String) -> Unit = {}): List<ModChangeFailure> {
+        if (changes.isEmpty()) return emptyList()
+        requireReady()
+        val root = layout().loaderRoot.absolutePath
+        val moved = runCatching {
+            fs.moveMods(root, changes.mapNotNull { (entry, enabled) -> entry.directoryName?.let { ModMove(it, entry.name, enabled) } })
+        }.getOrDefault(emptySet())
+        val failures = mutableListOf<ModChangeFailure>()
+        changes.forEachIndexed { index, (entry, enabled) ->
+            if (entry.directoryName !in moved) runCatching { installer.setEnabled(layout(), entry.name, entry.directoryName, enabled, log) }
+                .onFailure { failures += ModChangeFailure(entry, it.message ?: it::class.java.simpleName) }
+            log("${if (enabled) "启用" else "停用"} ${index + 1} / ${changes.size}")
+        }
+        invalidate()
+        return failures
+    }
+
+    /** 一次读出全部模组的 `config.json`，键是小写的模组文件夹名。没有配置文件的不在里面。 */
+    @Synchronized
+    fun readConfigs(): Map<String, String> {
+        requireReady()
+        val result = mutableMapOf<String, String>()
+        for (root in listOf(layout().disabledModsRoot, layout().modsRoot)) {
+            for (scan in fs.scanSubdirectories(root.absolutePath, ModLayout.MOD_CONFIG_FILE_NAME)) {
+                scan.content?.let { result[scan.name.lowercase()] = it }
+            }
+        }
         return result
     }
 

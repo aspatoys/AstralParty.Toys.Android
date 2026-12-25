@@ -34,6 +34,16 @@ object InstalledMods {
         val result = mutableListOf<ModEntry>()
         val seen = mutableSetOf<String>()
 
+        fs.scanMods(layout.modsRoot.absolutePath, layout.disabledModsRoot.absolutePath)?.let { scanned ->
+            // 启用的排在前面；两边都有同一个模组时，加载器认的是 mods 里那份。
+            for (mod in scanned.sortedBy { it.disabled }) {
+                val name = mod.folder ?: mod.fileName.substringBeforeLast('.')
+                if (!seen.add(name.lowercase())) continue
+                result += remoteEntry(name, mod.fileName, mod.folder, mod.disabled, mod.sidecar, mod.sizeBytes, mod.modifiedEpochMs)
+            }
+            return result.sortedBy { it.name.lowercase() }
+        }
+
         for ((root, disabled) in listOf(layout.modsRoot.absolutePath to false, layout.disabledModsRoot.absolutePath to true)) {
             for (dir in fs.listDirectories(root)) {
                 val dllPath = "$root/$dir/$dir.dll"

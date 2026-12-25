@@ -57,6 +57,17 @@ interface LoaderFs {
             val files = listFiles("$dir/$name")
             SubdirectoryScan(name, files, if (fileName in files) readText("$dir/$name/$fileName") else null)
         }
+
+    /** 一次扫完两个模组目录；返回 null 时由调用方逐个目录地扫。 */
+    fun scanMods(modsRoot: String, disabledRoot: String): List<ScannedMod>? = null
+
+    /**
+     * 把若干模组目录在 `mods` 和 `disabled_mods` 之间整体搬过去，返回搬好的那几个的 [ModMove.folder]。
+     *
+     * 只处理没有重复副本、没有旧平铺文件的普通情况；没返回的由调用方逐个走 [ModStateStore]。
+     * 默认实现什么都不做，Shizuku 实现合并成一条 shell。
+     */
+    fun moveMods(root: String, moves: List<ModMove>): Set<String> = emptySet()
 }
 
 /** [LoaderFs.scanSubdirectories] 的一项：子目录名、顶层文件名、指定文件的内容。 */
@@ -149,6 +160,19 @@ class ShizukuLoaderFs(
         return result
     }
 
+    override fun scanMods(modsRoot: String, disabledRoot: String): List<ScannedMod>? =
+        ModScanScript.parse(run(ModScanScript.build(normalize(modsRoot), normalize(disabledRoot))))
+
+    override fun moveMods(root: String, moves: List<ModMove>): Set<String> {
+        if (moves.isEmpty()) return emptySet()
+        val target = owner ?: LoaderOwnership.forPath(root)
+        // 能改属主时必须先知道游戏的 uid，读不到就交给逐个处理的那条路去报错。
+        val ids = if (target.isSupported()) target.ids() ?: return emptySet() else null
+        return moves.chunked(ModMoveScript.MaxBatch).flatMapTo(mutableSetOf()) { batch ->
+            ModMoveScript.parse(batch, run(ModMoveScript.build(normalize(root), batch, ids)))
+        }
+    }
+
     override fun copyIn(localFile: java.io.File, remotePath: String) {
         // 同上：字节从本进程的标准输入推过去，不依赖 shell 能不能读到本地文件。
         localFile.inputStream().buffered().use { writeAtomic(remotePath, it) }
@@ -195,13 +219,12 @@ class ShizukuLoaderFs(
      * 统一成 `/sdcard/...`：`Environment.getExternalStorageDirectory()` 给的是
      * `/storage/emulated/0/...`，两者指向同一处，但 shell 侧走 `/sdcard` 更稳。
      */
-    private fun q(path: String): String {
-        val normalized = when {
-            path.startsWith("/storage/emulated/0/") -> "/sdcard/" + path.removePrefix("/storage/emulated/0/")
-            path == "/storage/emulated/0" -> "/sdcard"
-            else -> path
-        }
-        return ShizukuShell.quote(normalized)
+    private fun q(path: String): String = ShizukuShell.quote(normalize(path))
+
+    private fun normalize(path: String): String = when {
+        path.startsWith("/storage/emulated/0/") -> "/sdcard/" + path.removePrefix("/storage/emulated/0/")
+        path == "/storage/emulated/0" -> "/sdcard"
+        else -> path
     }
 
     private fun lines(script: String): List<String> {
