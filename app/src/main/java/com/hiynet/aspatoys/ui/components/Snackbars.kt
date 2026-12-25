@@ -275,7 +275,27 @@ fun ToysFloatingBar(
     onAction: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-) {
+) = FloatingSurface(visible, modifier) { colors ->
+    Row(
+        Modifier.heightIn(min = 54.dp).padding(start = 18.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Surface(onClick = onAction, enabled = enabled, shape = ToysShape.Full, color = colors.action, contentColor = colors.onAction) {
+            Text(
+                actionLabel,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+            )
+        }
+    }
+}
+
+/** 浮在页面底部的深色条：从下方弹入，退场时下沉。 */
+@Composable
+private fun FloatingSurface(visible: Boolean, modifier: Modifier, content: @Composable (UndoBarColors) -> Unit) {
     val reducedMotion = rememberReducedMotion()
     AnimatedVisibility(
         visible = visible,
@@ -294,21 +314,44 @@ fun ToysFloatingBar(
             border = colors.border,
             shadowElevation = 8.dp,
         ) {
-            Row(
-                Modifier.heightIn(min = 54.dp).padding(start = 18.dp, end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            content(colors)
+        }
+    }
+}
+
+/** 多选时浮在列表下方的操作条，样子和 [ToysFloatingBar] 一致。没有勾选时按钮不可点。 */
+@Composable
+fun SelectionBar(
+    visible: Boolean,
+    count: Int,
+    enabled: Boolean,
+    onEnable: () -> Unit,
+    onDisable: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) = FloatingSurface(visible, modifier) { colors ->
+    val active = enabled && count > 0
+    Row(
+        Modifier.heightIn(min = 60.dp).padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for ((label, action) in listOf("启用" to onEnable, "停用" to onDisable)) {
+            Surface(
+                onClick = action,
+                enabled = active,
+                shape = ToysShape.Full,
+                color = colors.action.copy(alpha = if (active) 1f else 0.35f),
+                contentColor = colors.onAction,
+                modifier = Modifier.weight(1f),
             ) {
-                Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                Surface(onClick = onAction, enabled = enabled, shape = ToysShape.Full, color = colors.action, contentColor = colors.onAction) {
-                    Text(
-                        actionLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                    )
+                Box(Modifier.heightIn(min = 44.dp), contentAlignment = Alignment.Center) {
+                    Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 }
             }
+        }
+        Surface(onClick = onDelete, enabled = active, shape = ToysShape.Full, color = Color.Transparent, contentColor = colors.content.copy(alpha = if (active) 1f else 0.4f), modifier = Modifier.weight(1f)) {
+            Box(Modifier.heightIn(min = 44.dp), contentAlignment = Alignment.Center) { Text("删除", style = MaterialTheme.typography.labelLarge) }
         }
     }
 }

@@ -1,6 +1,7 @@
 package com.hiynet.aspatoys.ui.mods
 
 import com.hiynet.aspatoys.data.loader.BuiltinOverlay
+import com.hiynet.aspatoys.data.loader.ModChangeFailure
 import com.hiynet.aspatoys.data.updates.Updates
 import com.hiynet.aspatoys.installer.LoaderInstaller
 import kotlinx.coroutines.isActive
@@ -177,9 +178,11 @@ class ModsController(
     var scanError by mutableStateOf<String?>(null)
         private set
 
+    private var queuedModIds by mutableStateOf<Set<String>>(emptySet())
+    private var batchModIds by mutableStateOf<Set<String>>(emptySet())
+
     /** 正在执行或排队等待启停的模组名集合；按行显示各自状态徽章转圈。 */
-    var busyModIds by mutableStateOf<Set<String>>(emptySet())
-        private set
+    val busyModIds: Set<String> get() = if (batchModIds.isEmpty()) queuedModIds else queuedModIds + batchModIds
 
     private val toggleQueue = SerialModToggleCoordinator(
         scope = scope,
@@ -208,7 +211,7 @@ class ModsController(
             message = "切换状态失败：$text"
             Snackbars.show("切换失败：$text")
         },
-        onBusyChanged = { busyModIds = it },
+        onBusyChanged = { queuedModIds = it },
         onSettled = {
             scanSafely()
             refreshStatus()
@@ -302,7 +305,7 @@ class ModsController(
     }
 
     fun refresh() {
-        if (refreshJob?.isActive == true || loaderBusy) return
+        if (refreshJob?.isActive == true || loaderBusy || batchModIds.isNotEmpty()) return
         refreshStatus()
         scanning = true
         refreshJob = scope.launch {
@@ -476,7 +479,7 @@ class ModsController(
      * 同一模组时发生 `mv` 与 `repo.scan()` 并发踩踏；全部完成后再统一校准一次。
      */
     fun setEnabled(entry: ModEntry, enabled: Boolean) {
-        if (entry.name in pendingDeleteIds || loaderBusy || Operations.busy || !scope.isActive) return
+        if (entry.name in pendingDeleteIds || loaderBusy || Operations.busy || batchModIds.isNotEmpty() || !scope.isActive) return
         val current = installed.firstOrNull { it.name == entry.name } ?: return
         if (current.enabled == enabled && !toggleQueue.hasQueued(entry.name)) return
 
@@ -485,6 +488,81 @@ class ModsController(
             if (it.name == entry.name) it.copy(enabled = enabled, disabledFolder = !enabled) else it
         }
         toggleQueue.enqueue(current, enabled)
+    }
+
+    // ============================== 一次改多个 ==============================
+
+    /** 现在能不能一次改多个模组。单个启停、删除倒计时和加载器操作都要先结束。 */
+    val canChangeMany: Boolean
+        get() = !loaderBusy && !Operations.busy && busyModIds.isEmpty() && pendingDeleteIds.isEmpty() && scope.isActive
+
+    /**
+     * 一次启停若干模组，再写入几份配置，最后重扫一遍。多选和套用方案都走这里。
+     *
+     * 单个失败不影响其余的。返回失败的那几个；现在不能改时返回 null，什么都没动。
+     */
+    internal suspend fun applyChanges(changes: List<Pair<ModEntry, Boolean>>, configs: List<Pair<ModEntry, String>> = emptyList()): List<ModChangeFailure>? {
+        if (!canChangeMany) return null
+        val target = changes.associate { (entry, enabled) -> entry.name to enabled }
+        val before = installed
+        scanTicket++
+        batchModIds = target.keys + configs.map { it.first.name }
+        installed = installed.map { entry -> target[entry.name]?.let { entry.copy(enabled = it, disabledFolder = !it) } ?: entry }
+        try {
+            val failures = withContext(Dispatchers.IO) {
+                if (settings.workspace != container.workspace) throw CancellationException("工作区已切换")
+                val stuck = repo.setEnabledAll(changes)
+                val failed = stuck.map { it.entry.name }.toSet()
+                stuck + configs.mapNotNull { (entry, text) ->
+                    val disabled = target[entry.name]?.takeIf { entry.name !in failed }?.not() ?: entry.disabledFolder
+                    runCatching { repo.writeConfig(entry.name, text, disabled) }.exceptionOrNull()
+                        ?.let { ModChangeFailure(entry, "配置没有写入：${it.message ?: it::class.java.simpleName}") }
+                }
+            }
+            return failures
+        } catch (failure: Exception) {
+            installed = before
+            throw failure
+        } finally {
+            batchModIds = emptySet()
+            if (scope.isActive) {
+                scanSafely()
+                refreshStatus()
+            }
+        }
+    }
+
+    /** 多选后的批量启停；已经是那个状态的跳过。 */
+    fun setEnabledMany(entries: List<ModEntry>, enabled: Boolean) {
+        val names = entries.map { it.name }.toSet()
+        val changing = installed.filter { it.name in names && it.enabled != enabled }
+        val verb = if (enabled) "启用" else "停用"
+        if (changing.isEmpty()) {
+            Snackbars.show("选中的模组都已经$verb")
+            return
+        }
+        scope.launch {
+            val failures = try {
+                applyChanges(changing.map { it to enabled })
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                Snackbars.show("${verb}失败：${failure.message ?: failure::class.java.simpleName}")
+                return@launch
+            }
+            if (failures == null) {
+                Snackbars.show("请等待当前操作完成")
+                return@launch
+            }
+            val failed = failures.map { it.entry.name }.toSet()
+            val done = changing.filterNot { it.name in failed }.map { it.name }.toSet()
+            if (failures.isNotEmpty()) message = failures.joinToString("\n", prefix = "有 ${failures.size} 个模组没有$verb：\n") { "${it.entry.shownName}：${it.reason}" }
+            if (done.isNotEmpty()) Snackbars.show(
+                "已$verb ${done.size} 个模组",
+                actionLabel = "撤销",
+                onAction = { setEnabledMany(installed.filter { it.name in done }, !enabled) },
+            )
+        }
     }
 
     /** 随应用附带的官方模组：由加载器更新，不在市场里。 */
@@ -610,29 +688,39 @@ class ModsController(
         configEditor = null
     }
 
-    /** 只在当前工作区完整展示撤销条之后提交。离开工作区会取消等待。 */
+    /** 从配置页删除正在看的模组。 */
     fun requestDeleteMod(entry: ModEntry) {
-        if (deletingModId != null || entry.name in pendingDeleteIds || entry.name in busyModIds || loaderBusy) return
-        if (configEditor?.entry != entry || entry !in installed) {
+        if (configEditor?.entry != entry) {
             Snackbars.show("模组已变化，请重新打开配置")
             return
         }
-        closeConfig()
-        pendingDeleteIds = pendingDeleteIds + entry.name
+        if (requestDeleteMods(listOf(entry))) closeConfig()
+    }
+
+    /** 只在当前工作区完整展示撤销条之后提交。离开工作区会取消等待。返回有没有开始。 */
+    fun requestDeleteMods(entries: List<ModEntry>): Boolean {
+        if (entries.isEmpty() || deletingModId != null || loaderBusy) return false
+        if (entries.any { it.name in pendingDeleteIds || it.name in busyModIds }) return false
+        if (entries.any { it !in installed }) {
+            Snackbars.show("模组已变化，请重新选择")
+            return false
+        }
+        val names = entries.map { it.name }.toSet()
+        pendingDeleteIds = pendingDeleteIds + names
         scope.launch {
             try {
-                if (Snackbars.awaitUndo("已删除 ${entry.shownName}") ||
-                    settings.workspace != container.workspace || entry !in installed
-                ) {
-                    undoDeleteMod(entry.name)
+                val text = if (entries.size == 1) "已删除 ${entries.single().shownName}" else "已删除 ${entries.size} 个模组"
+                if (Snackbars.awaitUndo(text) || settings.workspace != container.workspace || entries.any { it !in installed }) {
+                    names.forEach(::undoDeleteMod)
                     return@launch
                 }
-                deletingModId = entry.name
-                val deleted = withContext(Dispatchers.IO) {
-                    settings.workspace == container.workspace && repo.deleteMod(entry)
+                for (entry in entries) {
+                    deletingModId = entry.name
+                    val deleted = withContext(Dispatchers.IO) {
+                        settings.workspace == container.workspace && repo.deleteMod(entry)
+                    }
+                    if (deleted) installed = installed.filterNot { it.name == entry.name }
                 }
-                if (!deleted) return@launch
-                installed = installed.filterNot { it.name == entry.name }
                 refreshStatus()
                 scanSafely()
             } catch (cancelled: CancellationException) {
@@ -641,10 +729,11 @@ class ModsController(
                 Snackbars.show("删除失败：" + (failure.message ?: failure.toString()))
                 scanSafely()
             } finally {
-                pendingDeleteIds = pendingDeleteIds - entry.name
-                if (deletingModId == entry.name) deletingModId = null
+                pendingDeleteIds = pendingDeleteIds - names
+                deletingModId = null
             }
         }
+        return true
     }
 
     private fun undoDeleteMod(modId: String) {

@@ -1,12 +1,17 @@
 package com.hiynet.aspatoys.ui.mods
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
@@ -22,10 +27,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.ui.unit.IntOffset
+import com.hiynet.aspatoys.ui.components.ConfirmDialog
+import com.hiynet.aspatoys.ui.components.MoreMenu
+import com.hiynet.aspatoys.ui.components.SelectionBar
 import com.hiynet.aspatoys.ui.components.ToysExpandableRow
 import com.hiynet.aspatoys.ui.components.ToysGroup
 import com.hiynet.aspatoys.ui.components.ToysIconButton
-import com.hiynet.aspatoys.ui.components.ToysMenu
 import com.hiynet.aspatoys.ui.components.ToysMenuItem
 import com.hiynet.aspatoys.ui.components.ToysPillButton
 import com.hiynet.aspatoys.ui.components.ToysRow
@@ -38,7 +45,6 @@ import com.hiynet.aspatoys.ui.motion.RollingNumber
 import com.hiynet.aspatoys.ui.motion.RollingReel
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -128,6 +134,7 @@ fun ModsScreen(
     onCheckUpdates: () -> Unit = {},
     onOpenOverview: () -> Unit = {},
     onOpenLoader: () -> Unit = {},
+    onOpenProfiles: () -> Unit = {},
 ) {
     var showReport by remember { mutableStateOf(false) }
     LaunchedEffect(controller.report) { showReport = controller.report != null }
@@ -186,6 +193,7 @@ fun ModsScreen(
                 onPickPackage = { pickZip.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
                 onOpenOverview = onOpenOverview,
                 onOpenLoader = onOpenLoader,
+                onOpenProfiles = onOpenProfiles,
             )
         }
     }
@@ -257,6 +265,7 @@ private fun ModList(
     onPickPackage: () -> Unit,
     onOpenOverview: () -> Unit,
     onOpenLoader: () -> Unit,
+    onOpenProfiles: () -> Unit,
 ) {
     val reducedMotion = rememberReducedMotion()
     val installed = remember(controller.installed, controller.pendingDeleteIds) {
@@ -275,6 +284,11 @@ private fun ModList(
     }
     val pinnedUpdates = if (filter == ModFilter.DISABLED) 0 else rows.count { it.name in updates }
     var searching by rememberSaveable { mutableStateOf(controller.query.isNotEmpty()) }
+    /** 多选里勾上的模组名；null = 没在多选。 */
+    var picked by rememberSaveable(stateSaver = SelectionSaver) { mutableStateOf<Set<String>?>(null) }
+    var deleting by rememberSaveable { mutableStateOf(false) }
+    val chosen = picked?.let { names -> installed.filter { it.name in names } }.orEmpty()
+    BackHandler(enabled = picked != null) { picked = null }
     val interactive = !controller.loaderBusy && !Operations.busy
 
     // 首次加载（还没有任何数据）用骨架屏，避免一片空白让人以为没有模组。
@@ -287,7 +301,14 @@ private fun ModList(
     // 列表上方的条目。数量会变，快滑条要靠它算出第一个模组的下标。
     val headers = buildList<@Composable () -> Unit> {
         add {
-            ListTopBar(
+            val selecting = picked
+            if (selecting != null) SelectionTopBar(
+                count = chosen.size,
+                // 全选只管现在列出来的，筛选或搜索之外的不会被悄悄勾上。
+                allPicked = rows.isNotEmpty() && rows.all { it.name in selecting },
+                onPickAll = { all -> picked = if (all) selecting + rows.map { it.name } else selecting - rows.map { it.name }.toSet() },
+                onClose = { picked = null },
+            ) else ListTopBar(
                 controller = controller,
                 searching = searching,
                 onSearching = { open ->
@@ -295,6 +316,8 @@ private fun ModList(
                     if (!open) controller.clearQuery()
                 },
                 onPickPackage = onPickPackage,
+                onSelect = { picked = emptySet() }.takeIf { interactive && installed.isNotEmpty() },
+                onOpenProfiles = onOpenProfiles,
             )
         }
         if (scanned && !authorized) add {
@@ -358,7 +381,7 @@ private fun ModList(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 12.dp, bottom = bottomInset + 20.dp),
+                contentPadding = PaddingValues(top = 12.dp, bottom = bottomInset + if (picked != null) 92.dp else 20.dp),
             ) {
                 headers.forEachIndexed { index, header ->
                     item(key = "header:$index", contentType = "header") {
@@ -373,6 +396,15 @@ private fun ModList(
                         updating = update != null && updatingId.equals(update.summary.id, ignoreCase = true),
                         busy = entry.name in controller.busyModIds,
                         interactive = interactive,
+                        picked = picked?.contains(entry.name),
+                        onPick = {
+                            val now = picked
+                            picked = when {
+                                now == null -> setOf(entry.name)
+                                entry.name in now -> now - entry.name
+                                else -> now + entry.name
+                            }
+                        },
                         onActive = { pressed -> if (pressed) active = entry.name else if (active == entry.name) active = null },
                         onUpdate = { update?.let(onUpdate) },
                         onToggle = { controller.setEnabled(entry, it) },
@@ -409,10 +441,57 @@ private fun ModList(
                 )
             }
         }
+        SelectionBar(
+            visible = picked != null,
+            count = chosen.size,
+            enabled = controller.canChangeMany,
+            onEnable = {
+                controller.setEnabledMany(chosen, true)
+                picked = null
+            },
+            onDisable = {
+                controller.setEnabledMany(chosen, false)
+                picked = null
+            },
+            onDelete = { deleting = true },
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = bottomInset),
+        )
+    }
+
+    if (deleting && chosen.isNotEmpty()) ConfirmDialog(
+        title = "删除 ${chosen.size} 个模组？",
+        lines = listOfNotNull(
+            chosen.joinToString("、") { it.shownName },
+            "模组文件和各自的配置都会删掉。",
+            "其中有随加载器附带的模组，重新安装加载器可以装回来。".takeIf { chosen.any(controller::isBuiltIn) },
+            "确认后有几秒可以撤销，之后找不回来。只是暂时不用，可以改成停用。",
+        ),
+        confirmLabel = "删除",
+        danger = true,
+        onConfirm = {
+            deleting = false
+            if (controller.requestDeleteMods(chosen)) picked = null
+        },
+        onDismiss = { deleting = false },
+    )
+}
+
+private val SelectionSaver = Saver<Set<String>?, ArrayList<String>>(save = { it?.let(::ArrayList) }, restore = { it.toSet() })
+
+/** 多选时的顶栏：已选几个，全选和退出。 */
+@Composable
+private fun SelectionTopBar(count: Int, allPicked: Boolean, onPickAll: (Boolean) -> Unit, onClose: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+        ToysIconButton(R.drawable.ic_close, "退出多选", onClose, Modifier.offset(x = (-12).dp))
+        Row(Modifier.weight(1f).offset(x = (-8).dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("已选", style = MaterialTheme.typography.titleLarge)
+            RollingNumber(count.toLong(), style = MaterialTheme.typography.titleLarge)
+        }
+        ToysPillButton(if (allPicked) "取消全选" else "全选", { onPickAll(!allPicked) }, tonal = false)
     }
 }
 
-/** 一个模组：名称、一句说明、更新和开关。版本、作者这些在点进去之后看。 */
+/** 一个模组：名称、一句说明、更新和开关。版本、作者这些在点进去之后看。长按进入多选。 */
 @Composable
 private fun ModRow(
     entry: ModEntry,
@@ -420,6 +499,9 @@ private fun ModRow(
     updating: Boolean,
     busy: Boolean,
     interactive: Boolean,
+    /** 多选时是否勾上；null = 没在多选。 */
+    picked: Boolean?,
+    onPick: () -> Unit,
     onActive: (Boolean) -> Unit,
     onUpdate: () -> Unit,
     onToggle: (Boolean) -> Unit,
@@ -436,19 +518,25 @@ private fun ModRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(ToysShape.Medium)
-            .clickable(
-                interactionSource = interactions,
-                indication = null,
-                enabled = interactive && !busy,
-                role = Role.Button,
-                onClickLabel = "打开配置",
-                onClick = onOpen,
+            .then(
+                if (picked != null) Modifier.toggleable(picked, interactions, indication = null, role = Role.Checkbox, onValueChange = { onPick() })
+                else Modifier.combinedClickable(
+                    interactionSource = interactions,
+                    indication = null,
+                    enabled = interactive && !busy,
+                    role = Role.Button,
+                    onClickLabel = "打开配置",
+                    onLongClickLabel = "多选",
+                    onLongClick = onPick,
+                    onClick = onOpen,
+                ),
             )
             .heightIn(min = 60.dp)
             .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (picked != null) Checkbox(picked, onCheckedChange = null, modifier = Modifier.padding(end = 4.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -479,6 +567,11 @@ private fun ModRow(
                 )
             }
         }
+        if (picked != null) {
+            // 勾选时整行都是复选框，开关换成一个词，免得点错。
+            Text(if (entry.enabled) "已启用" else "已停用", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            return@Row
+        }
         if (update != null) ToysPillButton("更新", onUpdate, enabled = interactive && !busy)
         Switch(
             checked = entry.enabled,
@@ -495,29 +588,28 @@ private fun ListTopBar(
     searching: Boolean,
     onSearching: (Boolean) -> Unit,
     onPickPackage: () -> Unit,
+    onSelect: (() -> Unit)?,
+    onOpenProfiles: () -> Unit,
 ) {
-    var sorting by remember { mutableStateOf(false) }
     Column {
         ToysTopBar("模组") {
             ToysIconButton(if (searching) R.drawable.ic_close else R.drawable.ic_search, if (searching) "关闭搜索" else "搜索", { onSearching(!searching) })
-            Box {
-                ToysIconButton(R.drawable.ic_sort, "排序", { sorting = true })
-                ToysMenu(
-                    open = sorting,
-                    onDismiss = { sorting = false },
-                    alignEnd = true,
-                    items = ModSort.entries.map { sort ->
-                        val current = controller.sortBy == sort
-                        ToysMenuItem(
-                            label = "按${sort.label}",
-                            selected = current,
-                            note = if (current) (if (controller.sortAscending) "升序" else "降序") else null,
-                            onClick = { controller.selectSort(sort) },
-                        )
-                    },
-                )
-            }
-            ToysIconButton(R.drawable.ic_add, "从文件安装模组包", onPickPackage, Modifier.offset(x = 12.dp))
+            ToysIconButton(R.drawable.ic_add, "从文件安装模组包", onPickPackage)
+            MoreMenu(
+                listOf(
+                    ToysMenuItem("多选", enabled = onSelect != null) { onSelect?.invoke() },
+                    ToysMenuItem("模组方案", onClick = onOpenProfiles),
+                ) + ModSort.entries.map { sort ->
+                    val current = controller.sortBy == sort
+                    ToysMenuItem(
+                        label = "按${sort.label}排序",
+                        selected = current,
+                        note = if (current) (if (controller.sortAscending) "升序" else "降序") else null,
+                        onClick = { controller.selectSort(sort) },
+                    )
+                },
+                modifier = Modifier.offset(x = 12.dp),
+            )
         }
         MotionExpandable(searching) { SearchField(controller) }
     }

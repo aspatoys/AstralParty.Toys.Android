@@ -93,6 +93,8 @@ import com.hiynet.aspatoys.ui.motion.SlidingHighlightBox
 import com.hiynet.aspatoys.ui.motion.SlidingHighlightDefaults
 import com.hiynet.aspatoys.ui.motion.motionSpec
 import com.hiynet.aspatoys.ui.motion.toysShuttle
+import com.hiynet.aspatoys.ui.profiles.ModProfilesController
+import com.hiynet.aspatoys.ui.profiles.ModProfilesSheet
 import com.hiynet.aspatoys.ui.settings.DownloadSourceSettings
 import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.dock
@@ -323,6 +325,7 @@ private fun WorkspaceApp(
             .forEach(pages::removeState)
     }
     val mods = remember { ModsController(container, scope, appContext) }
+    val profiles = remember { ModProfilesController(container, scope, mods) }
     val cards = remember { CardCustomizationController(container, scope, appContext) }
     val contentPatcher = remember { ContentPatcherController(container, scope, appContext, cards.store) }
     val homeBackground = remember { HomeBackgroundController(container, scope, appContext) }
@@ -439,6 +442,7 @@ private fun WorkspaceApp(
                             wide = true,
                             market = market,
                             mods = mods,
+                            profiles = profiles,
                             account = account,
                             contentPatcher = contentPatcher,
                             cards = cards,
@@ -473,6 +477,7 @@ private fun WorkspaceApp(
                         wide = false,
                         market = market,
                         mods = mods,
+                        profiles = profiles,
                         account = account,
                         contentPatcher = contentPatcher,
                         cards = cards,
@@ -542,6 +547,7 @@ private fun WorkspaceApp(
                     )
                 }
             }
+            ModProfilesSheet(profiles)
             // 多步骤操作的进度面板：放在外壳最外层，切页签不会丢。
             // 收起后的胶囊在窄屏要让开悬浮导航栏（约 90dp 高），宽屏贴着底边。
             OperationHost(pillBottomPadding = if (wide) 16.dp else 96.dp)
@@ -575,6 +581,7 @@ private fun DestinationContent(
     wide: Boolean,
     market: MarketController,
     mods: ModsController,
+    profiles: ModProfilesController,
     account: AccountController,
     contentPatcher: ContentPatcherController,
     cards: CardCustomizationController,
@@ -640,6 +647,7 @@ private fun DestinationContent(
                         },
                         onOpenLoader = onOpenLoader,
                         onOpenAccount = onOpenAccount,
+                        profiles = profiles,
                     )
 
                     Destination.LOADER -> LoaderPage(
@@ -664,6 +672,7 @@ private fun DestinationContent(
                         onCheckUpdates = { market.checkModUpdates(force = true) },
                         onOpenOverview = onOpenOverview,
                         onOpenLoader = onOpenLoader,
+                        onOpenProfiles = { profiles.open() },
                     )
 
                     Destination.MARKET -> MarketScreen(controller = market, bottomInset = bottomInset)

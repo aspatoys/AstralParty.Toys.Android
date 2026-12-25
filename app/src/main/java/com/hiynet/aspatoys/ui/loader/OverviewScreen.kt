@@ -78,6 +78,8 @@ import com.hiynet.aspatoys.ui.motion.MotionSprings
 import com.hiynet.aspatoys.ui.motion.RollingNumber
 import com.hiynet.aspatoys.ui.motion.RollingReel
 import com.hiynet.aspatoys.ui.motion.SlidingPillSegmentedRow
+import com.hiynet.aspatoys.ui.profiles.ModProfilesController
+import com.hiynet.aspatoys.ui.profiles.ProfileStrip
 import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.cesiumloader.core.AndroidPaths
 import kotlinx.coroutines.Dispatchers
@@ -103,6 +105,7 @@ fun OverviewScreen(
     onUpdateAll: () -> Unit = {},
     onOpenLoader: () -> Unit = {},
     onOpenAccount: () -> Unit = {},
+    profiles: ModProfilesController? = null,
 ) {
     val context = LocalContext.current
     val updates = remember { Updates.get(context) }
@@ -189,6 +192,7 @@ fun OverviewScreen(
             )
             ToysRow(title = "我的账号", icon = R.drawable.ic_account_box, onClick = onOpenAccount)
         }
+        if (profiles != null) ProfileStrip(profiles, enabled = !busy)
     }
 }
 
