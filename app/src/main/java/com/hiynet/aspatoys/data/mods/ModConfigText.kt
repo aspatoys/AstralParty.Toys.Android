@@ -57,7 +57,8 @@ object ModConfigText {
                 uneditable += key
                 continue
             }
-            val description = comments?.obj(key)?.let { localized(it, language) }.orEmpty()
+            // 说明通常按语言分开写，也允许直接写一句四语共用的字符串（和 Win 版一致）。
+            val description = comments?.obj(key)?.let { localized(it, language) } ?: comments?.string(key).orEmpty()
             val kind = when {
                 element.isString -> ConfigKind.TEXT
                 element.content == "true" || element.content == "false" -> ConfigKind.BOOLEAN

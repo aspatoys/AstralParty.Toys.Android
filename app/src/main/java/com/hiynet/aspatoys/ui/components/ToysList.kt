@@ -191,6 +191,8 @@ fun ToysGroupScope.ToysSwitchRow(
     subtitle: String? = null,
     icon: Int? = null,
     enabled: Boolean = true,
+    titleMaxLines: Int = 1,
+    subtitleMaxLines: Int = 2,
 ) {
     val interactions = remember { MutableInteractionSource() }
     TrackActive(key, interactions)
@@ -199,6 +201,8 @@ fun ToysGroupScope.ToysSwitchRow(
         subtitle = subtitle,
         icon = icon,
         enabled = enabled,
+        titleMaxLines = titleMaxLines,
+        subtitleMaxLines = subtitleMaxLines,
         trailing = { Switch(checked = checked, onCheckedChange = null, enabled = enabled) },
         modifier = Modifier
             .highlightAnchor(key)
@@ -276,6 +280,8 @@ fun ToysGroupScope.ToysMenuRow(
     value: String? = null,
     enabled: Boolean = true,
     rollingSubtitle: Boolean = false,
+    titleMaxLines: Int = 1,
+    subtitleMaxLines: Int = 2,
 ) {
     val group = this
     var open by remember { mutableStateOf(false) }
@@ -289,6 +295,8 @@ fun ToysGroupScope.ToysMenuRow(
             value = value,
             enabled = enabled,
             rollingSubtitle = rollingSubtitle,
+            titleMaxLines = titleMaxLines,
+            subtitleMaxLines = subtitleMaxLines,
             onClick = { open = true },
             trailing = {
                 Icon(
@@ -345,6 +353,8 @@ fun ToysGroupScope.ToysExpandableRow(
     subtitle: String? = null,
     icon: Int? = null,
     value: String? = null,
+    titleMaxLines: Int = 1,
+    subtitleMaxLines: Int = 2,
     content: @Composable ToysGroupScope.() -> Unit,
 ) {
     val interactions = remember { MutableInteractionSource() }
@@ -355,6 +365,8 @@ fun ToysGroupScope.ToysExpandableRow(
             subtitle = subtitle,
             icon = icon,
             value = value,
+            titleMaxLines = titleMaxLines,
+            subtitleMaxLines = subtitleMaxLines,
             trailing = {
                 Icon(
                     painter = painterResource(R.drawable.ic_chevron_right),
