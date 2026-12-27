@@ -225,6 +225,7 @@ object Operations {
             fraction = null
             detail = null
             outcome = result
+            recordTranscript(transcript())
         }
 
         /** 复制用的纯文本：标题、结果、全部日志。 */
@@ -240,11 +241,23 @@ object Operations {
     var current by mutableStateOf<Operation?>(null)
         private set
 
+    /** 最近一次结束或关闭的操作完整日志，即使面板已点「完成」关闭仍可供诊断导出采集。 */
+    @Volatile
+    private var lastTranscript: String? = null
+
     /** 面板收起成了悬浮导航上方的小胶囊；操作照常进行。 */
     var collapsed by mutableStateOf(false)
         private set
 
     val busy: Boolean get() = current?.running == true
+
+    /** 返回进行中操作的日志，否则回退为最近一次已结束操作的日志。 */
+    fun latestTranscript(): String? =
+        current?.transcript()?.takeIf { it.isNotBlank() } ?: lastTranscript
+
+    internal fun recordTranscript(text: String?) {
+        text?.takeIf { it.isNotBlank() }?.let { lastTranscript = it }
+    }
 
     /**
      * 开始一个操作并打开进度面板。上一个操作已经结束、但用户还没关面板时，直接换成新的。
@@ -276,6 +289,7 @@ object Operations {
     /** 用户看完结果、关掉面板。进行中的操作只能收起，不能关。 */
     fun dismiss() {
         if (busy) return
+        recordTranscript(current?.transcript())
         current = null
         collapsed = false
     }

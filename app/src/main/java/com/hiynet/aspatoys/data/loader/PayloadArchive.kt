@@ -6,18 +6,21 @@ import java.io.SequenceInputStream
 
 /** Minimal POSIX tar stream. Only generated decimal names, no paths or links from assets. */
 internal object PayloadArchive {
-    fun stream(files: Collection<ByteArray>): InputStream =
-        stream(files.asSequence().map { bytes -> bytes.size.toLong() to { bytes.inputStream() } })
+    const val DefaultMaxFileBytes = 128L * 1024 * 1024
+    const val MaxTarFileBytes = 1024L * 1024 * 1024
 
-    /** Open only the current file. A release may expand to 1 GiB. */
-    fun fileStream(files: Collection<File>): InputStream =
-        stream(files.asSequence().map { file -> file.length() to { file.inputStream() } })
+    fun stream(files: Collection<ByteArray>, maxFileBytes: Long = DefaultMaxFileBytes): InputStream =
+        stream(files.asSequence().map { bytes -> bytes.size.toLong() to { bytes.inputStream() } }, maxFileBytes)
 
-    private fun stream(files: Sequence<Pair<Long, () -> InputStream>>): InputStream {
+    /** Open only the current file. A release or content pack may expand beyond 1 GiB. */
+    fun fileStream(files: Collection<File>, maxFileBytes: Long = DefaultMaxFileBytes): InputStream =
+        stream(files.asSequence().map { file -> file.length() to { file.inputStream() } }, maxFileBytes)
+
+    private fun stream(files: Sequence<Pair<Long, () -> InputStream>>, maxFileBytes: Long): InputStream {
         val blocks = sequence {
             for ((index, entry) in files.withIndex()) {
                 val (size, open) = entry
-                require(size in 0..(128L * 1024 * 1024)) { "投放文件大小异常" }
+                require(size in 0..maxFileBytes) { "投放文件大小异常" }
                 yield(header(index, size).inputStream())
                 yield(open())
                 val padding = ((512 - size % 512) % 512).toInt()

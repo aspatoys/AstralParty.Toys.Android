@@ -96,15 +96,17 @@ class GameCardProfiles(
         var movedOld = false
         var committed = false
         try {
-            fs.makeDirectories(stage)
-            val files = source.walkTopDown().filter { it.isFile && !it.relativeTo(source).invariantSeparatorsPath.split('/').any { segment -> segment.startsWith('.') } }.toList()
-            files.forEachIndexed { index, file ->
-                val relative = CardPackageStore.safeRelative(file.relativeTo(source).invariantSeparatorsPath)
-                val remote = "$stage/$relative"
-                fs.makeDirectories(remote.substringBeforeLast('/'))
-                fs.copyIn(file, remote)
-                check(fs.fileSize(remote) == file.length()) { "卡面写入不完整：${file.name}" }
-                progress("正在写入卡面 ${index + 1} / ${files.size}")
+            val filePairs = source.walkTopDown()
+                .filter { it.isFile && !it.relativeTo(source).invariantSeparatorsPath.split('/').any { segment -> segment.startsWith('.') } }
+                .sortedBy { it.relativeTo(source).invariantSeparatorsPath }
+                .map { file -> CardPackageStore.safeRelative(file.relativeTo(source).invariantSeparatorsPath) to file }
+                .toList()
+            if (filePairs.isNotEmpty()) {
+                fs.copyFiles(stage, filePairs) { done, total ->
+                    progress("正在写入卡面 $done / $total")
+                }
+            } else {
+                fs.makeDirectories(stage)
             }
             fs.makeDirectories("$root/skins")
             if (fs.exists(target)) { fs.move(target, backup); movedOld = true }
@@ -134,22 +136,31 @@ class GameCardProfiles(
         val stage = File(store.root, ".pull-${UUID.randomUUID()}")
         stage.mkdirs()
         try {
-            fun copy(remote: String, local: File) {
-                local.mkdirs()
-                for (name in fs.listFiles(remote)) {
-                    CardPackageStore.safeRelative(name)
-                    require(!name.contains('/') && !name.contains('\\')) { "游戏方案文件名无效。" }
-                    progress("正在读取 $name")
-                    val bytes = fs.readBytes("$remote/$name") ?: error("无法读取卡面：$name")
-                    File(local, name).writeBytes(bytes)
+            val remoteRoot = "$root/skins/$id"
+            val allFiles = fs.listTreeFiles(remoteRoot, skipDotEntries = false)
+            fs.lastError?.let { error(it) }
+            val validated = allFiles.map { rel ->
+                val safe = CardPackageStore.safeRelative(rel)
+                val segments = safe.split('/')
+                for (dir in segments.dropLast(1)) {
+                    require(CardPackageStore.validId(dir)) { "方案目录结构无效。" }
                 }
-                for (name in fs.listDirectories(remote)) {
-                    require(CardPackageStore.validId(name) && name != local.name) { "方案目录结构无效。" }
-                    copy("$remote/$name", File(local, name))
-                }
-                fs.lastError?.let { error(it) }
+                safe
             }
-            copy("$root/skins/$id", stage)
+            if (validated.isNotEmpty()) {
+                var done = 0
+                var lastReported = 0
+                fs.readFiles(remoteRoot, validated) { rel, _, stream ->
+                    val dst = File(stage, rel)
+                    dst.parentFile?.mkdirs()
+                    dst.outputStream().buffered().use { stream.copyTo(it, 32 * 1024) }
+                    done++
+                    if (done == 1 || done == validated.size || done - lastReported >= 16) {
+                        lastReported = done
+                        progress("正在读取 $done / ${validated.size}")
+                    }
+                }
+            }
             store.profilesRoot.mkdirs()
             check(stage.renameTo(store.directory(id))) { "无法保存游戏方案。" }
         } finally { stage.deleteRecursively() }

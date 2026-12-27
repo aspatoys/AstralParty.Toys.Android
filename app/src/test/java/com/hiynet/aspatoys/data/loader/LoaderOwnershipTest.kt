@@ -322,4 +322,58 @@ class LoaderOwnershipTest {
         assertNull(problem)
         assertFalse(owner.isSupported())
     }
+
+    @Test
+    fun channelDisconnectIsReportedAsChannelFailureNotUnreachablePath() {
+        val disconnectedAtUid = LoaderOwnership(exec = { throw IllegalStateException("Shizuku 没有运行") })
+        val verifyError = disconnectedAtUid.verify(listOf("/sdcard/Android/data/com.feimo.astralparty/files/CesiumLoader/content-packs/.stage-1"))
+        assertTrue(verifyError.orEmpty().contains("提权通道已断开"))
+        assertFalse(verifyError.orEmpty().contains("Shizuku 无法访问路径"))
+
+        val requireError = assertThrows(IllegalStateException::class.java) {
+            disconnectedAtUid.requireDirectories("/sdcard/Android/data/com.feimo.astralparty/files/CesiumLoader/content-packs/.stage-1")
+        }
+        assertTrue(requireError.message.orEmpty().contains("提权通道已断开"))
+        assertFalse(requireError.message.orEmpty().contains("Shizuku 无法访问路径"))
+
+        // Mid-probe disconnect after `id -u` already succeeded (exact 11/5333 failure scenario).
+        var probes = 0
+        val disconnectedMidProbe = LoaderOwnership(exec = { script ->
+            when {
+                script == "id -u" -> "2000"
+                script.contains("chmod ") -> ""
+                script.startsWith("if [ -d ") -> {
+                    probes++
+                    if (probes <= 3) "accessible" else throw IllegalStateException("Shizuku 服务已断开或无响应（binder haven't been received）")
+                }
+                else -> ""
+            }
+        })
+        val midError = assertThrows(IllegalStateException::class.java) {
+            disconnectedMidProbe.requireDirectories("/sdcard/Android/data/com.feimo.astralparty/files/CesiumLoader/content-packs/.stage-c0949aa7")
+        }
+        assertTrue(midError.message.orEmpty().contains("提权通道已断开"))
+        assertTrue(midError.message.orEmpty().contains("binder haven't been received"))
+        assertFalse(midError.message.orEmpty().contains("Shizuku 无法访问路径"))
+    }
+
+    @Test
+    fun rootRecursiveVerificationBatchesStatInsteadOfSpawningPerFileShells() {
+        val commands = mutableListOf<String>()
+        val owner = LoaderOwnership(exec = { script ->
+            commands += script
+            when {
+                script == "id -u" -> "0"
+                script.startsWith("stat -c '%u %g'") -> "10331 1078"
+                script.startsWith("stat -c %u") -> "10331"
+                script.startsWith("find ") -> "10331\n10331"
+                else -> ""
+            }
+        })
+        owner.requireOwned("/sdcard/Android/data/com.feimo.astralparty/files/CesiumLoader/content-packs/demo", recursive = true)
+        val findCmd = commands.single { it.startsWith("find ") }
+        assertTrue("root recursive check must use batch stat (+)", findCmd.contains("-exec stat -c %u {} +"))
+        assertFalse("must never spawn per-file sh inside find", findCmd.contains("-exec sh"))
+        assertEquals("id -u must only be probed once per requireOwned", 1, commands.count { it == "id -u" })
+    }
 }

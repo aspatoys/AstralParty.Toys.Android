@@ -44,6 +44,69 @@ interface LoaderFs {
     /** 把本地文件复制到设备路径（`cat local > remote`）。 */
     fun copyIn(localFile: java.io.File, remotePath: String)
 
+    /**
+     * 批量把若干本地文件写入远端目录 [remoteDir]（键为相对路径，值须为存在的本地文件）。
+     *
+     * 默认实现逐文件调用 [makeDirectories] + [copyIn] + [fileSize]（供内存测试替身复用）；
+     * [ShizukuLoaderFs] 会合并为少量 `tar` 管道批处理，Root 与 Shizuku 通道均生效。
+     */
+    fun copyFiles(
+        remoteDir: String,
+        files: List<Pair<String, java.io.File>>,
+        onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
+    ) {
+        if (files.isEmpty()) return
+        makeDirectories(remoteDir)
+        val createdDirs = hashSetOf(remoteDir)
+        files.forEachIndexed { idx, (rawRel, file) ->
+            val rel = BatchCopyScript.validateRelative(rawRel)
+            val remote = "$remoteDir/$rel"
+            val parent = remote.substringBeforeLast('/')
+            if (createdDirs.add(parent)) makeDirectories(parent)
+            copyIn(file, remote)
+            check(fileSize(remote) == file.length()) { "文件写入不完整：$rel" }
+            onProgress(idx + 1, files.size)
+        }
+    }
+
+    /**
+     * 递归列出 [dir] 下所有文件的相对路径（已按字典序排序）。
+     * 默认实现递归调用 [listFiles]/[listDirectories]；[ShizukuLoaderFs] 用单次 `find` 完成。
+     */
+    fun listTreeFiles(dir: String, skipDotEntries: Boolean = true): List<String> {
+        val out = mutableListOf<String>()
+        fun walk(current: String, prefix: String) {
+            for (name in listFiles(current).sorted()) {
+                if (skipDotEntries && name.startsWith('.')) continue
+                out += if (prefix.isEmpty()) name else "$prefix/$name"
+            }
+            for (sub in listDirectories(current).sorted()) {
+                if (skipDotEntries && sub.startsWith('.')) continue
+                val nextPrefix = if (prefix.isEmpty()) sub else "$prefix/$sub"
+                walk("$current/$sub", nextPrefix)
+            }
+        }
+        walk(dir.trimEnd('/'), "")
+        return out
+    }
+
+    /**
+     * 批量从远端目录 [remoteDir] 按相对路径读取文件内容并回调流。
+     * 默认实现逐文件调用 [readBytes]；[ShizukuLoaderFs] 用分批 `tar -cf -` 管道流式读取。
+     */
+    fun readFiles(
+        remoteDir: String,
+        relativePaths: List<String>,
+        onEntry: (relativePath: String, size: Long, content: java.io.InputStream) -> Unit,
+    ) {
+        val base = remoteDir.trimEnd('/')
+        for (rawRel in relativePaths) {
+            val rel = BatchCopyScript.validateRelative(rawRel)
+            val bytes = readBytes("$base/$rel") ?: error("无法读取：$rel")
+            bytes.inputStream().use { onEntry(rel, bytes.size.toLong(), it) }
+        }
+    }
+
     /** 最近一次失败原因；成功时为空。界面用它说明「为什么读不到」。 */
     val lastError: String?
 
@@ -73,11 +136,18 @@ interface LoaderFs {
 /** [LoaderFs.scanSubdirectories] 的一项：子目录名、顶层文件名、指定文件的内容。 */
 data class SubdirectoryScan(val name: String, val files: List<String>, val content: String?)
 
-/** 经 Shizuku 执行 shell 的实现；所有路径都按单引号字面量转义。 */
+/** 经 Shizuku 或 Root 执行 shell 的实现；所有路径都按单引号字面量转义。 */
 class ShizukuLoaderFs(
     private val owner: LoaderOwnership? = null,
     private val exec: (String) -> String = { ShizukuShell.exec(it) },
     private val writeStream: (String, java.io.InputStream) -> Unit = { command, source -> ShizukuShell.writeStream(command, source) },
+    private val writeBatch: (String, java.io.InputStream, Long, (String) -> Unit) -> String = { script, source, timeout, onLine ->
+        ShizukuShell.writeBatch(script, source, timeout, onLine)
+    },
+    private val readStream: (String, Long, (java.io.InputStream) -> Unit) -> Unit = { script, timeout, onStream ->
+        ShizukuShell.readStream(script, timeout, onStream)
+    },
+    private val generation: () -> Long = { ShizukuShell.channelGeneration },
 ) : LoaderFs {
 
     override fun isAvailable(): Boolean = ShizukuShell.isServiceAlive() && ShizukuShell.hasPermission()
@@ -176,6 +246,106 @@ class ShizukuLoaderFs(
     override fun copyIn(localFile: java.io.File, remotePath: String) {
         // 同上：字节从本进程的标准输入推过去，不依赖 shell 能不能读到本地文件。
         localFile.inputStream().buffered().use { writeAtomic(remotePath, it) }
+    }
+
+    override fun copyFiles(
+        remoteDir: String,
+        files: List<Pair<String, java.io.File>>,
+        onProgress: (done: Int, total: Int) -> Unit,
+    ) {
+        if (files.isEmpty()) return
+        val normalizedDir = normalize(remoteDir).trimEnd('/')
+        val seen = hashSetOf<String>()
+        val entries = files.map { (rawRel, file) ->
+            val rel = BatchCopyScript.validateRelative(rawRel)
+            require(file.isFile) { "找不到待写入文件：${file.name}" }
+            require(seen.add(rel)) { "待写入列表存在重复路径：$rel" }
+            BatchCopyScript.Entry(rel, file, BatchCopyScript.sha256Hex(file))
+        }
+
+        val startGen = generation()
+        val targetOwner = owner ?: LoaderOwnership.forPath(normalizedDir)
+        val uid = targetOwner.requireChannelUid()
+        val ids = if (uid == 0) checkNotNull(targetOwner.ids()) { "读不到游戏 uid，无法确认属主" } else null
+        val allowWorldChmod = ids == null && targetOwner.isInsideLoaderRoot(normalizedDir)
+
+        makeDirectories(normalizedDir)
+        val batches = BatchCopyScript.chunk(normalizedDir, entries, ids, allowWorldChmod)
+        val total = entries.size
+        var completedBase = 0
+        var lastReported = 0
+
+        for ((batch, script) in batches) {
+            check(generation() == startGen) { "提权通道已断开或变化，请重新启动 Shizuku 后重试" }
+            val batchBytes = batch.sumOf { it.file.length() }
+            val timeoutSeconds = maxOf(120L, batchBytes / (1024L * 1024L) * 2L + 60L)
+            var batchDone = 0
+            val response = try {
+                PayloadArchive.fileStream(batch.map { it.file }, PayloadArchive.MaxTarFileBytes).use { stream ->
+                    writeBatch(script, stream, timeoutSeconds) { line ->
+                        if (line.startsWith("OK ")) {
+                            batchDone++
+                            val done = completedBase + batchDone
+                            if (done == 1 || done == total || done - lastReported >= 16) {
+                                lastReported = done
+                                onProgress(done, total)
+                            }
+                        }
+                    }
+                }
+            } catch (failure: IllegalStateException) {
+                throw BatchCopyScript.translateFailure(batch, failure)
+            }
+            check(generation() == startGen) { "提权通道已断开或变化，请重新启动 Shizuku 后重试" }
+            BatchCopyScript.verifyResults(batch, response)
+            completedBase += batch.size
+            if (completedBase > lastReported) {
+                lastReported = completedBase
+                onProgress(completedBase, total)
+            }
+        }
+    }
+
+    override fun listTreeFiles(dir: String, skipDotEntries: Boolean): List<String> {
+        val normalized = normalize(dir).trimEnd('/')
+        val script = "cd " + ShizukuShell.quote(normalized) +
+            " 2>/dev/null || exit 0; find . -type f -print0 2>/dev/null; true"
+        val raw = try {
+            val out = exec(script)
+            lastError = null
+            out
+        } catch (error: Throwable) {
+            lastError = "${error.message ?: error} ← $script"
+            return emptyList()
+        }
+        return raw.split('\u0000')
+            .asSequence()
+            .map { it.removePrefix("./").trimStart('/') }
+            .filter { it.isNotEmpty() }
+            .filter { path -> !skipDotEntries || path.split('/').none { it.startsWith('.') } }
+            .sorted()
+            .toList()
+    }
+
+    override fun readFiles(
+        remoteDir: String,
+        relativePaths: List<String>,
+        onEntry: (relativePath: String, size: Long, content: java.io.InputStream) -> Unit,
+    ) {
+        if (relativePaths.isEmpty()) return
+        val normalized = normalize(remoteDir).trimEnd('/')
+        val batches = BatchReadScript.chunk(normalized, relativePaths)
+        for ((batchPaths, script) in batches) {
+            val remaining = batchPaths.toMutableSet()
+            readStream(script, 180L) { tarStream ->
+                TarStreamReader.read(tarStream) { rel, size, content ->
+                    if (remaining.remove(rel)) {
+                        onEntry(rel, size, content)
+                    }
+                }
+            }
+            check(remaining.isEmpty()) { "批量读取缺少文件：${remaining.first()}" }
+        }
     }
 
     /**

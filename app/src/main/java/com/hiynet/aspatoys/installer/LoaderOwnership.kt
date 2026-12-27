@@ -39,6 +39,19 @@ class LoaderOwnership(
         return value
     }
 
+    /**
+     * 读取提权通道 uid；若通道已断开或无权限则直接抛出明确错误，不再静默回落成非 Root 路径校验。
+     */
+    internal fun requireChannelUid(): Int {
+        val raw = try {
+            exec("id -u").trim()
+        } catch (error: Throwable) {
+            throw IllegalStateException(formatChannelFailure(error), error)
+        }
+        return raw.toIntOrNull()
+            ?: throw IllegalStateException("无法读取提权通道身份（返回：${raw.ifEmpty { "空" }}），请检查 Shizuku 或 Root 状态")
+    }
+
     /** 这个通道能不能改属主。 */
     fun isSupported(): Boolean = channelUid() == 0
 
@@ -66,9 +79,12 @@ class LoaderOwnership(
     /** 递归改整个目录树；加载器部署完之后用它兜底（也修掉旧版本留下的 root 文件）。 */
     fun adoptTree(root: String): Boolean = adopt(listOf(root), recursive = true)
 
-    private fun adopt(paths: List<String>, recursive: Boolean): Boolean {
-        if (paths.isEmpty() || !isSupported()) return false
-        val ids = ids() ?: return false
+    private fun adopt(paths: List<String>, recursive: Boolean, resolvedIds: Ids? = null): Boolean {
+        if (paths.isEmpty()) return false
+        val ids = resolvedIds ?: run {
+            if (!isSupported()) return false
+            ids() ?: return false
+        }
         val command = buildString {
             append("chown ")
             if (recursive) append("-R ")
@@ -96,12 +112,17 @@ class LoaderOwnership(
      * @return 有问题时返回一句可读的说明；全部正常返回 null。
      */
     fun verify(paths: List<String>): String? {
-        if (!isSupported()) return verifyAccess(paths)
-        val ids = ids() ?: return if (isSupported()) {
-            "读不到游戏 uid，无法确认加载器可读"
-        } else {
-            "提权通道是 uid ${channelUid() ?: "?"}，不能改文件属主（需要 root 或 root 启动的 Shizuku）"
+        val uid = try {
+            exec("id -u").trim().toIntOrNull()
+        } catch (error: Throwable) {
+            return formatChannelFailure(error)
         }
+        if (uid != 0) return verifyAccess(paths)
+        val ids = ids() ?: return "读不到游戏 uid，无法确认加载器可读"
+        return verifyOwnedBy(paths, ids)
+    }
+
+    private fun verifyOwnedBy(paths: List<String>, ids: Ids): String? {
         val bad = mutableListOf<String>()
         for (path in paths) {
             val owner = runCatching { exec("stat -c %u " + ShizukuShell.quote(path)).trim().toIntOrNull() }
@@ -122,7 +143,7 @@ class LoaderOwnership(
 
     private fun loaderRootDir(): String = "${dataDir()}/files/CesiumLoader"
 
-    private fun isInsideLoaderRoot(path: String): Boolean {
+    internal fun isInsideLoaderRoot(path: String): Boolean {
         val normalized = normalizePath(path)
         val root = loaderRootDir()
         return normalized == root || normalized.startsWith("$root/")
@@ -184,7 +205,8 @@ class LoaderOwnership(
     }
 
     private fun requirePaths(paths: List<String>, recursive: Boolean = false) {
-        if (!isSupported()) {
+        val uid = requireChannelUid()
+        if (uid != 0) {
             grantGameAccess(paths, recursive)
             val problem = verifyAccess(paths)
             check(problem == null) { problem!! }
@@ -192,21 +214,17 @@ class LoaderOwnership(
             // content hashes are checked by the transport; game readability needs a boot log.
             return
         }
-        if (isSupported()) {
-            check(adopt(paths, recursive)) {
-                "文件属主修复失败：${lastError ?: paths.first()}"
-            }
+        val expectedIds = checkNotNull(ids()) { "读不到游戏 uid" }
+        check(adopt(paths, recursive, expectedIds)) {
+            "文件属主修复失败：${lastError ?: paths.first()}"
         }
-        val problem = verify(paths)
+        val problem = verifyOwnedBy(paths, expectedIds)
         check(problem == null) { problem!! }
         if (recursive) {
-            val expected = checkNotNull(ids()) { "读不到游戏 uid" }.uid
-            // find does not propagate a failing -exec status; emit an invalid owner instead.
-            val stat = ShizukuShell.quote("stat -c %u \"\$1\" 2>/dev/null || echo invalid")
-            val owners = exec("find " + paths.joinToString(" ") { ShizukuShell.quote(it) } +
-                " -exec sh -c $stat sh {} \\;")
+            // 批量调用 stat（-exec ... +），避免大目录递归校验时逐文件派生上千次 sh 子进程。
+            val owners = exec("find " + paths.joinToString(" ") { ShizukuShell.quote(it) } + " -exec stat -c %u {} +")
                 .lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-            check(owners.isNotEmpty() && owners.all { it.toIntOrNull() == expected }) {
+            check(owners.isNotEmpty() && owners.all { it.toIntOrNull() == expectedIds.uid }) {
                 "加载器目录仍有属主异常，未通过安装校验：${paths.first()}"
             }
         }
@@ -215,12 +233,24 @@ class LoaderOwnership(
     private fun verifyAccess(paths: List<String>): String? {
         for (path in paths) {
             val quoted = ShizukuShell.quote(path)
-            val result = runCatching {
-                exec("if [ -d $quoted ]; then test -r $quoted && test -x $quoted; else test -f $quoted && test -r $quoted; fi && echo accessible")
-            }.getOrNull()?.trim()
+            val result = try {
+                // 探测命令尾部补 `; true`，区分「路径确实不可访问（退出码 0、输出为空）」与「提权通道本身断开（抛异常）」。
+                exec("if [ -d $quoted ]; then test -r $quoted && test -x $quoted; else test -f $quoted && test -r $quoted; fi && echo accessible; true")
+                    .trim()
+            } catch (error: Throwable) {
+                return formatChannelFailure(error)
+            }
             if (result != "accessible") return "Shizuku 无法访问路径：$path；请检查授权及系统存储限制"
         }
         return null
+    }
+
+    private fun formatChannelFailure(error: Throwable): String {
+        val raw = generateSequence(error) { it.cause }
+            .mapNotNull { it.message?.trim()?.takeIf(String::isNotEmpty) }
+            .firstOrNull()
+            ?: error.javaClass.simpleName
+        return "提权通道已断开或不可用（$raw），请重新启动 Shizuku 或检查授权后重试"
     }
 
     /** mkdir -p may create several ancestors. Repair only this game's files hierarchy. */

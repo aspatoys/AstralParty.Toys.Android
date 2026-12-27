@@ -78,7 +78,7 @@ object DiagnosticExporter {
         context: Context,
         settings: AppSettings = AppSettings(context.applicationContext),
         fs: LoaderFs = ShizukuLoaderFs(),
-        operationTranscript: String? = Operations.current?.transcript(),
+        operationTranscript: String? = Operations.latestTranscript(),
     ): ExportResult {
         val app = context.applicationContext
         val now = Date()

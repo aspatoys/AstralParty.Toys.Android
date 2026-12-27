@@ -738,13 +738,18 @@ class ContentPackManager(
         check(fs.exists("$dir/manifest.json")) { "内容包不存在：$folderName" }
         val allFiles = collectRemoteFiles(dir)
         check(allFiles.isNotEmpty()) { "内容包目录为空。" }
+        var done = 0
+        var lastReported = 0
         ZipOutputStream(output.outputStream().buffered()).use { zip ->
-            allFiles.forEachIndexed { idx, rel ->
-                progress("正在打包 ${idx + 1} / ${allFiles.size}")
-                val bytes = fs.readBytes("$dir/$rel") ?: error("无法读取：$rel")
+            fs.readFiles(dir, allFiles) { rel, _, stream ->
                 zip.putNextEntry(ZipEntry("$folderName/$rel"))
-                zip.write(bytes)
+                stream.copyTo(zip, 32 * 1024)
                 zip.closeEntry()
+                done++
+                if (done == 1 || done == allFiles.size || done - lastReported >= 16) {
+                    lastReported = done
+                    progress("正在打包 $done / ${allFiles.size}")
+                }
             }
         }
     }
@@ -1140,15 +1145,13 @@ class ContentPackManager(
             .toList()
         check(files.isNotEmpty()) { "内容包目录为空。" }
 
+        val filePairs = files.map { file ->
+            SafePaths.relative(file.relativeTo(localDir).invariantSeparatorsPath) to file
+        }
+
         try {
-            fs.makeDirectories(stage)
-            files.forEachIndexed { idx, file ->
-                val rel = SafePaths.relative(file.relativeTo(localDir).invariantSeparatorsPath)
-                val remote = "$stage/$rel"
-                fs.makeDirectories(remote.substringBeforeLast('/'))
-                fs.copyIn(file, remote)
-                check(fs.fileSize(remote) == file.length()) { "内容包文件写入不完整：$rel" }
-                progress("正在写入内容包 ${idx + 1} / ${files.size}")
+            fs.copyFiles(stage, filePairs) { done, total ->
+                progress("正在写入内容包 $done / $total")
             }
             fs.makeDirectories(packsDir)
             if (fs.exists(target)) {
@@ -1173,28 +1176,22 @@ class ContentPackManager(
 
     // ============================== 文件与目录辅助 ==============================
 
-    private fun collectRemoteFiles(dir: String, prefix: String = ""): List<String> {
-        val out = mutableListOf<String>()
-        for (name in fs.listFiles(dir).sorted()) {
-            if (name.startsWith('.')) continue
-            out += if (prefix.isEmpty()) name else "$prefix/$name"
-        }
-        for (sub in fs.listDirectories(dir).sorted()) {
-            if (sub.startsWith('.')) continue
-            val nextPrefix = if (prefix.isEmpty()) sub else "$prefix/$sub"
-            out += collectRemoteFiles("$dir/$sub", nextPrefix)
-        }
-        return out
-    }
+    private fun collectRemoteFiles(dir: String): List<String> =
+        fs.listTreeFiles(dir, skipDotEntries = true)
 
     private fun pullRemoteDirectory(remoteDir: String, localDir: File, progress: (String) -> Unit) {
         val files = collectRemoteFiles(remoteDir)
-        files.forEachIndexed { idx, rel ->
-            progress("正在读取旧资源 ${idx + 1} / ${files.size}")
-            val bytes = fs.readBytes("$remoteDir/$rel") ?: error("无法读取：$rel")
+        var done = 0
+        var lastReported = 0
+        fs.readFiles(remoteDir, files) { rel, _, stream ->
             val dst = File(localDir, rel)
             dst.parentFile!!.mkdirs()
-            dst.writeBytes(bytes)
+            dst.outputStream().buffered().use { stream.copyTo(it, 32 * 1024) }
+            done++
+            if (done == 1 || done == files.size || done - lastReported >= 16) {
+                lastReported = done
+                progress("正在读取旧资源 $done / ${files.size}")
+            }
         }
     }
 

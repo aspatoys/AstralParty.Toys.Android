@@ -10,8 +10,73 @@ object ProcessStreamWriter {
         transfer(process, source, timeoutSeconds = 15, captureOutput = false)
     }
 
-    internal fun writeBatch(process: Process, source: InputStream, onLine: (String) -> Unit = {}): String =
-        transfer(process, source, timeoutSeconds = 120, captureOutput = true, onLine = onLine)
+    internal fun writeBatch(
+        process: Process,
+        source: InputStream,
+        timeoutSeconds: Long = 120,
+        onLine: (String) -> Unit = {},
+    ): String = transfer(process, source, timeoutSeconds = timeoutSeconds, captureOutput = true, onLine = onLine)
+
+    /**
+     * 流式读取子进程标准输出（例如 `tar -cf -` 批量拉取），同步在守护线程中排空 stderr 防止阻塞。
+     */
+    internal fun readStream(
+        process: Process,
+        timeoutSeconds: Long = 120,
+        onStream: (InputStream) -> Unit,
+    ) {
+        val errors = StringBuffer()
+        val stderr = Thread {
+            runCatching {
+                process.errorStream.bufferedReader().use { reader ->
+                    val buffer = CharArray(2048)
+                    while (true) {
+                        val count = reader.read(buffer)
+                        if (count < 0) break
+                        synchronized(errors) {
+                            val remaining = 8192 - errors.length
+                            if (remaining > 0) errors.append(buffer, 0, minOf(count, remaining))
+                        }
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+
+        var failure: Throwable? = null
+        try {
+            process.inputStream.use { onStream(it) }
+        } catch (error: Throwable) {
+            failure = error
+            runCatching { process.destroy() }
+        }
+
+        val completed = CountDownLatch(1)
+        val exit = AtomicReference<Int?>()
+        val waitFailure = AtomicReference<Throwable?>()
+        Thread {
+            try { exit.set(process.waitFor()) }
+            catch (error: Exception) { waitFailure.set(error) }
+            finally { completed.countDown() }
+        }.apply { isDaemon = true; start() }
+
+        val finished = completed.await(timeoutSeconds, TimeUnit.SECONDS)
+        if (!finished) {
+            runCatching { process.destroy() }
+            runCatching { process.errorStream.close(); process.inputStream.close() }
+        }
+        stderr.join(2000)
+
+        val code = if (!finished) "超时" else exit.get()?.toString() ?: "等待失败"
+        if (failure != null || !finished || code != "0") {
+            throw IllegalStateException(
+                "读取通道失败（退出码 $code）：" +
+                    errors.toString().trim().ifEmpty { "远端未返回错误输出" } +
+                    (failure?.let { "；读取：${it.message ?: it.javaClass.simpleName}" } ?: "") +
+                    (waitFailure.get()?.let { "；等待进程：${it.message}" } ?: ""),
+                failure ?: waitFailure.get(),
+            )
+        }
+    }
 
     private fun transfer(process: Process, source: InputStream, timeoutSeconds: Long, captureOutput: Boolean,
                          onLine: (String) -> Unit = {}): String {

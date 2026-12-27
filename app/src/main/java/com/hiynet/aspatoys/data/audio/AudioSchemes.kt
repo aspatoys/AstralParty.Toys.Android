@@ -123,17 +123,28 @@ class AudioSchemes(private val fs: LoaderFs, private val tempDir: File) {
         val target = schemeDir(root, newId)
         check(!fs.exists(target)) { "方案「$newId」已存在。" }
         val stage = "${schemesRoot(root)}/.copy-${UUID.randomUUID()}"
+        val localTemp = File(tempDir.apply { mkdirs() }, "audio-dup-${UUID.randomUUID()}").apply { mkdirs() }
         try {
-            fs.makeDirectories(stage)
             val files = fs.listFiles(source).filterNot { it.equals(ManifestName, true) || it.equals(LegacyManifestName, true) }
-            files.forEachIndexed { index, file ->
-                progress("正在复制音频 ${index + 1} / ${files.size}")
-                copyRemote("$source/$file", "$stage/$file")
+            if (files.isNotEmpty()) {
+                val pulled = mutableListOf<Pair<String, File>>()
+                fs.readFiles(source, files) { rel, _, stream ->
+                    val dst = File(localTemp, rel)
+                    dst.parentFile?.mkdirs()
+                    dst.outputStream().buffered().use { stream.copyTo(it, 32 * 1024) }
+                    pulled += rel to dst
+                }
+                fs.copyFiles(stage, pulled) { done, total ->
+                    progress("正在复制音频 $done / $total")
+                }
+            } else {
+                fs.makeDirectories(stage)
             }
             val scheme = load(root, sourceId)
             fs.writeText("$stage/$ManifestName", serialize(scheme.copy(id = newId, name = name.ifBlank { newId })))
             fs.move(stage, target)
         } finally {
+            localTemp.deleteRecursively()
             if (fs.exists(stage)) fs.delete(stage)
         }
     }
@@ -215,11 +226,18 @@ class AudioSchemes(private val fs: LoaderFs, private val tempDir: File) {
         val dir = schemeDir(root, id)
         val files = fs.listFiles(dir)
         check(files.isNotEmpty()) { "方案目录是空的。" }
+        var done = 0
+        var lastReported = 0
         ZipOutputStream(output.outputStream().buffered()).use { zip ->
-            files.forEachIndexed { index, name ->
-                progress("正在打包 ${index + 1} / ${files.size}")
-                val bytes = fs.readBytes("$dir/$name") ?: error("无法读取：$name")
-                zip.putNextEntry(ZipEntry(name)); zip.write(bytes); zip.closeEntry()
+            fs.readFiles(dir, files) { name, _, stream ->
+                zip.putNextEntry(ZipEntry(name))
+                stream.copyTo(zip, 32 * 1024)
+                zip.closeEntry()
+                done++
+                if (done == 1 || done == files.size || done - lastReported >= 16) {
+                    lastReported = done
+                    progress("正在打包 $done / ${files.size}")
+                }
             }
         }
     }
@@ -234,6 +252,7 @@ class AudioSchemes(private val fs: LoaderFs, private val tempDir: File) {
         var index = 1
         while (fs.exists(schemeDir(root, id))) id = "${base}_${index++}"
         val stage = "${schemesRoot(root)}/.import-${UUID.randomUUID()}"
+        val localTemp = File(tempDir.apply { mkdirs() }, "audio-import-${UUID.randomUUID()}").apply { mkdirs() }
         try {
             ZipFile(zip).use { archive ->
                 val entries = archive.entries().toList().filter { !it.isDirectory }
@@ -242,24 +261,27 @@ class AudioSchemes(private val fs: LoaderFs, private val tempDir: File) {
                 val prefix = manifest?.name?.substringBeforeLast('/', "")?.let { if (it.isEmpty()) "" else "$it/" } ?: ""
                 val picked = entries.filter { it.name.startsWith(prefix) && '/' !in it.name.removePrefix(prefix) }
                 check(picked.isNotEmpty()) { "ZIP 里没有可导入的文件。" }
-                fs.makeDirectories(stage)
-                picked.forEachIndexed { i, entry ->
+                val extracted = linkedMapOf<String, File>()
+                for (entry in picked) {
                     val name = SafePaths.relative(entry.name.removePrefix(prefix))
-                    progress("正在导入 ${i + 1} / ${picked.size}：$name")
                     val target = if (name.equals(LegacyManifestName, true)) ManifestName else name
-                    val temp = File.createTempFile("audio-import-", ".tmp", tempDir.apply { mkdirs() })
-                    try {
-                        archive.getInputStream(entry).use { input -> temp.outputStream().use { input.copyTo(it) } }
-                        fs.copyIn(temp, "$stage/$target")
-                    } finally { temp.delete() }
+                    val localFile = File(localTemp, target)
+                    archive.getInputStream(entry).use { input -> localFile.outputStream().buffered().use { input.copyTo(it) } }
+                    extracted[target] = localFile
                 }
-                val scheme = parseScheme(id, fs.readText("$stage/$ManifestName"))
+                val manifestRaw = extracted[ManifestName]?.readText(Charsets.UTF_8)
+                val scheme = parseScheme(id, manifestRaw)
                 val imported = if (manifest == null) scheme.copy(name = nameHint.substringBeforeLast('.'), description = "从 ZIP 导入的音效方案") else scheme
-                fs.writeText("$stage/$ManifestName", serialize(imported.copy(id = id)))
+                val finalManifest = File(localTemp, ManifestName).apply { writeText(serialize(imported.copy(id = id)), Charsets.UTF_8) }
+                extracted[ManifestName] = finalManifest
+                fs.copyFiles(stage, extracted.entries.map { it.key to it.value }) { done, total ->
+                    progress("正在导入 $done / $total")
+                }
             }
             fs.move(stage, schemeDir(root, id))
             return id
         } finally {
+            localTemp.deleteRecursively()
             if (fs.exists(stage)) fs.delete(stage)
         }
     }
@@ -283,12 +305,6 @@ class AudioSchemes(private val fs: LoaderFs, private val tempDir: File) {
             val file = rule.file.takeIf { it.isNotBlank() && SafePaths.isSafe(it) } ?: continue
             if (file.lowercase() !in inUse) runCatching { fs.delete("$dir/$file") }
         }
-    }
-
-    private fun copyRemote(from: String, to: String) {
-        val bytes = fs.readBytes(from) ?: error("无法读取：${from.substringAfterLast('/')}")
-        val temp = File.createTempFile("audio-copy-", ".tmp", tempDir.apply { mkdirs() })
-        try { temp.writeBytes(bytes); fs.copyIn(temp, to) } finally { temp.delete() }
     }
 
     companion object {

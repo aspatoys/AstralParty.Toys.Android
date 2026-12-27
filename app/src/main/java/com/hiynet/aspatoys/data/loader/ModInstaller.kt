@@ -89,6 +89,20 @@ class ModInstaller(
                 throw ModPackageException("无法创建中转目录 ${staging.absolutePath}，安装中止。")
             }
             var files = 0
+            val pending = mutableListOf<Pair<String, File>>()
+            var pendingBytes = 0L
+            fun flushPending() {
+                if (pending.isEmpty()) return
+                val batch = pending.toList()
+                pending.clear()
+                pendingBytes = 0L
+                try {
+                    fs.copyFiles(modRoot, batch)
+                    files += batch.size
+                } finally {
+                    batch.forEach { (_, local) -> local.delete() }
+                }
+            }
             try {
                 for (zipEntry in entries) {
                     val name = names.getValue(zipEntry)
@@ -110,17 +124,20 @@ class ModInstaller(
                     val local = File(staging, relative.replace('/', File.separatorChar))
                     local.parentFile?.mkdirs()
                     archive.getInputStream(zipEntry).use { input ->
-                        local.outputStream().use { output -> input.copyTo(output) }
+                        local.outputStream().buffered().use { output -> input.copyTo(output) }
                     }
-
-                    val remote = "$modRoot/$relative"
-                    val parent = remote.substringBeforeLast('/')
-                    if (parent.length > placement.rootPath.length) fs.makeDirectories(parent)
-                    fs.copyIn(local, remote)
-                    local.delete()
                     written += relative
-                    files++
+                    val fileSize = local.length()
+                    if (pending.isNotEmpty() && (pending.size >= 100 || pendingBytes + fileSize > 32L * 1024 * 1024)) {
+                        flushPending()
+                    }
+                    pending += relative to local
+                    pendingBytes += fileSize
+                    if (pendingBytes >= 32L * 1024 * 1024) {
+                        flushPending()
+                    }
                 }
+                flushPending()
 
                 val removed = pruneStale(layout, modId, written, log)
                 writeManifest(layout, modId, disabled, written)

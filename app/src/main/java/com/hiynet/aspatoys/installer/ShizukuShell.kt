@@ -145,15 +145,20 @@ object ShizukuShell {
      */
     fun execBytes(script: String): ByteArray {
         val process = start(script)
-        val out = process.inputStream.use { it.readBytes() }
-        val err = process.errorStream.bufferedReader().use { it.readText() }
-        val code = process.waitFor()
-        if (code != 0) {
-            throw IllegalStateException(
-                "命令失败（退出码 $code）：" + (err.ifBlank { "没有输出" }).trim().take(400),
-            )
+        try {
+            val out = process.inputStream.use { it.readBytes() }
+            val err = process.errorStream.bufferedReader().use { it.readText() }
+            val code = process.waitFor()
+            if (code != 0) {
+                throw IllegalStateException(
+                    "命令失败（退出码 $code）：" + (err.ifBlank { "没有输出" }).trim().take(400),
+                )
+            }
+            return out
+        } catch (error: Throwable) {
+            runCatching { process.destroy() }
+            throw error
         }
-        return out
     }
 
     /**
@@ -170,8 +175,26 @@ object ShizukuShell {
     internal fun writeBatch(script: String, source: java.io.InputStream): String =
         ProcessStreamWriter.writeBatch(start(script), source)
 
-    internal fun writeBatch(script: String, source: java.io.InputStream, onLine: (String) -> Unit): String =
-        ProcessStreamWriter.writeBatch(start(script), source, onLine)
+    internal fun writeBatch(
+        script: String,
+        source: java.io.InputStream,
+        onLine: (String) -> Unit,
+    ): String = ProcessStreamWriter.writeBatch(start(script), source, onLine = onLine)
+
+    internal fun writeBatch(
+        script: String,
+        source: java.io.InputStream,
+        timeoutSeconds: Long,
+        onLine: (String) -> Unit,
+    ): String = ProcessStreamWriter.writeBatch(start(script), source, timeoutSeconds = timeoutSeconds, onLine = onLine)
+
+    internal fun readStream(
+        script: String,
+        timeoutSeconds: Long = 120,
+        onStream: (java.io.InputStream) -> Unit,
+    ) {
+        ProcessStreamWriter.readStream(start(script), timeoutSeconds = timeoutSeconds, onStream = onStream)
+    }
 
     private fun start(script: String): Process {
         if (privilegeMode == "root" && RootShell.isAvailable()) {
@@ -181,8 +204,14 @@ object ShizukuShell {
         check(hasPermission()) { if (privilegeMode == "root") "Root 不可用：${RootShell.lastError}" else "还没拿到 Shizuku 权限" }
 
         val method = newProcessMethod ?: throw IllegalStateException("这个 Shizuku 版本没有 newProcess，无法执行命令")
-        return method.invoke(null, arrayOf("sh", "-c", script), null, null) as? Process
-            ?: throw IllegalStateException("Shizuku 起不了 shell")
+        return try {
+            method.invoke(null, arrayOf("sh", "-c", script), null, null) as? Process
+                ?: throw IllegalStateException("Shizuku 起不了 shell")
+        } catch (error: java.lang.reflect.InvocationTargetException) {
+            val cause = error.targetException ?: error
+            val detail = cause.message?.takeIf { it.isNotBlank() } ?: cause.javaClass.simpleName
+            throw IllegalStateException("Shizuku 服务已断开或无响应（$detail），请重新启动 Shizuku", cause)
+        }
     }
 
     /**

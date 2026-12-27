@@ -94,6 +94,15 @@ internal class PayloadBatch(
         fs.copyIn(localFile, remotePath)
     }
 
+    override fun copyFiles(
+        remoteDir: String,
+        files: List<Pair<String, File>>,
+        onProgress: (done: Int, total: Int) -> Unit,
+    ) {
+        invalidate(remoteDir)
+        fs.copyFiles(remoteDir, files, onProgress)
+    }
+
     override fun writeText(path: String, text: String) = enqueue(path, text.toByteArray())
 
     fun enqueue(path: String, bytes: ByteArray) {

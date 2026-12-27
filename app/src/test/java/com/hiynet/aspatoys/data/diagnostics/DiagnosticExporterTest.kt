@@ -186,4 +186,12 @@ class DiagnosticExporterTest {
         assertTrue(binary.contentEquals(cleaned[2].bytes))
         assertEquals(entries, DiagnosticExporter.redactIdentity(entries, null))
     }
+
+    @Test
+    fun operationsRetainsLastTranscriptEvenAfterPanelDismissed() {
+        com.hiynet.aspatoys.ui.components.Operations.recordTranscript("安装资源「测试」v1.0\n正在写入内容包 11 / 5333\n—— 安装失败：提权通道已断开")
+        val transcript = com.hiynet.aspatoys.ui.components.Operations.latestTranscript()
+        assertTrue(transcript.orEmpty().contains("正在写入内容包 11 / 5333"))
+        assertTrue(transcript.orEmpty().contains("提权通道已断开"))
+    }
 }

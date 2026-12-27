@@ -349,15 +349,20 @@ class CharacterSkins(private val fs: LoaderFs, private val tempDir: File) {
     private fun pushPackage(root: String, source: File, manifest: CharacterManifest, progress: (String) -> Unit): String {
         val target = packageDir(root, manifest.id)
         val staging = "${packagesRoot(root)}/.import-${UUID.randomUUID()}"
+        val label = manifest.name.ifBlank { manifest.id }
         try {
-            val files = source.walkTopDown().filter { it.isFile && it.name != PackageManifest }.toList()
-            files.forEachIndexed { i, file ->
-                val relative = SafePaths.relative(file.relativeTo(source).invariantSeparatorsPath)
-                progress("正在写入 ${manifest.name.ifBlank { manifest.id }}：${i + 1} / ${files.size}")
-                fs.makeDirectories("$staging/${relative.substringBeforeLast('/', "")}".trimEnd('/'))
-                fs.copyIn(file, "$staging/$relative")
+            val filePairs = source.walkTopDown()
+                .filter { it.isFile && it.name != PackageManifest }
+                .sortedBy { it.relativeTo(source).invariantSeparatorsPath }
+                .map { file -> SafePaths.relative(file.relativeTo(source).invariantSeparatorsPath) to file }
+                .toList()
+            if (filePairs.isNotEmpty()) {
+                fs.copyFiles(staging, filePairs) { done, total ->
+                    progress("正在写入 $label：$done / $total")
+                }
+            } else {
+                fs.makeDirectories(staging)
             }
-            fs.makeDirectories(staging)
             // 统一成 PascalCase，模组的 JSON 读取器对字段大小写更稳。
             fs.writeText("$staging/$PackageManifest", CharacterSkinFormat.serialize(manifest))
             fs.makeDirectories(packagesRoot(root))
@@ -372,11 +377,20 @@ class CharacterSkins(private val fs: LoaderFs, private val tempDir: File) {
         val manifest = loadPackage(root, packageId)
         val dir = packageDir(root, packageId)
         zip.putNextEntry(ZipEntry(prefix + PackageManifest)); zip.write(CharacterSkinFormat.serialize(manifest).toByteArray()); zip.closeEntry()
-        val files = manifest.referencedFiles().toList()
-        files.forEachIndexed { i, relative ->
-            progress("正在打包 ${manifest.name.ifBlank { packageId }}：${i + 1} / ${files.size}")
-            val bytes = fs.readBytes("$dir/${SafePaths.relative(relative)}") ?: error("皮肤包 $packageId 缺少文件：$relative")
-            zip.putNextEntry(ZipEntry(prefix + relative)); zip.write(bytes); zip.closeEntry()
+        val files = manifest.referencedFiles().map { SafePaths.relative(it) }.distinct().toList()
+        if (files.isEmpty()) return
+        val label = manifest.name.ifBlank { packageId }
+        var done = 0
+        var lastReported = 0
+        fs.readFiles(dir, files) { relative, _, stream ->
+            zip.putNextEntry(ZipEntry(prefix + relative))
+            stream.copyTo(zip, 32 * 1024)
+            zip.closeEntry()
+            done++
+            if (done == 1 || done == files.size || done - lastReported >= 16) {
+                lastReported = done
+                progress("正在打包 $label：$done / ${files.size}")
+            }
         }
     }
 
