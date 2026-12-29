@@ -32,7 +32,7 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 
 **系统要求**：
 - 最低可安装系统：Android 9（API 28）或更新版本，64 位设备（`arm64-v8a`）
-- 设备已获取 ROOT 权限，**或** 已安装 [Shizuku](https://shizuku.rikka.app/) 并授予权限
+- 提权方式任选其一：**内置无线调试授权**（Android 11+ 免装第三方工具）、已安装 [Shizuku](https://shizuku.rikka.app/) 并授权，或设备已获取 ROOT 权限
 - 已安装 Astral Party 游戏 v3.3.0+（包名：`com.feimo.astralparty`）
 
 > **存储授权**：如需直接读写共享存储中的模组目录，在「设置 → 目录与存储」授权。Android 9、10 依赖存储读写权限，Android 11 及以上使用「所有文件访问权限」。
@@ -183,7 +183,7 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 ## 故障排除
 
 **问题**：应用无法访问 MOD 文件系统
-- **解决**：确保设备已 ROOT 或安装 Shizuku，并授予应用权限
+- **解决**：确保已启动内置无线调试授权（Android 11+）、Shizuku 或 ROOT 权限
 
 **问题**：导入卡牌方案后不生效
 - **解决**：需要重启游戏；确保 CesiumLoader 已安装且版本正确

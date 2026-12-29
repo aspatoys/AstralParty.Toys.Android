@@ -230,11 +230,20 @@ fun ToysApp(
             onboarding = false
             return@LaunchedEffect
         }
+        // 很早的版本没有这个标记，也没存过提权方式：已经授权过 Shizuku 的继续用它，不改成内置授权。
+        if (!settings.privilegeModeSaved && withContext(Dispatchers.IO) { ShizukuShell.externalShizukuGranted(appContext) }) {
+            settings.privilegeMode = AppSettings.PrivilegeShizuku
+            ShizukuShell.setMode(AppSettings.PrivilegeShizuku)
+        }
         val status = withContext(Dispatchers.IO) {
             runCatching { LoaderInstaller(appContext, settings.gamePackage).status() }.getOrNull()
         }
         val needed = status == null || !status.shizukuGranted || !status.loaderPayload
-        if (!needed) settings.onboardingCompleted = true
+        if (!needed) {
+            // 没存过时读到的是默认值；标记一打上默认值就变了，先把现在能用的这个存下来。
+            settings.privilegeMode = ShizukuShell.selectedMode()
+            settings.onboardingCompleted = true
+        }
         onboarding = needed
     }
 

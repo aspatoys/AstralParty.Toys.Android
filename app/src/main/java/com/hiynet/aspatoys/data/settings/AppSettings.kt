@@ -167,16 +167,35 @@ class AppSettings(context: Context) {
         }
 
     /**
-     * 提权方式：`shizuku`（默认，兼容旧行为）或 `root`。
+     * 提权方式：`wireless`（内置无线调试，Android 11+）、`shizuku`（外部 Shizuku）或 `root`。
      *
-     * 有 Root 的用户在「概览」切到 Root 模式后，所有设备操作直接走 `su`，
-     * 不再要求 Shizuku 服务/授权。
+     * 老用户已有持久化值则原样保留；Android 9/10 不支持无线调试时自动回退到 `shizuku`。
      */
     var privilegeMode: String
-        get() = prefs.getString(KeyPrivilegeMode, PrivilegeShizuku) ?: PrivilegeShizuku
-        set(value) {
-            prefs.edit().putString(KeyPrivilegeMode, if (value == PrivilegeRoot) PrivilegeRoot else PrivilegeShizuku).apply()
+        get() {
+            val saved = prefs.getString(KeyPrivilegeMode, null)
+            return when (saved) {
+                PrivilegeRoot -> PrivilegeRoot
+                PrivilegeWireless -> if (com.hiynet.aspatoys.installer.wireless.WirelessShellManager.isSupported()) PrivilegeWireless else PrivilegeShizuku
+                PrivilegeShizuku -> PrivilegeShizuku
+                else -> if (!onboardingCompleted && com.hiynet.aspatoys.installer.wireless.WirelessShellManager.isSupported()) {
+                    PrivilegeWireless
+                } else {
+                    PrivilegeShizuku
+                }
+            }
         }
+        set(value) {
+            val normalized = when (value) {
+                PrivilegeRoot -> PrivilegeRoot
+                PrivilegeWireless -> if (com.hiynet.aspatoys.installer.wireless.WirelessShellManager.isSupported()) PrivilegeWireless else PrivilegeShizuku
+                else -> PrivilegeShizuku
+            }
+            prefs.edit().putString(KeyPrivilegeMode, normalized).apply()
+        }
+
+    /** 用户（或引导）已经定过提权方式。 */
+    val privilegeModeSaved: Boolean get() = prefs.contains(KeyPrivilegeMode)
 
     val selectedGamePackage: String?
         get() = prefs.getString(KeyGamePackage, null)?.takeIf(AndroidPaths::isValidPackageName)
@@ -314,6 +333,7 @@ class AppSettings(context: Context) {
 
         private val VoterLock = Any()
 
+        const val PrivilegeWireless = "wireless"
         const val PrivilegeShizuku = "shizuku"
         const val PrivilegeRoot = "root"
 

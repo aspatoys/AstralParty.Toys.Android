@@ -37,6 +37,16 @@
     <!-- Shizuku：安装器要写游戏的私有目录，只能借 shell(uid 2000) 身份执行命令。 -->
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 
+    <!-- 内置无线调试配对通知与可选的重启后自动重连（仅在通过本机 ADB 首次自授后生效）。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Android 17 起，自动查找本机的无线调试端口要有这项权限；没给时仍可手动填端口。 -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
     </queries>
@@ -65,6 +75,16 @@
             android:exported="true"
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <service
+            android:name=".installer.wireless.WirelessPairingService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Local Android 11+ wireless debugging pairing and shell daemon bootstrap" />
+        </service>
 
         <!--
             应用状态（模组配置编辑器、市场搜索与详情、各页草稿）都挂在 Compose 的 remember 上，

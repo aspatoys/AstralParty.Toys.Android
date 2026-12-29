@@ -78,6 +78,9 @@ import com.hiynet.aspatoys.data.settings.AppSettings
 import com.hiynet.aspatoys.installer.LoaderInstaller
 import com.hiynet.aspatoys.installer.RootShell
 import com.hiynet.aspatoys.installer.ShizukuShell
+import com.hiynet.aspatoys.installer.wireless.WirelessPairingService
+import com.hiynet.aspatoys.installer.wireless.WirelessShellManager
+import com.hiynet.aspatoys.ui.loader.WirelessSetupSheet
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.components.ParticleArcOverlay
 import com.hiynet.aspatoys.ui.components.ParticleArcState
@@ -106,7 +109,7 @@ import kotlinx.coroutines.withContext
  */
 private enum class ChecklistItem(val title: String, val description: String) {
     Target("选择目标游戏", "加载器装在游戏自己的目录里，先确认是哪个游戏。以后随时能换。"),
-    Privilege("授权访问", "写游戏目录需要 Shizuku 或 Root，选一个就行。"),
+    Privilege("授权访问", "装模组要先拿到读写游戏目录的权限。跟着提示做一次就行。"),
     Install("安装加载器", "会装好加载器和官方模组，已有的配置都保留。"),
 }
 
@@ -142,6 +145,7 @@ fun LoaderOnboarding(
     val targetLabel = remember(gamePackage) { InstalledAppRepository.appLabel(context, gamePackage) }
     var targetConfirmed by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf(settings.privilegeMode) }
+    var showWirelessSetup by remember { mutableStateOf(false) }
     var granted by remember { mutableStateOf(false) }
     var grantChecked by remember { mutableStateOf(false) }
     var rootRecheck by remember { mutableIntStateOf(0) }
@@ -152,6 +156,8 @@ fun LoaderOnboarding(
 
     fun finish() {
         if (installing) return
+        // 默认选中的方式没人点过，也要存下来：引导走完后，没存过的会被当成老用户的 Shizuku。
+        settings.privilegeMode = mode
         settings.onboardingCompleted = true
         onFinished()
     }
@@ -169,12 +175,23 @@ fun LoaderOnboarding(
         gamePackage = next
     }
 
+    fun changeMode(next: String) {
+        if (installing || next == mode) return
+        grantChecked = false
+        granted = false
+        mode = next
+        onModeChanged(next)
+    }
+
     LaunchedEffect(permissionVersion, mode, rootRecheck) {
         grantChecked = false
         granted = withContext(Dispatchers.IO) {
             runCatching {
-                if (mode == AppSettings.PrivilegeRoot) RootShell.isAvailable()
-                else ShizukuShell.isServiceAlive() && ShizukuShell.hasPermission()
+                when (mode) {
+                    AppSettings.PrivilegeRoot -> RootShell.isAvailable()
+                    AppSettings.PrivilegeWireless -> WirelessShellManager.isAlive()
+                    else -> ShizukuShell.isServiceAlive() && ShizukuShell.hasPermission()
+                }
             }.getOrDefault(false)
         }
         grantChecked = true
@@ -204,6 +221,7 @@ fun LoaderOnboarding(
                     LoaderInstaller(context.applicationContext, targetPackage).install { line -> operation.log(line) }
                 }
                 installed = result.loaderPayload
+                settings.privilegeMode = mode
                 settings.onboardingCompleted = true
                 operation.succeed("已安装到 $targetLabel。完全重启游戏后生效。")
             } catch (error: Throwable) {
@@ -323,14 +341,8 @@ fun LoaderOnboarding(
             ChecklistItem.Privilege -> PrivilegeAction(
                 mode = mode,
                 granted = granted,
-                onModeChanged = { next ->
-                    if (!installing && next != mode) {
-                        grantChecked = false
-                        granted = false
-                        mode = next
-                        onModeChanged(next)
-                    }
-                },
+                onModeChanged = ::changeMode,
+                onOpenWireless = { showWirelessSetup = true },
                 onGrantShizuku = {
                     // 服务没起来时 requestPermission() 什么都不做，要给个提示。
                     if (ShizukuShell.isServiceAlive()) ShizukuShell.requestPermission()
@@ -360,7 +372,11 @@ fun LoaderOnboarding(
 
     fun summary(item: ChecklistItem): String = when (item) {
         ChecklistItem.Target -> targetLabel
-        ChecklistItem.Privilege -> (if (mode == AppSettings.PrivilegeRoot) "Root" else "Shizuku") + if (granted) " 已就绪" else " 还没授权"
+        ChecklistItem.Privilege -> when (mode) {
+            AppSettings.PrivilegeRoot -> "Root"
+            AppSettings.PrivilegeWireless -> "内置授权"
+            else -> "Shizuku"
+        } + if (granted) " 已就绪" else " 还没就绪"
         ChecklistItem.Install -> if (installed) "已安装到 $targetLabel" else "还没安装"
     }
 
@@ -496,6 +512,23 @@ fun LoaderOnboarding(
         }
 
         ParticleArcOverlay(state = particles)
+    }
+
+    if (showWirelessSetup) {
+        WirelessSetupSheet(
+            autoStart = true,
+            onReady = {
+                showWirelessSetup = false
+                rootRecheck++
+            },
+            onSwitchMode = {
+                showWirelessSetup = false
+                WirelessPairingService.stop(context)
+                WirelessShellManager.abandonSetup()
+                changeMode(it)
+            },
+            onDismiss = { showWirelessSetup = false },
+        )
     }
 }
 
@@ -785,39 +818,80 @@ private fun PrivilegeAction(
     mode: String,
     granted: Boolean,
     onModeChanged: (String) -> Unit,
+    onOpenWireless: () -> Unit,
     onGrantShizuku: () -> Unit,
     onRecheckRoot: () -> Unit,
     anchor: Modifier,
 ) {
-    val root = mode == AppSettings.PrivilegeRoot
+    val options = remember {
+        if (WirelessShellManager.isSupported()) {
+            listOf(AppSettings.PrivilegeWireless, AppSettings.PrivilegeShizuku, AppSettings.PrivilegeRoot)
+        } else {
+            listOf(AppSettings.PrivilegeShizuku, AppSettings.PrivilegeRoot)
+        }
+    }
+    val effectiveMode = if (mode in options) mode else AppSettings.PrivilegeShizuku
+    val wireless = effectiveMode == AppSettings.PrivilegeWireless
+    val root = effectiveMode == AppSettings.PrivilegeRoot
+    val paired = WirelessShellManager.isPaired()
     val uriHandler = LocalUriHandler.current
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SlidingPillSegmentedRow(
-            options = listOf(AppSettings.PrivilegeShizuku, AppSettings.PrivilegeRoot),
-            selected = if (root) AppSettings.PrivilegeRoot else AppSettings.PrivilegeShizuku,
+            options = options,
+            selected = effectiveMode,
             onSelect = onModeChanged,
             modifier = Modifier.fillMaxWidth(),
         ) { option, _ ->
-            Text(if (option == AppSettings.PrivilegeRoot) "Root" else "Shizuku", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            Text(
+                when (option) {
+                    AppSettings.PrivilegeWireless -> "内置"
+                    AppSettings.PrivilegeRoot -> "Root"
+                    else -> "Shizuku"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+            )
         }
         RollingReel(
-            targetState = root to granted,
+            targetState = effectiveMode to granted,
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.TopStart,
             label = "onboarding-priv-desc",
-        ) { (isRoot, ready) ->
+        ) { (current, ready) ->
             Text(
                 when {
                     ready -> "已就绪。"
-                    isRoot -> "手机已经 Root 时用这个，不需要 Shizuku。"
-                    else -> "先安装并启动 Shizuku，再回到这里授权。"
+                    current == AppSettings.PrivilegeWireless ->
+                        "推荐。不用另外装应用，全程有提示，大约两分钟。"
+                    current == AppSettings.PrivilegeRoot ->
+                        "手机已经 Root 时用这个，不需要 Shizuku。"
+                    else ->
+                        "先安装并启动 Shizuku，再回到这里授权。" +
+                            if (WirelessShellManager.isSupported()) "" else "（内置授权要 Android 11 以上，这台手机用不了。）"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (!granted) ToysPrimaryButton(if (root) "检测 Root" else "授权 Shizuku", { if (root) onRecheckRoot() else onGrantShizuku() }, anchor)
-        if (!root && !granted) ToysPillButton("下载 Shizuku", {
+        if (!granted) {
+            val primaryLabel = when {
+                wireless -> if (paired) "启动内置授权" else "开始授权"
+                root -> "检测 Root"
+                else -> "授权 Shizuku"
+            }
+            ToysPrimaryButton(
+                primaryLabel,
+                {
+                    when {
+                        wireless -> onOpenWireless()
+                        root -> onRecheckRoot()
+                        else -> onGrantShizuku()
+                    }
+                },
+                anchor,
+            )
+        }
+        if (!root && !wireless && !granted) ToysPillButton("下载 Shizuku", {
             try {
                 uriHandler.openUri(ShizukuDownload)
             } catch (_: Exception) {

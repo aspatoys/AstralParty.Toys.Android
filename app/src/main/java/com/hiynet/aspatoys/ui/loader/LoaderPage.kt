@@ -314,7 +314,9 @@ private fun ToysGroupScope.OverlaySwitch(
 /** 排查问题时才需要看的原始状态。 */
 @Composable
 private fun TechnicalDetails(status: LoaderInstaller.Status?) {
-    val rootSelected = ShizukuShell.selectedMode() == AppSettings.PrivilegeRoot
+    val selectedMode = ShizukuShell.selectedMode()
+    val rootSelected = selectedMode == AppSettings.PrivilegeRoot
+    val wirelessSelected = selectedMode == AppSettings.PrivilegeWireless
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -325,7 +327,11 @@ private fun TechnicalDetails(status: LoaderInstaller.Status?) {
         }
         DetailLine(
             "提权",
-            (if (rootSelected) "Root" else "Shizuku") + if (status.shizukuGranted) "，已就绪" else "，不可用",
+            when {
+                rootSelected -> "Root"
+                wirelessSelected -> "内置授权"
+                else -> "Shizuku"
+            } + if (status.shizukuGranted) "，已就绪" else "，不可用",
             bad = !status.shizukuGranted,
         )
         DetailLine("缓存包", status.bundlePath ?: "未找到", bad = status.bundlePath == null)
@@ -345,6 +351,9 @@ private fun TechnicalDetails(status: LoaderInstaller.Status?) {
         }
         if (rootSelected) RootShell.lastError?.let {
             Text("Root 检测：$it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+        if (wirelessSelected) com.hiynet.aspatoys.installer.wireless.WirelessShellManager.lastError?.let {
+            Text("内置授权：$it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
     }
 }
