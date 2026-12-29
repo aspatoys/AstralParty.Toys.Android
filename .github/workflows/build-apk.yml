@@ -15,11 +15,6 @@ on:
         description: "Optional version for a signed test build of this branch, without v (for example 1.7.1); never published as a release"
         required: false
         type: string
-      managed_only:
-        description: "Only run the mobile-managed payload packaging job"
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: write
@@ -29,29 +24,23 @@ env:
   # 恢复已经部署过的旧版缓存时仍需保留旧版对应的产物。
   PAYLOAD_TAG: payload
   # 固定随包加载器版本：发行版不能因为上游又发了新版就悄悄换掉 SDK 与内置模组。
-  # 要升级加载器时改这里（并单独验证一次），不要依赖"取最新"。
-  LOADER_VERSION: "4.6.1"
-  LOADER_ZIP_SHA256: "4811b9190f5a778662d76b7ea0a3c07ed9a587051113723089cd75b41eb44765"
+  LOADER_VERSION: "5.0.0"
+  LOADER_ZIP_SHA256: "1c15b73928fecca30959467d31144c6b6b421f80dc13dad8ca36306979ea8586"
+  MOBILE_MANAGED_SHA256: "9b515b4caf165e8d72178984e5b7bbab1ef38fee3f567dc04a8bb04f59441768"
+  MOBILE_MANAGED_SIZE: "2036393"
   # 1.1.2 起使用独立发行签名；后续版本必须沿用，避免意外换签。
   RELEASE_CERT_SHA256: "7cdb0644cd2bc4370152643950dde7b8cbf99ba4f770e094e9ecb775ca392bcc"
 
 jobs:
-  mobile_managed:
-    name: Build Mobile Managed Payload
+  build:
+    name: Build APK
     runs-on: ubuntu-latest
-    outputs:
-      version_name: ${{ steps.version.outputs.name }}
-      version_code: ${{ steps.version.outputs.code }}
-      release_tag: ${{ steps.version.outputs.tag }}
-      is_prerelease: ${{ steps.version.outputs.is_prerelease }}
-      managed_zip: cesium-loader-mobile-managed-${{ steps.version.outputs.name }}.zip
-      loader_tag: ${{ steps.loader.outputs.tag }}
-      loader_version: ${{ steps.loader.outputs.version }}
 
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.release_version && format('v{0}', inputs.release_version) || github.ref }}
+          fetch-depth: 0
 
       - name: Resolve version
         id: version
@@ -71,8 +60,6 @@ jobs:
             IFS='.' read -r major minor patch <<< "$base"
             code=$(printf '%d%02d%02d' "${major:-0}" "${minor:-0}" "${patch:-0}")
           elif [ -n "${{ inputs.build_version }}" ]; then
-            # Signed test build of a branch: real version code so it upgrades in place,
-            # but no release tag, so the publish step below never runs for it.
             name="${{ inputs.build_version }}"
             [[ "$name" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::Invalid build version"; exit 1; }
             base="${name%%-*}"
@@ -86,100 +73,6 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=$is_prerelease" >> "$GITHUB_OUTPUT"
           echo "version=$name / $code (prerelease=$is_prerelease)"
-
-      - name: Set up .NET
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: "11.0.x"
-
-      - name: Build the managed bootstrap
-        run: dotnet build loader/managed/CesiumLoader.Mobile.Bootstrap -c Release --nologo
-
-      - name: Resolve the loader release
-        id: loader
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          version="${LOADER_VERSION}"
-          tag="modloader-${version}"
-          gh release view "$tag" --repo "$LOADER_REPO" > /dev/null
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          mkdir -p loaderpkg
-          gh release download "$tag" --repo "$LOADER_REPO" \
-            --pattern "cesium-loader-${version}.zip" --dir loaderpkg
-          echo "${LOADER_ZIP_SHA256}  loaderpkg/cesium-loader-${version}.zip" | sha256sum --check
-          unzip -q "loaderpkg/cesium-loader-${version}.zip" -d loaderpkg/unpacked
-          echo "zip=$PWD/loaderpkg/cesium-loader-${version}.zip" >> "$GITHUB_OUTPUT"
-          echo "sdk=$PWD/loaderpkg/unpacked/AstralParty_ModLoader/sdk/CesiumLoader.SDK.dll" >> "$GITHUB_OUTPUT"
-          ls -l loaderpkg/unpacked/AstralParty_ModLoader/sdk
-
-      - name: Build the bundled mobile mods and API
-        shell: bash
-        env:
-          LOADER_TAG: ${{ steps.loader.outputs.tag }}
-          LOADER_SDK: ${{ steps.loader.outputs.sdk }}
-        run: |
-          set -euo pipefail
-          mkdir -p build/overlay-game-refs
-          base="https://raw.githubusercontent.com/$LOADER_REPO/$LOADER_TAG/refs/game"
-          curl -fsSL "$base/sources.json" -o build/overlay-game-refs/sources.json
-          while IFS= read -r file; do
-            curl -fsSL "$base/$file" -o "build/overlay-game-refs/$file"
-          done < <(python3 -c "import json; print('\n'.join(json.load(open('build/overlay-game-refs/sources.json', encoding='utf-8'))['assemblies']))")
-          python3 - <<'PY'
-          from pathlib import Path
-          import hashlib, json
-          root = Path('build/overlay-game-refs')
-          hashes = json.loads((root / 'sources.json').read_text(encoding='utf-8'))['assemblies']
-          for name, expected in hashes.items():
-              assert hashlib.sha256((root / name).read_bytes()).hexdigest() == expected, name
-          PY
-          python3 mods/build.py --refs build/overlay-game-refs --sdk "$LOADER_SDK"
-
-      - name: Package cesium-loader-mobile-managed
-        shell: bash
-        run: |
-          set -euo pipefail
-          managed="cesium-loader-mobile-managed-${{ steps.version.outputs.name }}.zip"
-          python3 tools/stage-mobile-managed.py \
-            --loader-zip "${{ steps.loader.outputs.zip }}" \
-            --sdk "${{ steps.loader.outputs.sdk }}" \
-            --bootstrap "loader/managed/CesiumLoader.Mobile.Bootstrap/bin/Release/netstandard2.0/CesiumLoader.Mobile.Bootstrap.dll" \
-            --overlay-assets "build/builtin-overlay/assets" \
-            --repo-assets "app/src/main/assets/cesium" \
-            --out-zip "$managed"
-          unzip -l "$managed" | tail -n 30
-          cat "$managed.sha256"
-
-      - name: Upload mobile managed payload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: cesium-loader-mobile-managed
-          path: |
-            cesium-loader-mobile-managed-${{ steps.version.outputs.name }}.zip
-            cesium-loader-mobile-managed-${{ steps.version.outputs.name }}.zip.sha256
-          if-no-files-found: error
-
-  build:
-    name: Build APK
-    needs: mobile_managed
-    if: ${{ inputs.managed_only != true }}
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.release_version && format('v{0}', inputs.release_version) || github.ref }}
-          fetch-depth: 0
-
-      - name: Download staged mobile managed payload
-        uses: actions/download-artifact@v4
-        with:
-          name: cesium-loader-mobile-managed
-          path: .
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -207,12 +100,13 @@ jobs:
         with:
           dotnet-version: "11.0.x"
 
-      - name: Build the managed bootstrap
-        run: dotnet build loader/managed/CesiumLoader.Mobile.Bootstrap -c Release --nologo
-
-      - name: Test and build AspaToys.Runtime (libaspatoysrt.so)
+      - name: Fetch Patcher NuGet, test, and build AspaToys.Runtime (libaspatoysrt.so)
+        shell: bash
         run: |
-          dotnet test runtime/AspaToys.Runtime.Tests -c Release --nologo
+          set -euo pipefail
+          python3 runtime/fetch-patcher.py
+          dotnet test runtime/AspaToys.Runtime.Tests -c Release \
+            -p:RestoreAdditionalProjectSources="$PWD/runtime/.nuget-local" --nologo
           python3 runtime/build-runtime.py --abi arm64-v8a --out app/src/main/jniLibs
 
       - name: Prepare verified channel compatibility references
@@ -223,7 +117,7 @@ jobs:
           gh release download v1.8.5 --repo aspatoys/AstralParty.Toys.Android --pattern 'aspatoys-1.8.5.apk' --dir channel-reference
           python3 installer/prepare-channel-references.py --release-apk channel-reference/aspatoys-1.8.5.apk
 
-      - name: Resolve the loader release
+      - name: Download and unpack CesiumLoader desktop and mobile payloads
         id: loader
         shell: bash
         env:
@@ -232,28 +126,19 @@ jobs:
           set -euo pipefail
           version="${LOADER_VERSION}"
           tag="modloader-${version}"
-          mkdir -p loaderpkg
+          desktop_zip="cesium-loader-${version}.zip"
+          mobile_zip="cesium-loader-mobile-managed-${version}.zip"
+          mkdir -p loaderpkg build/mobile-managed build/builtin-overlay/assets
           gh release download "$tag" --repo "$LOADER_REPO" \
-            --pattern "cesium-loader-${version}.zip" --dir loaderpkg
-          echo "${LOADER_ZIP_SHA256}  loaderpkg/cesium-loader-${version}.zip" | sha256sum --check
-          unzip -q "loaderpkg/cesium-loader-${version}.zip" -d loaderpkg/unpacked
-          echo "zip=$PWD/loaderpkg/cesium-loader-${version}.zip" >> "$GITHUB_OUTPUT"
-          echo "sdk=$PWD/loaderpkg/unpacked/AstralParty_ModLoader/sdk/CesiumLoader.SDK.dll" >> "$GITHUB_OUTPUT"
-
-      - name: Build the bundled Android overlay
-        shell: bash
-        env:
-          LOADER_TAG: ${{ needs.mobile_managed.outputs.loader_tag }}
-          LOADER_SDK: ${{ steps.loader.outputs.sdk }}
-        run: |
-          set -euo pipefail
-          mkdir -p build/overlay-game-refs
-          base="https://raw.githubusercontent.com/$LOADER_REPO/$LOADER_TAG/refs/game"
-          curl -fsSL "$base/sources.json" -o build/overlay-game-refs/sources.json
-          while IFS= read -r file; do
-            curl -fsSL "$base/$file" -o "build/overlay-game-refs/$file"
-          done < <(python3 -c "import json; print('\n'.join(json.load(open('build/overlay-game-refs/sources.json', encoding='utf-8'))['assemblies']))")
-          python3 mods/build.py --refs build/overlay-game-refs --sdk "$LOADER_SDK"
+            --pattern "$desktop_zip" --pattern "$mobile_zip" --dir loaderpkg
+          echo "${LOADER_ZIP_SHA256}  loaderpkg/${desktop_zip}" | sha256sum --check
+          echo "${MOBILE_MANAGED_SHA256}  loaderpkg/${mobile_zip}" | sha256sum --check
+          unzip -q "loaderpkg/${mobile_zip}" -d build/mobile-managed
+          cp "build/mobile-managed/CesiumLoader.Mobile.API.dll" build/builtin-overlay/assets/CesiumLoader.Mobile.API.dll
+          cp -r build/mobile-managed/mods build/builtin-overlay/assets/mods
+          echo "zip=$PWD/loaderpkg/${desktop_zip}" >> "$GITHUB_OUTPUT"
+          echo "sdk=$PWD/build/mobile-managed/sdk/CesiumLoader.SDK.dll" >> "$GITHUB_OUTPUT"
+          echo "bootstrap=$PWD/build/mobile-managed/bootstrap/CesiumLoader.Mobile.Bootstrap.dll" >> "$GITHUB_OUTPUT"
 
       - name: Fetch the injected game assembly
         shell: bash
@@ -310,11 +195,11 @@ jobs:
           fi
           ./gradlew --no-daemon --console=plain \
             --no-configuration-cache \
-            -PappVersionName="${{ needs.mobile_managed.outputs.version_name }}" \
-            -PappVersionCode="${{ needs.mobile_managed.outputs.version_code }}" \
+            -PappVersionName="${{ steps.version.outputs.name }}" \
+            -PappVersionCode="${{ steps.version.outputs.code }}" \
             -PcesiumReleaseZip="${{ steps.loader.outputs.zip }}" \
             -PcesiumSdkDll="${{ steps.loader.outputs.sdk }}" \
-            -PcesiumBootstrapDll="$PWD/loader/managed/CesiumLoader.Mobile.Bootstrap/bin/Release/netstandard2.0/CesiumLoader.Mobile.Bootstrap.dll" \
+            -PcesiumBootstrapDll="${{ steps.loader.outputs.bootstrap }}" \
             -PcesiumInjectedDll="$PWD/payload/AstralParty.Runtime.injected.dll" \
             :app:testDebugUnitTest "$task"
           CESIUM_BUNDLE="$PWD/app/src/main/assets/cesium/recovery/original.bundle" \
@@ -329,17 +214,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="${{ needs.mobile_managed.outputs.version_name }}"
-          managed="${{ needs.mobile_managed.outputs.managed_zip }}"
+          version="${{ steps.version.outputs.name }}"
+          loader_ver="${LOADER_VERSION}"
+          mobile_zip="cesium-loader-mobile-managed-${loader_ver}.zip"
           cp "$out" "aspatoys-${version}.apk"
           sha256sum "aspatoys-${version}.apk" | awk '{print $1}' > "aspatoys-${version}.apk.sha256"
           python3 tools/write-update-manifest.py --version "$version" \
             --apk "aspatoys-${version}.apk" \
-            --managed "$managed" \
+            --managed-name "$mobile_zip" \
+            --managed-url "https://github.com/${LOADER_REPO}/releases/download/modloader-${loader_ver}/${mobile_zip}" \
+            --managed-sha256 "${MOBILE_MANAGED_SHA256}" \
+            --managed-size "${MOBILE_MANAGED_SIZE}" \
             --out version.json
           cp docs/signing/production-certificate.pem aspatoys-signing-certificate.pem
           cp docs/signing/production-public-key.pem aspatoys-signing-public-key.pem
-          ls -l aspatoys-*.apk* cesium-loader-mobile-managed-*.zip*
+          ls -l aspatoys-*.apk*
           cat version.json
 
       - name: Verify DEX visibility
@@ -348,7 +237,7 @@ jobs:
           set -euo pipefail
           sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           dexdump="$(find "$sdk/build-tools" -name dexdump -type f | sort | tail -n 1)"
-          python3 tools/check-dex-visibility.py --apk "aspatoys-${{ needs.mobile_managed.outputs.version_name }}.apk" --dexdump "$dexdump"
+          python3 tools/check-dex-visibility.py --apk "aspatoys-${{ steps.version.outputs.name }}.apk" --dexdump "$dexdump"
 
       - name: Verify signature
         if: steps.signing.outputs.signed == 'true'
@@ -357,7 +246,7 @@ jobs:
           set -euo pipefail
           sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           apksigner="$(find "$sdk" -name apksigner -type f | sort | tail -n 1)"
-          "$apksigner" verify --print-certs "aspatoys-${{ needs.mobile_managed.outputs.version_name }}.apk" | tee "$RUNNER_TEMP/apk-certificate.txt"
+          "$apksigner" verify --print-certs "aspatoys-${{ steps.version.outputs.name }}.apk" | tee "$RUNNER_TEMP/apk-certificate.txt"
           actual="$(sed -n 's/^.*certificate SHA-256 digest: //p' "$RUNNER_TEMP/apk-certificate.txt" | tr '[:upper:]' '[:lower:]' | sort -u)"
           test "$actual" = "$RELEASE_CERT_SHA256" || {
             echo "::error::APK 证书与 1.1.2 起固定使用的发行证书不一致，拒绝发布。"
@@ -367,12 +256,10 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: aspatoys-${{ needs.mobile_managed.outputs.version_name }}
+          name: aspatoys-${{ steps.version.outputs.name }}
           path: |
-            aspatoys-${{ needs.mobile_managed.outputs.version_name }}.apk
-            aspatoys-${{ needs.mobile_managed.outputs.version_name }}.apk.sha256
-            ${{ needs.mobile_managed.outputs.managed_zip }}
-            ${{ needs.mobile_managed.outputs.managed_zip }}.sha256
+            aspatoys-${{ steps.version.outputs.name }}.apk
+            aspatoys-${{ steps.version.outputs.name }}.apk.sha256
             aspatoys-signing-certificate.pem
             aspatoys-signing-public-key.pem
             version.json
@@ -385,11 +272,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version="${{ needs.mobile_managed.outputs.version_name }}"
-          tag="${{ needs.mobile_managed.outputs.release_tag }}"
+          version="${{ steps.version.outputs.name }}"
+          tag="${{ steps.version.outputs.tag }}"
           apk="aspatoys-${version}.apk"
-          managed="${{ needs.mobile_managed.outputs.managed_zip }}"
-          assets=("$apk" "$apk.sha256" "$managed" "$managed.sha256"
+          assets=("$apk" "$apk.sha256"
                   "aspatoys-signing-certificate.pem" "aspatoys-signing-public-key.pem" "version.json")
           # 已存在的发行版一律不覆盖：历史上人工上传过资产，工作流后跑不能把它们替换掉。
           if gh release view "$tag" --repo "${{ github.repository }}" > /dev/null 2>&1; then
@@ -408,7 +294,7 @@ jobs:
               notes_args=(--generate-notes)
             fi
             release_flag="--latest"
-            if [ "${{ needs.mobile_managed.outputs.is_prerelease }}" = "true" ]; then
+            if [ "${{ steps.version.outputs.is_prerelease }}" = "true" ]; then
               release_flag="--prerelease"
             fi
             gh release create "$tag" "${assets[@]}" \
@@ -426,7 +312,7 @@ jobs:
         env:
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
           CNB_REPO: aspatoys/AstralParty.Toys.Android
-          TAG: ${{ needs.mobile_managed.outputs.release_tag }}
+          TAG: ${{ steps.version.outputs.tag }}
           MAIN_BRANCH: main
         run: |
           set -euo pipefail

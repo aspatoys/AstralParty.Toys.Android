@@ -1,4 +1,4 @@
-using AspaToys.Runtime.AssemblyPatching;
+using CesiumLoader.Mobile.Patcher;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using Xunit;
@@ -26,7 +26,7 @@ public sealed class AssemblyPatchingTests
         Assert.Equal(OpCodes.Call, cctor.Body.Instructions[0].OpCode);
         Assert.Equal(hook.FullName, ((MethodReference)cctor.Body.Instructions[0].Operand).FullName);
         Assert.Contains(hook.Body.Instructions, i => i.Operand is string s && s == "/sdcard/Android/data/com.feimo.astralparty/files/CesiumLoader");
-        Assert.True(AssetHooksWeaver.HasAssetHooks(module));
+        Assert.True(MobileAssemblyPatcher.HasAssetHooks(module));
 
         // Second patch on already fully patched assembly must reject cleanly.
         Assert.Throws<InvalidDataException>(() =>
@@ -44,7 +44,7 @@ public sealed class AssemblyPatchingTests
         using var verified = AssemblyDefinition.ReadAssembly(new MemoryStream(result.Bytes));
         var hook = verified.MainModule.Types.Single(t => t.Name == "<Module>").Methods.Single(m => m.Name == "__CesiumAndroidLoad");
         Assert.Contains(hook.Body.Instructions, i => i.Operand is string s && s == "/sdcard/Android/data/com.feimo.astralparty.channel/files/CesiumLoader");
-        Assert.True(AssetHooksWeaver.HasAssetHooks(verified.MainModule));
+        Assert.True(MobileAssemblyPatcher.HasAssetHooks(verified.MainModule));
     }
 
     [Fact]
@@ -91,7 +91,7 @@ public sealed class AssemblyPatchingTests
         Assert.True(result.HasAssetHooks);
         Assert.True(result.Bytes.Length > 0);
         using var verified = AssemblyDefinition.ReadAssembly(new MemoryStream(result.Bytes));
-        Assert.True(AssetHooksWeaver.HasAssetHooks(verified.MainModule));
+        Assert.True(MobileAssemblyPatcher.HasAssetHooks(verified.MainModule));
         var root = verified.MainModule.Types.Single(t => t.Name == "<Module>");
         Assert.Contains(root.Methods, m => m.Name == "__CesiumAndroidLoad");
     }

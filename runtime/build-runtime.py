@@ -160,6 +160,18 @@ def verify_elf64(path: Path, expected_machine: int, readelf: Path | None) -> Non
         print(f"  ELF verified: machine={e_machine}, PT_LOAD={load_count} (16KB aligned)")
 
 
+def ensure_local_patcher_feed() -> Path:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("fetch_patcher", SCRIPT_DIR / "fetch-patcher.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    feed_dir = SCRIPT_DIR / ".nuget-local"
+    mod.ensure_patcher(feed_dir)
+    return feed_dir.resolve()
+
+
 def build_abi(
     abi: str,
     api: int,
@@ -168,6 +180,7 @@ def build_abi(
     out_root: Path,
     output_name: str,
     dotnet: str,
+    feed_dir: Path,
 ) -> None:
     spec = ABI_SPECS[abi]
     rid = spec["rid"]
@@ -211,6 +224,7 @@ def build_abi(
         f"-p:TargetArchitecture={'arm64' if abi == 'arm64-v8a' else 'x64'}",
         f"-p:LinkerFlavor=lld",
         f"-p:AndroidTargetTriple={triple}",
+        f"-p:RestoreAdditionalProjectSources={feed_dir}",
     ]
 
     print(f"Building {abi} ({rid}, Android API {api}) with NDK {ndk.name} ...")
@@ -250,9 +264,10 @@ def main() -> int:
     ndk = find_ndk(args.ndk)
     bin_dir = resolve_prebuilt_bin(ndk)
     out_root = args.out.resolve()
+    feed_dir = ensure_local_patcher_feed()
 
     for abi in abis:
-        build_abi(abi, args.api, ndk, bin_dir, out_root, args.output_name, args.dotnet)
+        build_abi(abi, args.api, ndk, bin_dir, out_root, args.output_name, args.dotnet, feed_dir)
 
     return 0
 
