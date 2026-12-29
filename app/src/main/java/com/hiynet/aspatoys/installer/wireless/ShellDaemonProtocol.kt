@@ -1,5 +1,7 @@
 package com.hiynet.aspatoys.installer.wireless
 
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
@@ -43,6 +45,11 @@ internal object ShellDaemonProtocol {
 
     const val MAX_SCRIPT_BYTES: Int = 4 * 1024 * 1024
     const val MAX_FRAME_BYTES: Int = 256 * 1024
+    const val STDOUT_CHUNK_BYTES: Int = 128 * 1024
+    const val STDIN_CHUNK_BYTES: Int = 128 * 1024
+    const val SOCKET_IN_BUFFER_BYTES: Int = 64 * 1024
+    // Keep strictly larger than 5 + max chunk bytes so BufferedOutputStream coalesces header + payload into one write.
+    const val SOCKET_OUT_BUFFER_BYTES: Int = STDOUT_CHUNK_BYTES + 1024
 
     fun writeRequestHeader(out: DataOutputStream, token: ByteArray, command: Byte) {
         require(token.size == TOKEN_BYTES) { "Invalid auth token length: ${token.size}" }
@@ -114,8 +121,8 @@ internal object ShellDaemonProtocol {
         onAuthorizedExec: () -> Unit = {},
         onShutdown: () -> Unit = {},
     ) {
-        val inp = DataInputStream(rawIn)
-        val out = DataOutputStream(rawOut)
+        val inp = DataInputStream(BufferedInputStream(rawIn, SOCKET_IN_BUFFER_BYTES))
+        val out = DataOutputStream(BufferedOutputStream(rawOut, SOCKET_OUT_BUFFER_BYTES))
         val magic = try {
             inp.readInt()
         } catch (_: EOFException) {
@@ -187,7 +194,7 @@ internal object ShellDaemonProtocol {
         }
 
         val stdoutThread = Thread {
-            pumpProcessOutput(process.inputStream, FRAME_STDOUT, out, outLock, 32 * 1024)
+            pumpProcessOutput(process.inputStream, FRAME_STDOUT, out, outLock, STDOUT_CHUNK_BYTES)
         }.apply { isDaemon = true; start() }
 
         val stderrThread = Thread {
@@ -195,19 +202,22 @@ internal object ShellDaemonProtocol {
         }.apply { isDaemon = true; start() }
 
         val stdinThread = Thread {
+            var scratch = ByteArray(0)
             try {
                 while (true) {
                     val header = readFrameHeader(inp) ?: break
                     val (type, length) = header
                     when (type) {
                         FRAME_STDIN -> {
-                            val chunk = ByteArray(length)
-                            if (length > 0) inp.readFully(chunk)
-                            try {
-                                process.outputStream.write(chunk)
-                                process.outputStream.flush()
-                            } catch (_: IOException) {
-                                // Child closed stdin early; keep draining frames until exit.
+                            if (length > 0) {
+                                if (scratch.size < length) scratch = ByteArray(length)
+                                inp.readFully(scratch, 0, length)
+                                try {
+                                    process.outputStream.write(scratch, 0, length)
+                                    process.outputStream.flush()
+                                } catch (_: IOException) {
+                                    // Child closed stdin early; keep draining frames until exit.
+                                }
                             }
                         }
                         FRAME_STDIN_EOF -> {

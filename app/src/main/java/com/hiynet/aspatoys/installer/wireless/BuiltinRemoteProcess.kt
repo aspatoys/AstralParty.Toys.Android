@@ -1,5 +1,7 @@
 package com.hiynet.aspatoys.installer.wireless
 
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.Closeable
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -29,11 +31,12 @@ internal class BuiltinRemoteProcess(
     script: String,
 ) : Process() {
 
-    private val inp = DataInputStream(rawIn)
-    private val out = DataOutputStream(rawOut)
+    private val inp = DataInputStream(BufferedInputStream(rawIn, ShellDaemonProtocol.SOCKET_IN_BUFFER_BYTES))
+    private val out = DataOutputStream(BufferedOutputStream(rawOut, ShellDaemonProtocol.SOCKET_OUT_BUFFER_BYTES))
     private val writeLock = Any()
 
-    private val stdoutStream = ChunkQueueInputStream(ArrayBlockingQueue(128))
+    // 32 * 128 KiB keeps peak buffered stdout around 4 MiB while matching the larger frame size.
+    private val stdoutStream = ChunkQueueInputStream(ArrayBlockingQueue(32))
     private val stderrStream = CappedQueueInputStream(maxBytes = 512 * 1024)
     private val stdinStream = FramedStdinOutputStream()
 
@@ -327,7 +330,7 @@ internal class BuiltinRemoteProcess(
     }
 
     companion object {
-        private const val STDIN_CHUNK_SIZE = 32 * 1024
+        private const val STDIN_CHUNK_SIZE = ShellDaemonProtocol.STDIN_CHUNK_BYTES
         private val EOF_MARKER = ByteArray(0)
     }
 }
