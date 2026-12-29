@@ -343,20 +343,27 @@ class LoaderInstaller(
 
     fun status(): Status {
         owner.reset()
-        val rootSelected = ShizukuShell.selectedMode() == com.hiynet.aspatoys.data.settings.AppSettings.PrivilegeRoot
+        val selectedMode = ShizukuShell.selectedMode()
+        val rootSelected = selectedMode == com.hiynet.aspatoys.data.settings.AppSettings.PrivilegeRoot
+        val wirelessSelected = selectedMode == com.hiynet.aspatoys.data.settings.AppSettings.PrivilegeWireless
         if (!serviceAvailable()) {
             return Status(
-                note = if (rootSelected) {
-                    "Root 不可用：${RootShell.lastError ?: "没有找到 su"}"
-                } else {
-                    "Shizuku 没有运行：先启动 Shizuku 服务"
+                note = when {
+                    rootSelected -> "Root 不可用：${RootShell.lastError ?: "没有找到 su"}"
+                    wirelessSelected -> com.hiynet.aspatoys.installer.wireless.WirelessShellManager.lastError
+                        ?: "内置无线调试服务没有运行：先配对或连接无线调试"
+                    else -> "Shizuku 没有运行：先启动 Shizuku 服务"
                 },
             )
         }
         if (!permissionGranted()) {
             return Status(
                 shizukuAlive = true,
-                note = if (rootSelected) "Root 不可用：${RootShell.lastError ?: "没有拿到 su 权限"}" else "还没授权 Shizuku",
+                note = when {
+                    rootSelected -> "Root 不可用：${RootShell.lastError ?: "没有拿到 su 权限"}"
+                    wirelessSelected -> "内置无线调试服务未就绪"
+                    else -> "还没授权 Shizuku"
+                },
             )
         }
 

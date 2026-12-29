@@ -60,6 +60,7 @@ import com.hiynet.aspatoys.installer.FolderPackageResolver
 import com.hiynet.aspatoys.installer.LoaderInstaller
 import com.hiynet.aspatoys.installer.RootShell
 import com.hiynet.aspatoys.installer.ShizukuShell
+import com.hiynet.aspatoys.installer.wireless.WirelessShellManager
 import com.hiynet.aspatoys.ui.components.DevelopersSection
 import com.hiynet.aspatoys.ui.components.MessageBanner
 import com.hiynet.aspatoys.ui.components.Operations
@@ -117,7 +118,14 @@ fun OverviewScreen(
     val gamePackage = mods.gamePackage
     val targetLabel = remember(gamePackage) { InstalledAppRepository.appLabel(context, gamePackage) }
     val status = mods.loaderStatus
-    val rootMode = ShizukuShell.selectedMode() == AppSettings.PrivilegeRoot
+    val selectedMode = ShizukuShell.selectedMode()
+    val rootMode = selectedMode == AppSettings.PrivilegeRoot
+    val wirelessMode = selectedMode == AppSettings.PrivilegeWireless
+    @Suppress("UNUSED_VARIABLE")
+    val wirelessVersion = WirelessShellManager.stateVersion
+    val wirelessPaired = WirelessShellManager.isPaired()
+    var showWirelessSetup by remember { mutableStateOf(false) }
+    var wirelessAutoStart by remember { mutableStateOf(false) }
     val busy = updates.loaderBusy || Operations.busy || mods.loaderBusy ||
         mods.busyModIds.isNotEmpty() || mods.pendingDeleteIds.isNotEmpty()
     val step = overviewStep(
@@ -125,6 +133,9 @@ fun OverviewScreen(
         rootMode = rootMode,
         enabledMods = mods.installed.count { it.enabled && it.name !in mods.pendingDeleteIds },
         rootError = RootShell.lastError,
+        wirelessMode = wirelessMode,
+        wirelessPaired = wirelessPaired,
+        wirelessError = WirelessShellManager.lastError,
     )
     LaunchedEffect(Unit) { mods.onEnter() }
 
@@ -132,6 +143,10 @@ fun OverviewScreen(
     fun act() {
         when (step.kind) {
             OverviewStep.Kind.READY, OverviewStep.Kind.OPEN_GAME_ONCE -> launch()
+            OverviewStep.Kind.START_WIRELESS -> {
+                wirelessAutoStart = wirelessPaired
+                showWirelessSetup = true
+            }
             OverviewStep.Kind.START_SHIZUKU -> openShizuku(context)
             OverviewStep.Kind.AUTHORIZE ->
                 if (rootMode) {
@@ -187,8 +202,14 @@ fun OverviewScreen(
                 mode = settings.privilegeMode,
                 granted = status?.shizukuGranted,
                 enabled = !busy,
-                needsAttention = step.kind == OverviewStep.Kind.AUTHORIZE || step.kind == OverviewStep.Kind.START_SHIZUKU,
+                needsAttention = step.kind == OverviewStep.Kind.AUTHORIZE ||
+                    step.kind == OverviewStep.Kind.START_SHIZUKU ||
+                    step.kind == OverviewStep.Kind.START_WIRELESS,
                 onModeChanged = onModeChanged,
+                onOpenWireless = {
+                    wirelessAutoStart = false
+                    showWirelessSetup = true
+                },
                 onRecheck = {
                     RootShell.reset()
                     mods.reloadWorkspace()
@@ -206,6 +227,17 @@ fun OverviewScreen(
         }
         if (profiles != null) ProfileStrip(profiles, enabled = !busy)
         DevelopersSection()
+    }
+
+    if (showWirelessSetup) {
+        WirelessSetupDialog(
+            onDismiss = { showWirelessSetup = false },
+            onReady = {
+                showWirelessSetup = false
+                mods.reloadWorkspace()
+            },
+            autoStartOnOpen = wirelessAutoStart,
+        )
     }
 }
 
@@ -316,19 +348,31 @@ private fun ToysGroupScope.AccessRow(
     enabled: Boolean,
     needsAttention: Boolean,
     onModeChanged: (String) -> Unit,
+    onOpenWireless: () -> Unit,
     onRecheck: () -> Unit,
 ) {
     var selected by remember(mode) { mutableStateOf(mode) }
     /** 用户没动过时，只在需要处理权限时自动展开。 */
     var opened by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    val root = selected == AppSettings.PrivilegeRoot
+    val options = remember {
+        if (WirelessShellManager.isSupported()) {
+            listOf(AppSettings.PrivilegeWireless, AppSettings.PrivilegeShizuku, AppSettings.PrivilegeRoot)
+        } else {
+            listOf(AppSettings.PrivilegeShizuku, AppSettings.PrivilegeRoot)
+        }
+    }
+    val effectiveSelected = if (selected in options) selected else AppSettings.PrivilegeShizuku
     ToysExpandableRow(
         title = "访问权限",
         icon = R.drawable.ic_settings_storage,
         value = when (granted) {
             null -> null
-            true -> if (root) "Root" else "Shizuku"
-            false -> "未授权"
+            true -> when (effectiveSelected) {
+                AppSettings.PrivilegeRoot -> "Root"
+                AppSettings.PrivilegeWireless -> "内置"
+                else -> "Shizuku"
+            }
+            false -> "未就绪"
         },
         expanded = opened ?: needsAttention,
         onExpandedChange = { opened = it },
@@ -338,8 +382,8 @@ private fun ToysGroupScope.AccessRow(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             SlidingPillSegmentedRow(
-                options = listOf(AppSettings.PrivilegeShizuku, AppSettings.PrivilegeRoot),
-                selected = if (root) AppSettings.PrivilegeRoot else AppSettings.PrivilegeShizuku,
+                options = options,
+                selected = effectiveSelected,
                 onPanel = true,
                 onSelect = { next ->
                     if (next != selected) {
@@ -351,20 +395,35 @@ private fun ToysGroupScope.AccessRow(
                 modifier = Modifier.fillMaxWidth(),
             ) { option, _ ->
                 Text(
-                    if (option == AppSettings.PrivilegeRoot) "Root" else "Shizuku",
+                    when (option) {
+                        AppSettings.PrivilegeWireless -> "内置"
+                        AppSettings.PrivilegeRoot -> "Root"
+                        else -> "Shizuku"
+                    },
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 1,
                 )
             }
-            RollingReel(root, modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopStart, label = "access-mode") { isRoot ->
+            RollingReel(effectiveSelected, modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopStart, label = "access-mode") { current ->
                 Text(
-                    if (isRoot) "通过 su 直接读写游戏目录，不需要 Shizuku。"
-                    else "需要先启动 Shizuku 并授权。模组不生效时，可以改用 Root，或用 Root 启动 Shizuku。",
+                    when (current) {
+                        AppSettings.PrivilegeWireless ->
+                            "通过系统无线调试启动应用私有提权服务，免安装 Shizuku、自动授权，断开 Wi-Fi 后仍持续有效。"
+                        AppSettings.PrivilegeRoot ->
+                            "通过 su 直接读写游戏目录，不需要 Shizuku。"
+                        else ->
+                            "需要先启动 Shizuku 并授权。模组不生效时，可以改用 Root，或用 Root 启动 Shizuku。"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            ToysPillButton("重新检测", onRecheck, enabled = enabled)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (effectiveSelected == AppSettings.PrivilegeWireless) {
+                    ToysPillButton("配置无线调试", onOpenWireless, enabled = enabled)
+                }
+                ToysPillButton("重新检测", onRecheck, enabled = enabled, tonal = effectiveSelected != AppSettings.PrivilegeWireless)
+            }
         }
     }
 }

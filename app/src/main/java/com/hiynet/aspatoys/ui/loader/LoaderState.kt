@@ -33,7 +33,7 @@ internal data class OverviewStep(
     val detail: String,
     val action: String,
 ) {
-    enum class Kind { CHECKING, START_SHIZUKU, AUTHORIZE, OPEN_GAME_ONCE, INSTALL, REINJECT, ENABLE, READY, RECHECK }
+    enum class Kind { CHECKING, START_WIRELESS, START_SHIZUKU, AUTHORIZE, OPEN_GAME_ONCE, INSTALL, REINJECT, ENABLE, READY, RECHECK }
 
     /** 需要用户处理：头像上方弹出感叹号。 */
     val needsAttention: Boolean get() = kind != Kind.READY && kind != Kind.CHECKING
@@ -48,13 +48,26 @@ internal fun overviewStep(
     rootMode: Boolean,
     enabledMods: Int,
     rootError: String? = null,
+    wirelessMode: Boolean = false,
+    wirelessPaired: Boolean = false,
+    wirelessError: String? = null,
 ): OverviewStep {
     fun step(kind: OverviewStep.Kind, title: String, detail: String, action: String) = OverviewStep(kind, title, detail, action)
     val badge = loaderBadge(status)
     return when {
         status == null -> step(OverviewStep.Kind.CHECKING, "正在检查", "正在读取加载器状态。", "启动游戏")
         badge == LoaderBadge.UNAUTHORIZED && rootMode -> step(
-            OverviewStep.Kind.AUTHORIZE, "没拿到 Root", rootError ?: "在授权弹窗里允许，或者改用 Shizuku。", "重新检测 Root",
+            OverviewStep.Kind.AUTHORIZE, "没拿到 Root", rootError ?: "在授权弹窗里允许，或者改用内置无线调试 / Shizuku。", "重新检测 Root",
+        )
+        badge == LoaderBadge.UNAUTHORIZED && wirelessMode -> step(
+            OverviewStep.Kind.START_WIRELESS,
+            if (wirelessPaired) "内置服务\n没在运行" else "配对\n无线调试",
+            wirelessError ?: if (wirelessPaired) {
+                "一键连接系统无线调试即可启动，无需额外安装 Shizuku。"
+            } else {
+                "通过本机无线调试配对一次，后续自动授权，无需安装 Shizuku。"
+            },
+            if (wirelessPaired) "启动内置服务" else "配对无线调试",
         )
         badge == LoaderBadge.UNAUTHORIZED && !status.shizukuAlive -> step(
             OverviewStep.Kind.START_SHIZUKU, "Shizuku\n没在运行", "打开 Shizuku 启动服务，再回来授权。", "打开 Shizuku",

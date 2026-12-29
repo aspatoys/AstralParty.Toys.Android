@@ -31,6 +31,17 @@ class OverviewStepTest {
     }
 
     @Test
+    fun wirelessModeOffersPairingBeforeStartAndNeverSendsToExternalShizuku() {
+        val unpaired = overviewStep(Status(), rootMode = false, enabledMods = 0, wirelessMode = true, wirelessPaired = false)
+        assertEquals(Kind.START_WIRELESS, unpaired.kind)
+        assertEquals("配对无线调试", unpaired.action)
+
+        val paired = overviewStep(Status(), rootMode = false, enabledMods = 0, wirelessMode = true, wirelessPaired = true)
+        assertEquals(Kind.START_WIRELESS, paired.kind)
+        assertEquals("启动内置服务", paired.action)
+    }
+
+    @Test
     fun unknownCacheVersionStillOffersInstallation() {
         assertEquals(Kind.INSTALL, step(cache.copy(supportedVersion = false)).kind)
     }

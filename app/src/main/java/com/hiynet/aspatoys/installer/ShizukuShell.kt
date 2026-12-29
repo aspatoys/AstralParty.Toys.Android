@@ -7,6 +7,7 @@ import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
+import com.hiynet.aspatoys.installer.wireless.WirelessShellManager
 import rikka.shizuku.Shizuku
 import java.lang.reflect.Method
 
@@ -31,7 +32,7 @@ object ShizukuShell {
     private var initialized = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    /** 用户在「概览」页选的模式：`shizuku` 或 `root`。 */
+    /** 用户在「概览」页选的模式：`wireless`、`shizuku` 或 `root`。 */
     @Volatile
     private var privilegeMode = "shizuku"
 
@@ -39,10 +40,11 @@ object ShizukuShell {
     private val generation = java.util.concurrent.atomic.AtomicLong()
     internal val channelGeneration: Long get() = generation.get()
 
-    /** 启动时调用一次：注册授权与 Binder 生命周期回调，并在后台探测 root。 */
-    fun init(@Suppress("UNUSED_PARAMETER") context: Context) {
+    /** 启动时调用一次：注册授权与 Binder 生命周期回调，初始化内置无线通道并在后台探测。 */
+    fun init(context: Context) {
         if (initialized) return
         initialized = true
+        WirelessShellManager.init(context) { onPermissionResult() }
         runCatching {
             Shizuku.addRequestPermissionResultListener { _, _ -> onPermissionResult() }
         }
@@ -50,7 +52,7 @@ object ShizukuShell {
             Shizuku.addBinderReceivedListenerSticky { onPermissionResult() }
             Shizuku.addBinderDeadListener { onPermissionResult() }
         }
-        if (privilegeMode != "shizuku") {
+        if (privilegeMode == "root") {
             Thread {
                 RootShell.isAvailable()
             }.apply { isDaemon = true }.start()
@@ -59,7 +61,11 @@ object ShizukuShell {
 
     /** 由 MainActivity 在启动时把持久化的选择灌进来。 */
     fun setMode(mode: String) {
-        privilegeMode = if (mode == "root") "root" else "shizuku"
+        privilegeMode = when (mode) {
+            "root" -> "root"
+            "wireless" -> if (WirelessShellManager.isSupported()) "wireless" else "shizuku"
+            else -> "shizuku"
+        }
         generation.incrementAndGet()
         // 换通道等于换 uid：之前缓存的 uid/属主结论全部作废，下次写盘重新探测。
         LoaderOwnership.default.reset()
@@ -72,20 +78,27 @@ object ShizukuShell {
 
     fun selectedMode(): String = privilegeMode
 
-    /** 当前实际使用的提权方式：Root 模式下有 su 才是 Root。 */
-    fun modeName(): String = if (isRootMode()) "Root" else "Shizuku"
+    /** 当前实际使用的提权方式。 */
+    fun modeName(): String = when {
+        isRootMode() -> "Root"
+        isWirelessMode() -> "内置无线调试"
+        else -> "Shizuku"
+    }
 
     fun isRootMode(): Boolean = privilegeMode == "root" && RootShell.isAvailable()
+
+    fun isWirelessMode(): Boolean = privilegeMode == "wireless" && WirelessShellManager.isSupported()
 
     /**
      * 是否已有可用的提权通道。
      *
      * 名字保留 `isServiceAlive` 是为了不动调用方；
-     * Root 模式只认 root，Shizuku 模式只认 Shizuku。
+     * Root 模式只认 root，内置模式只认内置私有服务，Shizuku 模式只认外部 Shizuku。
      */
     fun isServiceAlive(): Boolean {
         return when (privilegeMode) {
             "root" -> RootShell.isAvailable()
+            "wireless" -> WirelessShellManager.isAlive()
             "shizuku" -> runCatching { Shizuku.pingBinder() }.getOrDefault(false)
             else -> RootShell.isAvailable() || runCatching { Shizuku.pingBinder() }.getOrDefault(false)
         }
@@ -108,6 +121,7 @@ object ShizukuShell {
 
     fun hasPermission(): Boolean {
         if (privilegeMode == "root") return RootShell.isAvailable()
+        if (privilegeMode == "wireless") return WirelessShellManager.isAlive()
         if (!isServiceAlive()) return false
         return runCatching {
             Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
@@ -115,7 +129,7 @@ object ShizukuShell {
     }
 
     fun requestPermission() {
-        if (privilegeMode == "root") return
+        if (privilegeMode == "root" || privilegeMode == "wireless") return
         if (!isServiceAlive()) return
         runCatching { Shizuku.requestPermission(PERMISSION_REQUEST_CODE) }
     }
@@ -199,6 +213,9 @@ object ShizukuShell {
     private fun start(script: String): Process {
         if (privilegeMode == "root" && RootShell.isAvailable()) {
             return RootShell.start(script)
+        }
+        if (privilegeMode == "wireless") {
+            return WirelessShellManager.startProcess(script)
         }
         check(isServiceAlive()) { if (privilegeMode == "root") "Root 不可用：${RootShell.lastError}" else "Shizuku 没有运行" }
         check(hasPermission()) { if (privilegeMode == "root") "Root 不可用：${RootShell.lastError}" else "还没拿到 Shizuku 权限" }
