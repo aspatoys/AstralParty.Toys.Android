@@ -1,7 +1,7 @@
 using System.Text;
-using AspaToys.Runtime.AssemblyPatching;
 using AspaToys.Runtime.Cli;
 using AspaToys.Runtime.Resources;
+using CesiumLoader.Mobile.Patcher;
 
 namespace AspaToys.Runtime;
 

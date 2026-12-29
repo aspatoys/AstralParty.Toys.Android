@@ -13,8 +13,8 @@ android {
     }
 
     // 版本号由 CI 传入（tag 发布时取 tag 名），本地构建用默认值。
-    val appVersionName = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "3.1.0"
-    val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 30100
+    val appVersionName = (project.findProperty("appVersionName") as String?)?.takeIf { it.isNotBlank() } ?: "3.1.1"
+    val appVersionCode = (project.findProperty("appVersionCode") as String?)?.toIntOrNull() ?: 30101
 
     defaultConfig {
         applicationId = "com.hiynet.aspatoys"
@@ -86,7 +86,7 @@ android {
 // 这个任务把它们从各自来源拷进 src/main/assets/cesium，替代以前的手工复制：
 //
 //   SDK          -PcesiumSdkDll=<dll>        （默认取工作区里的 loader 工程输出）
-//   托管引导      -PcesiumBootstrapDll=<dll>  （默认取 loader/managed 的输出）
+//   托管引导      -PcesiumBootstrapDll=<dll>  （默认取 build/mobile-managed/bootstrap 的输出）
 //   注入后的程序集 -PcesiumInjectedDll=<dll>   （默认取 outputs/phone 下的产物）
 //   发行版模组    -PcesiumReleaseZip=<zip>    （可选；给了就把里面的内置模组同步过来）
 val workspaceRoot = rootProject.projectDir.parentFile
@@ -100,7 +100,7 @@ fun resolveFile(property: String, env: String, fallback: File): File {
 }
 
 val cesiumSdk = resolveFile("cesiumSdkDll", "CESIUM_SDK_DLL", File(workspaceRoot, "modding/msvc/loader/CesiumLoader.SDK/bin/Release/netstandard2.0/CesiumLoader.SDK.dll"))
-val cesiumBootstrap = resolveFile("cesiumBootstrapDll", "CESIUM_BOOTSTRAP_DLL", File(rootProject.projectDir, "loader/managed/CesiumLoader.Mobile.Bootstrap/bin/Release/netstandard2.0/CesiumLoader.Mobile.Bootstrap.dll"))
+val cesiumBootstrap = resolveFile("cesiumBootstrapDll", "CESIUM_BOOTSTRAP_DLL", File(rootProject.projectDir, "build/mobile-managed/bootstrap/CesiumLoader.Mobile.Bootstrap.dll"))
 val cesiumInjected = resolveFile("cesiumInjectedDll", "CESIUM_INJECTED_DLL", File(workspaceRoot, "outputs/phone/AstralParty.Runtime.injected.dll"))
 val cesiumReleaseZip = resolveFile("cesiumReleaseZip", "CESIUM_RELEASE_ZIP", File(""))
 
@@ -147,7 +147,7 @@ val syncLoaderAssets = tasks.register("syncLoaderAssets") {
                     val relative = name.removePrefix("AstralParty_ModLoader/mods/")
                     require(relative.split('/').none { it == ".." || it == "." || it.isEmpty() } && '\\' !in relative &&
                         ':' !in relative) { "内置模组路径无效：$name" }
-                    // cesiumoverlaymod / speedhackmod / freecameramod / fontmod / languageunlockmod 由 mods/build.py 随包覆盖构建（含 Android 日/国服适配版 LanguageUnlockMod 1.1.0）
+                    // cesiumoverlaymod / speedhackmod / freecameramod / fontmod / languageunlockmod 由 CesiumLoader 移动端托管载荷 zip 覆盖（含 Android 日/国服适配版 LanguageUnlockMod 1.1.0）
                     if (relative.substringBefore('/').lowercase() in
                         setOf("cesiumoverlaymod", "speedhackmod", "freecameramod", "fontmod", "languageunlockmod")) continue
                     val target = File(modsDir, relative)
@@ -193,7 +193,7 @@ val syncLoaderAssets = tasks.register("syncLoaderAssets") {
         }
         // 清理 v1.5.0 改名前残留的旧接口文件名，防止误打包进 APK。
         File(assetsCesium, "CesiumAndroidApi.dll").takeIf { it.exists() }?.delete()
-        val buildModsHint = "先运行 python mods/build.py --refs <游戏引用程序集目录>（详见 mods/README.md）"
+        val buildModsHint = "从 CesiumLoader modloader-* Release 下载 cesium-loader-mobile-managed-<ver>.zip 并解压到 build/builtin-overlay/assets"
         require(File(assetsCesium, "CesiumLoader.Mobile.API.dll").isFile &&
             File(assetsCesium, "mods/CesiumOverlayMod/CesiumOverlayMod.dll").isFile &&
             File(assetsCesium, "mods/SpeedHackMod/SpeedHackMod.dll").isFile &&
@@ -204,15 +204,10 @@ val syncLoaderAssets = tasks.register("syncLoaderAssets") {
                 ?.readText()?.contains("2.7.2-android-pinch") == true) {
             "缺少内置悬浮窗：$buildModsHint"
         }
-        val entry = File(repoRootDir, "mods/CesiumOverlayMod/ModEntry.cs").readText()
-        val overlayVersion = Regex("const string OverlayVersion = \"([0-9.]+)\"")
-            .find(entry)?.groupValues?.get(1) ?: error("无法读取悬浮窗版本")
         val overlayManifest = File(assetsCesium, "mods/CesiumOverlayMod/CesiumOverlayMod.json")
-        val declaredVersion = Regex("\"version\"\\s*:\\s*\"([^\"]+)\"")
+        val overlayVersion = Regex("\"version\"\\s*:\\s*\"([0-9.]+)\"")
             .find(overlayManifest.takeIf { it.isFile }?.readText().orEmpty())?.groupValues?.get(1)
-        require(declaredVersion == overlayVersion) {
-            "内置悬浮窗清单版本为 $declaredVersion，应为 $overlayVersion：$buildModsHint"
-        }
+            ?: error("无法从 CesiumOverlayMod.json 读取悬浮窗版本：$buildModsHint")
         val overlayBytes = File(assetsCesium, "mods/CesiumOverlayMod/CesiumOverlayMod.dll").readBytes()
         // User strings in the CLI metadata heap can start at odd byte offsets.
         val binary = String(overlayBytes, Charsets.ISO_8859_1)

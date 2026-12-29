@@ -24,6 +24,7 @@ captures/
 /runtime/**/obj/
 /runtime/**/__pycache__/
 /runtime/build/
+/runtime/.nuget-local/
 
 # loader 子目录里的构建产物（dotnet / python）
 /loader/**/bin/
