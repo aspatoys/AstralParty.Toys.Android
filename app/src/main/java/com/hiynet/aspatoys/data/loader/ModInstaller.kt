@@ -253,16 +253,14 @@ class ModInstaller(
 
         // 旧文件可能在任一目录（切换过启停），两边都清。
         val roots = listOf(layout.modsRoot.absolutePath, layout.disabledModsRoot.absolutePath)
-        var removed = 0
+        val candidates = mutableListOf<String>()
         for (name in previous - keep) {
             if (!isSafeRelative(name)) continue
             for (root in roots) {
-                val path = "$root/$modId/$name"
-                if (!fs.exists(path)) continue
-                fs.delete(path)
-                removed++
+                candidates += "$root/$modId/$name"
             }
         }
+        val removed = fs.deleteFiles(candidates)
         if (removed > 0) log("清掉 $removed 个旧文件")
         return removed
     }
