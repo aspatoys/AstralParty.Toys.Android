@@ -50,6 +50,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.hiynet.aspatoys.R
 import com.hiynet.aspatoys.data.apps.InstalledAppRepository
 import com.hiynet.aspatoys.data.mods.ModEntry
@@ -60,6 +63,8 @@ import com.hiynet.aspatoys.installer.FolderPackageResolver
 import com.hiynet.aspatoys.installer.LoaderInstaller
 import com.hiynet.aspatoys.installer.RootShell
 import com.hiynet.aspatoys.installer.ShizukuShell
+import com.hiynet.aspatoys.installer.wireless.WirelessFailureKind
+import com.hiynet.aspatoys.installer.wireless.WirelessPairingService
 import com.hiynet.aspatoys.installer.wireless.WirelessShellManager
 import com.hiynet.aspatoys.ui.components.DevelopersSection
 import com.hiynet.aspatoys.ui.components.MessageBanner
@@ -87,6 +92,7 @@ import com.hiynet.aspatoys.ui.theme.ToysShape
 import com.hiynet.aspatoys.ui.theme.onPage
 import com.hiynet.cesiumloader.core.AndroidPaths
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -118,6 +124,9 @@ fun OverviewScreen(
     val gamePackage = mods.gamePackage
     val targetLabel = remember(gamePackage) { InstalledAppRepository.appLabel(context, gamePackage) }
     val status = mods.loaderStatus
+    // 换模式、授权好了或服务断开都会让它变，读一下才会跟着重组。
+    @Suppress("UNUSED_VARIABLE")
+    val permissionVersion = ShizukuShell.permissionVersion
     val selectedMode = ShizukuShell.selectedMode()
     val rootMode = selectedMode == AppSettings.PrivilegeRoot
     val wirelessMode = selectedMode == AppSettings.PrivilegeWireless
@@ -135,9 +144,20 @@ fun OverviewScreen(
         rootError = RootShell.lastError,
         wirelessMode = wirelessMode,
         wirelessPaired = wirelessPaired,
-        wirelessError = WirelessShellManager.lastError,
+        // 「断开了」标题里已经说过，用默认的说明就好。
+        wirelessError = WirelessShellManager.failure?.takeIf { it.kind != WirelessFailureKind.SERVICE_LOST }?.summary,
     )
     LaunchedEffect(Unit) { mods.onEnter() }
+    // 内置授权可能随时被系统清掉：停在这一页时隔一会儿看一眼，断了马上换成「启动」。
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(wirelessMode, lifecycle) {
+        if (wirelessMode) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                WirelessShellManager.refresh()
+                delay(WirelessCheckMillis)
+            }
+        }
+    }
 
     fun launch() = launchGame(context, gamePackage, targetLabel)?.let { Snackbars.show(it) } ?: Unit
     fun act() {
@@ -207,7 +227,7 @@ fun OverviewScreen(
                     step.kind == OverviewStep.Kind.START_WIRELESS,
                 onModeChanged = onModeChanged,
                 onOpenWireless = {
-                    wirelessAutoStart = false
+                    wirelessAutoStart = wirelessPaired && status?.shizukuGranted != true
                     showWirelessSetup = true
                 },
                 onRecheck = {
@@ -230,13 +250,19 @@ fun OverviewScreen(
     }
 
     if (showWirelessSetup) {
-        WirelessSetupDialog(
-            onDismiss = { showWirelessSetup = false },
+        WirelessSetupSheet(
+            autoStart = wirelessAutoStart,
             onReady = {
                 showWirelessSetup = false
                 mods.reloadWorkspace()
             },
-            autoStartOnOpen = wirelessAutoStart,
+            onSwitchMode = {
+                showWirelessSetup = false
+                WirelessPairingService.stop(context)
+                WirelessShellManager.abandonSetup()
+                onModeChanged(it)
+            },
+            onDismiss = { showWirelessSetup = false },
         )
     }
 }
@@ -354,6 +380,12 @@ private fun ToysGroupScope.AccessRow(
     var selected by remember(mode) { mutableStateOf(mode) }
     /** 用户没动过时，只在需要处理权限时自动展开。 */
     var opened by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    // 刚授权好就收起来，不用再点一下。
+    var wasBlocked by remember { mutableStateOf(granted == false) }
+    LaunchedEffect(granted) {
+        if (granted == true && wasBlocked) opened = null
+        if (granted != null) wasBlocked = !granted
+    }
     val options = remember {
         if (WirelessShellManager.isSupported()) {
             listOf(AppSettings.PrivilegeWireless, AppSettings.PrivilegeShizuku, AppSettings.PrivilegeRoot)
@@ -408,11 +440,12 @@ private fun ToysGroupScope.AccessRow(
                 Text(
                     when (current) {
                         AppSettings.PrivilegeWireless ->
-                            "通过系统无线调试启动应用私有提权服务，免安装 Shizuku、自动授权，断开 Wi-Fi 后仍持续有效。"
+                            "不用另外装应用，跟着提示配对一次就行。手机重启后点一下启动。"
                         AppSettings.PrivilegeRoot ->
                             "通过 su 直接读写游戏目录，不需要 Shizuku。"
                         else ->
-                            "需要先启动 Shizuku 并授权。模组不生效时，可以改用 Root，或用 Root 启动 Shizuku。"
+                            "需要先启动 Shizuku 并授权。模组不生效时，可以改用 Root，或用 Root 启动 Shizuku。" +
+                                if (WirelessShellManager.isSupported()) "" else "内置授权要 Android 11 以上，这台手机用不了。"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -420,7 +453,15 @@ private fun ToysGroupScope.AccessRow(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (effectiveSelected == AppSettings.PrivilegeWireless) {
-                    ToysPillButton("配置无线调试", onOpenWireless, enabled = enabled)
+                    ToysPillButton(
+                        when {
+                            granted == true -> "管理"
+                            WirelessShellManager.isPaired() -> "启动"
+                            else -> "开始授权"
+                        },
+                        onOpenWireless,
+                        enabled = enabled,
+                    )
                 }
                 ToysPillButton("重新检测", onRecheck, enabled = enabled, tonal = effectiveSelected != AppSettings.PrivilegeWireless)
             }
@@ -535,6 +576,9 @@ private fun TargetGame(mods: ModsController, label: String, granted: Boolean, en
         )
     }
 }
+
+/** 停在概览页时，多久确认一次内置授权还在。 */
+private const val WirelessCheckMillis = 5_000L
 
 private const val ShizukuPackage = "moe.shizuku.privileged.api"
 

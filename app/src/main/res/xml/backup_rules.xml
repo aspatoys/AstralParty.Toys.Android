@@ -2,5 +2,6 @@
 <full-backup-content>
     <!-- 排除与当前设备缓存或本机更新状态绑定的偏好与临时文件。 -->
     <exclude domain="sharedpref" path="updates.xml" />
+    <exclude domain="sharedpref" path="aspatoys_wireless.xml" />
     <exclude domain="file" path="backgrounds/" />
 </full-backup-content>

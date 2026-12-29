@@ -40,24 +40,31 @@ internal class AdbClient(
 
     fun connect() {
         val raw = Socket()
-        raw.tcpNoDelay = true
-        raw.soTimeout = timeoutMs
-        raw.connect(InetSocketAddress(host, port), timeoutMs)
         socket = raw
-        input = DataInputStream(raw.getInputStream())
-        output = DataOutputStream(raw.getOutputStream())
+        val first = adbStage(AdbStage.CONNECT) {
+            raw.tcpNoDelay = true
+            raw.soTimeout = timeoutMs
+            raw.connect(InetSocketAddress(host, port), timeoutMs)
+            input = DataInputStream(raw.getInputStream())
+            output = DataOutputStream(raw.getOutputStream())
+            write(A_CNXN, A_VERSION, A_MAXDATA, "host::")
+            read()
+        }
+        adbStage(AdbStage.AUTH) { authenticate(raw, first) }
+    }
 
-        write(A_CNXN, A_VERSION, A_MAXDATA, "host::")
-        var msg = read()
+    private fun authenticate(raw: Socket, first: AdbMessage) {
+        var msg = first
         when (msg.command) {
             A_STLS -> {
                 write(A_STLS, A_STLS_VERSION, 0)
                 val ssl = key.sslContext.socketFactory.createSocket(raw, host, port, true) as SSLSocket
+                tlsSocket = ssl
                 ssl.soTimeout = timeoutMs
                 ssl.startHandshake()
-                tlsSocket = ssl
                 input = DataInputStream(ssl.inputStream)
                 output = DataOutputStream(ssl.outputStream)
+                // With TLS 1.3 an unknown client certificate only surfaces on this first read.
                 msg = read()
             }
             A_AUTH -> {
@@ -73,7 +80,9 @@ internal class AdbClient(
         check(msg.command == A_CNXN) { "ADB 握手未通过（请先完成无线调试配对）" }
     }
 
-    fun shellCommand(command: String): String {
+    fun shellCommand(command: String): String = adbStage(AdbStage.SHELL) { runShell(command) }
+
+    private fun runShell(command: String): String {
         val localId = 1
         write(A_OPEN, localId, 0, "shell:$command")
         val collected = ByteArrayOutputStream()

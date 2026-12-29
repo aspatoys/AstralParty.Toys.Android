@@ -39,6 +39,8 @@
 
     <!-- 内置无线调试配对通知与可选的重启后自动重连（仅在通过本机 ADB 首次自授后生效）。 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Android 17 起，自动查找本机的无线调试端口要有这项权限；没给时仍可手动填端口。 -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission

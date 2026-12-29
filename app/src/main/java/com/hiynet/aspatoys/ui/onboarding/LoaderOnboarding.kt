@@ -78,8 +78,9 @@ import com.hiynet.aspatoys.data.settings.AppSettings
 import com.hiynet.aspatoys.installer.LoaderInstaller
 import com.hiynet.aspatoys.installer.RootShell
 import com.hiynet.aspatoys.installer.ShizukuShell
+import com.hiynet.aspatoys.installer.wireless.WirelessPairingService
 import com.hiynet.aspatoys.installer.wireless.WirelessShellManager
-import com.hiynet.aspatoys.ui.loader.WirelessSetupDialog
+import com.hiynet.aspatoys.ui.loader.WirelessSetupSheet
 import com.hiynet.aspatoys.ui.components.Operations
 import com.hiynet.aspatoys.ui.components.ParticleArcOverlay
 import com.hiynet.aspatoys.ui.components.ParticleArcState
@@ -108,7 +109,7 @@ import kotlinx.coroutines.withContext
  */
 private enum class ChecklistItem(val title: String, val description: String) {
     Target("选择目标游戏", "加载器装在游戏自己的目录里，先确认是哪个游戏。以后随时能换。"),
-    Privilege("授权访问", "写游戏目录需要内置无线调试、Shizuku 或 Root，选一个就行。"),
+    Privilege("授权访问", "装模组要先拿到读写游戏目录的权限。跟着提示做一次就行。"),
     Install("安装加载器", "会装好加载器和官方模组，已有的配置都保留。"),
 }
 
@@ -155,6 +156,8 @@ fun LoaderOnboarding(
 
     fun finish() {
         if (installing) return
+        // 默认选中的方式没人点过，也要存下来：引导走完后，没存过的会被当成老用户的 Shizuku。
+        settings.privilegeMode = mode
         settings.onboardingCompleted = true
         onFinished()
     }
@@ -170,6 +173,14 @@ fun LoaderOnboarding(
         checking = true
         settings.gamePackage = next
         gamePackage = next
+    }
+
+    fun changeMode(next: String) {
+        if (installing || next == mode) return
+        grantChecked = false
+        granted = false
+        mode = next
+        onModeChanged(next)
     }
 
     LaunchedEffect(permissionVersion, mode, rootRecheck) {
@@ -210,6 +221,7 @@ fun LoaderOnboarding(
                     LoaderInstaller(context.applicationContext, targetPackage).install { line -> operation.log(line) }
                 }
                 installed = result.loaderPayload
+                settings.privilegeMode = mode
                 settings.onboardingCompleted = true
                 operation.succeed("已安装到 $targetLabel。完全重启游戏后生效。")
             } catch (error: Throwable) {
@@ -329,14 +341,7 @@ fun LoaderOnboarding(
             ChecklistItem.Privilege -> PrivilegeAction(
                 mode = mode,
                 granted = granted,
-                onModeChanged = { next ->
-                    if (!installing && next != mode) {
-                        grantChecked = false
-                        granted = false
-                        mode = next
-                        onModeChanged(next)
-                    }
-                },
+                onModeChanged = ::changeMode,
                 onOpenWireless = { showWirelessSetup = true },
                 onGrantShizuku = {
                     // 服务没起来时 requestPermission() 什么都不做，要给个提示。
@@ -369,7 +374,7 @@ fun LoaderOnboarding(
         ChecklistItem.Target -> targetLabel
         ChecklistItem.Privilege -> when (mode) {
             AppSettings.PrivilegeRoot -> "Root"
-            AppSettings.PrivilegeWireless -> "内置无线调试"
+            AppSettings.PrivilegeWireless -> "内置授权"
             else -> "Shizuku"
         } + if (granted) " 已就绪" else " 还没就绪"
         ChecklistItem.Install -> if (installed) "已安装到 $targetLabel" else "还没安装"
@@ -510,13 +515,19 @@ fun LoaderOnboarding(
     }
 
     if (showWirelessSetup) {
-        WirelessSetupDialog(
-            onDismiss = { showWirelessSetup = false },
+        WirelessSetupSheet(
+            autoStart = true,
             onReady = {
                 showWirelessSetup = false
                 rootRecheck++
             },
-            autoStartOnOpen = WirelessShellManager.isPaired(),
+            onSwitchMode = {
+                showWirelessSetup = false
+                WirelessPairingService.stop(context)
+                WirelessShellManager.abandonSetup()
+                changeMode(it)
+            },
+            onDismiss = { showWirelessSetup = false },
         )
     }
 }
@@ -851,11 +862,12 @@ private fun PrivilegeAction(
                 when {
                     ready -> "已就绪。"
                     current == AppSettings.PrivilegeWireless ->
-                        "无需安装外部 Shizuku，通过系统无线调试配对一次即可自动授权。"
+                        "推荐。不用另外装应用，全程有提示，大约两分钟。"
                     current == AppSettings.PrivilegeRoot ->
                         "手机已经 Root 时用这个，不需要 Shizuku。"
                     else ->
-                        "先安装并启动 Shizuku，再回到这里授权。"
+                        "先安装并启动 Shizuku，再回到这里授权。" +
+                            if (WirelessShellManager.isSupported()) "" else "（内置授权要 Android 11 以上，这台手机用不了。）"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -863,7 +875,7 @@ private fun PrivilegeAction(
         }
         if (!granted) {
             val primaryLabel = when {
-                wireless -> if (paired) "启动内置服务" else "配对无线调试"
+                wireless -> if (paired) "启动内置授权" else "开始授权"
                 root -> "检测 Root"
                 else -> "授权 Shizuku"
             }

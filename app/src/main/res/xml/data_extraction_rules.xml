@@ -2,9 +2,11 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="updates.xml" />
+        <exclude domain="sharedpref" path="aspatoys_wireless.xml" />
         <exclude domain="file" path="backgrounds/" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="updates.xml" />
+        <exclude domain="sharedpref" path="aspatoys_wireless.xml" />
     </device-transfer>
 </data-extraction-rules>

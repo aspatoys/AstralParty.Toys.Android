@@ -30,27 +30,31 @@ internal class AdbPairingClient(
 
     private var socket: Socket? = null
     private var sslSocket: SSLSocket? = null
-    private var input: DataInputStream? = null
-    private var output: DataOutputStream? = null
 
-    fun start(): Boolean {
+    /** Completes pairing or throws; every failure is tagged with the [AdbStage] it happened in. */
+    fun start() {
         val raw = Socket()
-        raw.tcpNoDelay = true
-        raw.soTimeout = timeoutMs
-        raw.connect(InetSocketAddress(host, port), timeoutMs)
         socket = raw
+        adbStage(AdbStage.PAIR_CONNECT) {
+            raw.tcpNoDelay = true
+            raw.soTimeout = timeoutMs
+            raw.connect(InetSocketAddress(host, port), timeoutMs)
+        }
 
-        val ssl = key.sslContext.socketFactory.createSocket(raw, host, port, true) as SSLSocket
-        ssl.soTimeout = timeoutMs
-        ssl.startHandshake()
-        sslSocket = ssl
+        val ssl = adbStage(AdbStage.PAIR_TLS) {
+            (key.sslContext.socketFactory.createSocket(raw, host, port, true) as SSLSocket).also {
+                sslSocket = it
+                it.soTimeout = timeoutMs
+                it.startHandshake()
+            }
+        }
+        val exportedKey = adbStage(AdbStage.PAIR_KEYS) { exportKeyingMaterial(ssl) }
+        adbStage(AdbStage.PAIR_CODE) { exchange(ssl, exportedKey) }
+    }
 
+    private fun exchange(ssl: SSLSocket, exportedKey: ByteArray) {
         val inp = DataInputStream(ssl.inputStream)
         val out = DataOutputStream(ssl.outputStream)
-        input = inp
-        output = out
-
-        val exportedKey = exportKeyingMaterial(ssl)
         val codeBytes = pairCode.trim().toByteArray(Charsets.UTF_8)
         val password = ByteArray(codeBytes.size + exportedKey.size)
         codeBytes.copyInto(password, 0)
@@ -61,12 +65,8 @@ internal class AdbPairingClient(
 
         // Step 1: Exchange SPAKE2 messages
         writePacket(out, TYPE_SPAKE2_MSG, ourMsg)
-        val theirSpakeHeader = readHeader(inp) ?: return false
-        if (theirSpakeHeader.type != TYPE_SPAKE2_MSG) return false
-        val theirMsg = ByteArray(theirSpakeHeader.payloadSize)
-        inp.readFully(theirMsg)
-
-        val sharedKey = spake.processMessage(theirMsg) ?: return false
+        val theirMsg = readPacket(inp, TYPE_SPAKE2_MSG)
+        val sharedKey = spake.processMessage(theirMsg) ?: throw AdbInvalidPairingCodeException()
         val cipher = PairingCipher(sharedKey)
 
         // Step 2: Exchange encrypted PeerInfo (8192 bytes: type=0 + NUL-terminated adb public key)
@@ -74,17 +74,16 @@ internal class AdbPairingClient(
         ourPeerInfo[0] = PEER_INFO_RSA_PUB_KEY
         val pub = key.adbPublicKey
         pub.copyInto(ourPeerInfo, destinationOffset = 1, startIndex = 0, endIndex = minOf(pub.size, PEER_INFO_SIZE - 1))
+        writePacket(out, TYPE_PEER_INFO, cipher.encrypt(ourPeerInfo))
 
-        val encryptedPeerInfo = cipher.encrypt(ourPeerInfo)
-        writePacket(out, TYPE_PEER_INFO, encryptedPeerInfo)
+        val decrypted = cipher.decrypt(readPacket(inp, TYPE_PEER_INFO)) ?: throw AdbInvalidPairingCodeException()
+        check(decrypted.size == PEER_INFO_SIZE) { "Unexpected peer info size ${decrypted.size}" }
+    }
 
-        val theirPeerHeader = readHeader(inp) ?: return false
-        if (theirPeerHeader.type != TYPE_PEER_INFO) return false
-        val theirEncrypted = ByteArray(theirPeerHeader.payloadSize)
-        inp.readFully(theirEncrypted)
-
-        val decrypted = cipher.decrypt(theirEncrypted) ?: throw AdbInvalidPairingCodeException()
-        return decrypted.size == PEER_INFO_SIZE
+    private fun readPacket(inp: DataInputStream, type: Byte): ByteArray {
+        val header = checkNotNull(readHeader(inp)) { "Malformed pairing packet header" }
+        check(header.type == type) { "Unexpected pairing packet type ${header.type}" }
+        return ByteArray(header.payloadSize).also(inp::readFully)
     }
 
     private fun writePacket(out: DataOutputStream, type: Byte, payload: ByteArray) {
@@ -118,8 +117,6 @@ internal class AdbPairingClient(
         runCatching { socket?.close() }
         sslSocket = null
         socket = null
-        input = null
-        output = null
     }
 
     companion object {

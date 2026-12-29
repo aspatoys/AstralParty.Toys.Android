@@ -34,11 +34,26 @@ class OverviewStepTest {
     fun wirelessModeOffersPairingBeforeStartAndNeverSendsToExternalShizuku() {
         val unpaired = overviewStep(Status(), rootMode = false, enabledMods = 0, wirelessMode = true, wirelessPaired = false)
         assertEquals(Kind.START_WIRELESS, unpaired.kind)
-        assertEquals("配对无线调试", unpaired.action)
+        assertEquals("开始授权", unpaired.action)
 
         val paired = overviewStep(Status(), rootMode = false, enabledMods = 0, wirelessMode = true, wirelessPaired = true)
         assertEquals(Kind.START_WIRELESS, paired.kind)
-        assertEquals("启动内置服务", paired.action)
+        assertEquals("启动内置授权", paired.action)
+    }
+
+    @Test
+    fun wirelessFailureReplacesTheHintButKeepsTheWayForward() {
+        val step = overviewStep(Status(), rootMode = false, enabledMods = 0, wirelessMode = true, wirelessPaired = true, wirelessError = "内置授权断开了。")
+        assertEquals("内置授权断开了。", step.detail)
+        assertEquals(Kind.START_WIRELESS, step.kind)
+    }
+
+    @Test
+    fun externalShizukuStepsAreUntouchedByWirelessState() {
+        val step = overviewStep(Status(), rootMode = false, enabledMods = 0, wirelessMode = false, wirelessPaired = true, wirelessError = "不该出现")
+        assertEquals(Kind.START_SHIZUKU, step.kind)
+        assertEquals("打开 Shizuku", step.action)
+        assertFalse("不该出现" in step.detail)
     }
 
     @Test

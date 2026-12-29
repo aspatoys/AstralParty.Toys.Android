@@ -351,7 +351,7 @@ class LoaderInstaller(
                 note = when {
                     rootSelected -> "Root 不可用：${RootShell.lastError ?: "没有找到 su"}"
                     wirelessSelected -> com.hiynet.aspatoys.installer.wireless.WirelessShellManager.lastError
-                        ?: "内置无线调试服务没有运行：先配对或连接无线调试"
+                        ?: "内置授权没在运行：回概览页点一下启动"
                     else -> "Shizuku 没有运行：先启动 Shizuku 服务"
                 },
             )
@@ -361,7 +361,7 @@ class LoaderInstaller(
                 shizukuAlive = true,
                 note = when {
                     rootSelected -> "Root 不可用：${RootShell.lastError ?: "没有拿到 su 权限"}"
-                    wirelessSelected -> "内置无线调试服务未就绪"
+                    wirelessSelected -> "内置授权还没就绪"
                     else -> "还没授权 Shizuku"
                 },
             )

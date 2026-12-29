@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import com.hiynet.aspatoys.core.AspatoysProtocol
 import com.hiynet.aspatoys.data.settings.AppSettings
 import com.hiynet.aspatoys.installer.ShizukuShell
+import com.hiynet.aspatoys.installer.wireless.WirelessShellManager
 import com.hiynet.aspatoys.ui.IncomingProtocolLink
 import com.hiynet.aspatoys.ui.ToysApp
 import com.hiynet.aspatoys.ui.theme.AstralPartyToysTheme
@@ -52,6 +53,12 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 离开期间内置授权可能被系统清掉，也可能刚在通知栏里配对好。
+        if (ShizukuShell.isWirelessMode()) WirelessShellManager.refresh()
     }
 
     override fun onNewIntent(intent: Intent) {

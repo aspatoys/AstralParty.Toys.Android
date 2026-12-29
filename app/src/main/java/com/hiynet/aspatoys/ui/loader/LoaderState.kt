@@ -57,17 +57,17 @@ internal fun overviewStep(
     return when {
         status == null -> step(OverviewStep.Kind.CHECKING, "正在检查", "正在读取加载器状态。", "启动游戏")
         badge == LoaderBadge.UNAUTHORIZED && rootMode -> step(
-            OverviewStep.Kind.AUTHORIZE, "没拿到 Root", rootError ?: "在授权弹窗里允许，或者改用内置无线调试 / Shizuku。", "重新检测 Root",
+            OverviewStep.Kind.AUTHORIZE, "没拿到 Root", rootError ?: "在授权弹窗里允许，或者在下面改用内置授权、Shizuku。", "重新检测 Root",
         )
         badge == LoaderBadge.UNAUTHORIZED && wirelessMode -> step(
             OverviewStep.Kind.START_WIRELESS,
-            if (wirelessPaired) "内置服务\n没在运行" else "配对\n无线调试",
+            if (wirelessPaired) "内置授权\n没在运行" else "先授权\n再装模组",
             wirelessError ?: if (wirelessPaired) {
-                "一键连接系统无线调试即可启动，无需额外安装 Shizuku。"
+                "手机重启后要启动一次，点一下就好。"
             } else {
-                "通过本机无线调试配对一次，后续自动授权，无需安装 Shizuku。"
+                "跟着提示做一次就行，不用另外装应用。"
             },
-            if (wirelessPaired) "启动内置服务" else "配对无线调试",
+            if (wirelessPaired) "启动内置授权" else "开始授权",
         )
         badge == LoaderBadge.UNAUTHORIZED && !status.shizukuAlive -> step(
             OverviewStep.Kind.START_SHIZUKU, "Shizuku\n没在运行", "打开 Shizuku 启动服务，再回来授权。", "打开 Shizuku",

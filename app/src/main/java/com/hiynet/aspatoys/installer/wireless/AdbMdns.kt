@@ -6,13 +6,13 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import androidx.annotation.RequiresApi
 import java.io.IOException
-import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 internal data class AdbEndpoint(val host: String, val port: Int)
 
@@ -27,10 +27,6 @@ internal class AdbMdns(
     private val onEndpoint: (AdbEndpoint?) -> Unit,
 ) {
     private val nsdManager = context.applicationContext.getSystemService(NsdManager::class.java)
-    private val executor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "aspatoys-mdns-$serviceType").apply { isDaemon = true }
-    }
-
     @Volatile
     private var running = false
 
@@ -40,15 +36,24 @@ internal class AdbMdns(
     @Volatile
     private var activeServiceName: String? = null
 
+    @Volatile
+    private var startAttempts = 0
+
     private val infoCallbacks = ConcurrentHashMap<String, Any>()
 
     private val discoveryListener = object : NsdManager.DiscoveryListener {
         override fun onDiscoveryStarted(regType: String) {
             registered = true
+            // stop() may have run before the registration was confirmed; undo it now or it leaks.
+            if (!running) unregister()
         }
 
         override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
             registered = false
+            // Typically transient (daemon restarting, too many outstanding requests).
+            if (++startAttempts < MAX_START_ATTEMPTS) {
+                executor.schedule(::discover, RETRY_DELAY_MS * startAttempts, TimeUnit.MILLISECONDS)
+            }
         }
 
         override fun onDiscoveryStopped(serviceType: String) {
@@ -60,28 +65,33 @@ internal class AdbMdns(
         }
 
         override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-            if (!running) return
-            resolve(serviceInfo)
+            if (running) resolve(serviceInfo)
         }
 
         override fun onServiceLost(serviceInfo: NsdServiceInfo) {
-            if (serviceInfo.serviceName == activeServiceName) {
+            if (running && serviceInfo.serviceName == activeServiceName) {
                 activeServiceName = null
                 onEndpoint(null)
             }
         }
     }
 
+    /** One-shot: create a new instance to search again after [stop]. */
     fun start() {
         if (running) return
         running = true
-        if (!registered) {
-            runCatching {
-                nsdManager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, discoveryListener)
-            }.onFailure {
-                running = false
-            }
-        }
+        discover()
+    }
+
+    private fun discover() {
+        if (!running || registered) return
+        // Throws SecurityException without the Android 17 local network permission; manual port entry still works.
+        runCatching { nsdManager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, discoveryListener) }
+    }
+
+    private fun unregister() {
+        registered = false
+        runCatching { nsdManager.stopServiceDiscovery(discoveryListener) }
     }
 
     fun stop() {
@@ -96,13 +106,10 @@ internal class AdbMdns(
             }
             infoCallbacks.clear()
         }
-        if (registered) {
-            runCatching { nsdManager.stopServiceDiscovery(discoveryListener) }
-            registered = false
-        }
+        if (registered) unregister()
     }
 
-    private fun resolve(info: NsdServiceInfo) {
+    private fun resolve(info: NsdServiceInfo, attempt: Int = 1) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             if (infoCallbacks.containsKey(info.serviceName)) return
             val callback = object : NsdManager.ServiceInfoCallback {
@@ -116,7 +123,7 @@ internal class AdbMdns(
                 }
 
                 override fun onServiceLost() {
-                    if (info.serviceName == activeServiceName) {
+                    if (running && info.serviceName == activeServiceName) {
                         activeServiceName = null
                         onEndpoint(null)
                     }
@@ -138,13 +145,21 @@ internal class AdbMdns(
                 nsdManager.resolveService(
                     info,
                     object : NsdManager.ResolveListener {
-                        override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) = Unit
+                        // Before Android 14 only one resolve may run at a time across the whole app, so the
+                        // pairing and connect searches regularly collide (FAILURE_ALREADY_ACTIVE).
+                        override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                            if (running && attempt < MAX_RESOLVE_ATTEMPTS) {
+                                executor.schedule({ if (running) resolve(info, attempt + 1) }, RETRY_DELAY_MS, TimeUnit.MILLISECONDS)
+                            }
+                        }
 
                         override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
                             if (!running) return
                             @Suppress("DEPRECATION")
                             val host = serviceInfo.host ?: return
-                            handleResolved(serviceInfo.serviceName, listOf(host), serviceInfo.port)
+                            executor.execute {
+                                if (running) handleResolved(serviceInfo.serviceName, listOf(host), serviceInfo.port)
+                            }
                         }
                     },
                 )
@@ -161,10 +176,12 @@ internal class AdbMdns(
         } ?: return
 
         // Prefer 127.0.0.1 if adbd is bound on loopback/any, otherwise fall back to the resolved local IP.
+        val localHost = matched.hostAddress?.substringBefore('%')
         val connectHost = when {
             isPortListening("127.0.0.1", port) -> "127.0.0.1"
-            matched is Inet4Address && !matched.hostAddress.isNullOrBlank() -> matched.hostAddress!!
-            else -> matched.hostAddress?.substringBefore('%') ?: "127.0.0.1"
+            localHost != null && ':' !in localHost && isPortListening(localHost, port) -> localHost
+            // A cached record whose port nobody listens on any more: wireless debugging was switched off.
+            else -> return
         }
         activeServiceName = serviceName
         onEndpoint(AdbEndpoint(connectHost, port))
@@ -185,7 +202,7 @@ internal class AdbMdns(
         return out
     }
 
-    /** Returns true when binding 127.0.0.1:[port] fails (meaning adbd is actively listening on it). */
+    /** Returns true when binding [host]:[port] fails (meaning adbd is actively listening on it). */
     private fun isPortListening(host: String, port: Int): Boolean = try {
         ServerSocket().use {
             it.bind(InetSocketAddress(host, port), 1)
@@ -196,6 +213,15 @@ internal class AdbMdns(
     }
 
     companion object {
+        private const val MAX_START_ATTEMPTS = 4
+        private const val MAX_RESOLVE_ATTEMPTS = 8
+        private const val RETRY_DELAY_MS = 400L
+
+        // Shared and never shut down: NsdManager still posts "unregistered" callbacks after stop().
+        private val executor = ScheduledThreadPoolExecutor(1) { r ->
+            Thread(r, "aspatoys-mdns").apply { isDaemon = true }
+        }
+
         const val TLS_CONNECT = "_adb-tls-connect._tcp"
         const val TLS_PAIRING = "_adb-tls-pairing._tcp"
     }

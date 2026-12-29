@@ -455,6 +455,8 @@ object DiagnosticExporter {
         kv("wirelessDaemonPid", com.hiynet.aspatoys.installer.wireless.WirelessShellManager.currentDaemonInfo()?.pid ?: -1)
         kv("wirelessWriteSecureSettings", com.hiynet.aspatoys.installer.wireless.WirelessShellManager.hasWriteSecureSettings())
         kv("wirelessLastError", com.hiynet.aspatoys.installer.wireless.WirelessShellManager.lastError ?: "(none)")
+        kv("wirelessLastErrorDetail", com.hiynet.aspatoys.installer.wireless.WirelessShellManager.lastErrorDetail ?: "(none)")
+        kv("wirelessEnvironment", com.hiynet.aspatoys.installer.wireless.inspectWireless(app))
         kv("shizukuApp", describePackage(app, "moe.shizuku.privileged.api"))
         kv("shizukuApiVersion", runCatching { Shizuku.getVersion() }.getOrElse { "unavailable (${it.message})" })
         kv("shizukuUid", runCatching { Shizuku.getUid() }.getOrElse { "unavailable (${it.message})" })

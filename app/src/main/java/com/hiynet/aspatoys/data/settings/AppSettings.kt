@@ -194,6 +194,9 @@ class AppSettings(context: Context) {
             prefs.edit().putString(KeyPrivilegeMode, normalized).apply()
         }
 
+    /** 用户（或引导）已经定过提权方式。 */
+    val privilegeModeSaved: Boolean get() = prefs.contains(KeyPrivilegeMode)
+
     val selectedGamePackage: String?
         get() = prefs.getString(KeyGamePackage, null)?.takeIf(AndroidPaths::isValidPackageName)
 

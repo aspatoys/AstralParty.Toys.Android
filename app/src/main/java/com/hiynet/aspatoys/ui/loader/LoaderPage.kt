@@ -329,7 +329,7 @@ private fun TechnicalDetails(status: LoaderInstaller.Status?) {
             "提权",
             when {
                 rootSelected -> "Root"
-                wirelessSelected -> "内置无线调试"
+                wirelessSelected -> "内置授权"
                 else -> "Shizuku"
             } + if (status.shizukuGranted) "，已就绪" else "，不可用",
             bad = !status.shizukuGranted,
@@ -353,7 +353,7 @@ private fun TechnicalDetails(status: LoaderInstaller.Status?) {
             Text("Root 检测：$it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
         if (wirelessSelected) com.hiynet.aspatoys.installer.wireless.WirelessShellManager.lastError?.let {
-            Text("内置无线调试：$it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            Text("内置授权：$it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         }
     }
 }

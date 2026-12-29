@@ -81,7 +81,7 @@ object ShizukuShell {
     /** 当前实际使用的提权方式。 */
     fun modeName(): String = when {
         isRootMode() -> "Root"
-        isWirelessMode() -> "内置无线调试"
+        isWirelessMode() -> "内置授权"
         else -> "Shizuku"
     }
 
@@ -126,6 +126,20 @@ object ShizukuShell {
         return runCatching {
             Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
         }.getOrDefault(false)
+    }
+
+    /** 不看当前模式，外部 Shizuku 是不是已经在运行并授权给了本应用。没装 Shizuku 时立刻返回。 */
+    fun externalShizukuGranted(context: Context, timeoutMs: Long = 1500): Boolean {
+        val installed = runCatching { context.packageManager.getPackageInfo("moe.shizuku.privileged.api", 0) }.isSuccess
+        if (!installed) return false
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            if (runCatching { Shizuku.pingBinder() }.getOrDefault(false)) {
+                return runCatching { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)
+            }
+            if (System.currentTimeMillis() >= deadline) return false
+            Thread.sleep(100)
+        }
     }
 
     fun requestPermission() {
