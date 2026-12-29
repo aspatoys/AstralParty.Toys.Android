@@ -130,6 +130,111 @@ class RangeDownloaderTest {
         }
     }
 
+    @Test
+    fun reusesVerifiedLocalCacheWithoutNetworkRequests() {
+        val payload = ByteArray(64_000) { (it * 13 + 3).toByte() }
+        val expectedSha = sha256(payload)
+        val requests = AtomicInteger(0)
+        val server = ServerSocket(0)
+        val worker = thread(isDaemon = true) {
+            while (!server.isClosed) {
+                val socket = runCatching { server.accept() }.getOrNull() ?: break
+                requests.incrementAndGet()
+                socket.close()
+            }
+        }
+
+        try {
+            val target = File(temp.root, "cached.zip").apply { writeBytes(payload) }
+            val resumeDir = File(temp.root, "resume-cached").apply { mkdirs() }
+            val cacheKey = "sha-" + expectedSha.take(48)
+            val stalePart = File(resumeDir, "$cacheKey.part").apply { writeText("stale") }
+            val staleMeta = File(resumeDir, "$cacheKey.part.json").apply { writeText("{}") }
+            var reportedPercent: Int? = null
+
+            val result = RangeDownloader.download(
+                url = "http://127.0.0.1:${server.localPort}/cached.zip",
+                target = target,
+                headers = emptyMap(),
+                expectedSha256 = expectedSha,
+                maxPackageBytes = 10L * 1024 * 1024,
+                resumeCacheDir = resumeDir,
+                onProgress = { reportedPercent = it.percent },
+            )
+
+            assertTrue("Should reuse verified cached file", result.fromCache)
+            assertEquals(true, result.sha256Matches)
+            assertEquals(expectedSha, result.sha256)
+            assertEquals(payload.size.toLong(), result.sizeBytes)
+            assertEquals(100, reportedPercent)
+            assertEquals("Must not hit the network on verified cache hit", 0, requests.get())
+            assertTrue("Stale part file should be cleaned on cache hit", !stalePart.exists())
+            assertTrue("Stale meta file should be cleaned on cache hit", !staleMeta.exists())
+        } finally {
+            server.close()
+            worker.join(2000)
+        }
+    }
+
+    @Test
+    fun redownloadsWhenCachedHashMismatchesOrExpectedShaIsBlank() {
+        val fresh = ByteArray(16_000) { (it * 7 + 1).toByte() }
+        val freshSha = sha256(fresh)
+        val requests = AtomicInteger(0)
+        val server = ServerSocket(0)
+        val worker = thread(isDaemon = true) {
+            while (!server.isClosed) {
+                val socket = runCatching { server.accept() }.getOrNull() ?: break
+                requests.incrementAndGet()
+                thread(isDaemon = true) {
+                    socket.use { s ->
+                        val reader = BufferedReader(InputStreamReader(s.getInputStream()))
+                        while (true) {
+                            val line = reader.readLine() ?: break
+                            if (line.isEmpty()) break
+                        }
+                        val out = s.getOutputStream()
+                        val head = "HTTP/1.1 200 OK\r\nContent-Length: ${fresh.size}\r\nConnection: close\r\n\r\n"
+                        out.write(head.toByteArray())
+                        out.write(fresh)
+                        out.flush()
+                    }
+                }
+            }
+        }
+
+        try {
+            val target = File(temp.root, "mismatch.zip").apply { writeText("corrupted-old-bytes") }
+            val mismatchResult = RangeDownloader.download(
+                url = "http://127.0.0.1:${server.localPort}/mismatch.zip",
+                target = target,
+                headers = emptyMap(),
+                expectedSha256 = freshSha,
+                maxPackageBytes = 10L * 1024 * 1024,
+                resumeCacheDir = File(temp.root, "resume-mismatch"),
+            )
+            assertTrue("Mismatched cache must not be reused", !mismatchResult.fromCache)
+            assertEquals(true, mismatchResult.sha256Matches)
+            assertArrayEquals(fresh, target.readBytes())
+            assertEquals(1, requests.get())
+
+            val blankShaResult = RangeDownloader.download(
+                url = "http://127.0.0.1:${server.localPort}/mismatch.zip",
+                target = target,
+                headers = emptyMap(),
+                expectedSha256 = "",
+                maxPackageBytes = 10L * 1024 * 1024,
+                resumeCacheDir = File(temp.root, "resume-mismatch"),
+            )
+            assertTrue("Blank expected SHA-256 must not reuse cache", !blankShaResult.fromCache)
+            assertEquals(null, blankShaResult.sha256Matches)
+            assertEquals(2, requests.get())
+        } finally {
+            server.close()
+            worker.join(2000)
+        }
+    }
+
     private fun sha256(bytes: ByteArray): String =
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 }

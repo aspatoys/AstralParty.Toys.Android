@@ -95,6 +95,43 @@ object RangeDownloader {
         val partFile = File(cacheDir, "$cacheKey.part")
         val metaFile = File(cacheDir, "$cacheKey.part.json")
 
+        // 0. 本地目标文件已完整存在且 SHA-256 匹配时直接复用，避免安装失败重试重复下载。
+        if (normalizedExpected.isNotEmpty() && target.isFile) {
+            val cachedSize = target.length()
+            if (cachedSize in 1..maxPackageBytes) {
+                val cachedSha = try {
+                    sha256File(target, cancellation)
+                } catch (cancelled: HttpCancelledException) {
+                    throw cancelled
+                } catch (_: IOException) {
+                    ""
+                }
+                if (cachedSha.equals(normalizedExpected, ignoreCase = true)) {
+                    runCatching {
+                        metaFile.delete()
+                        partFile.delete()
+                    }
+                    onProgress(
+                        DownloadProgress(
+                            receivedBytes = cachedSize,
+                            totalBytes = cachedSize,
+                            speedBytesPerSec = 0L,
+                            activeThreads = 1,
+                            resumed = false,
+                        ),
+                    )
+                    return PackageDownloadResult(
+                        filePath = target.path,
+                        sha256 = cachedSha,
+                        sizeBytes = cachedSize,
+                        sha256Matches = true,
+                        expectedSha256 = normalizedExpected,
+                        fromCache = true,
+                    )
+                }
+            }
+        }
+
         // 1. 尝试断点续传
         val existing = tryLoadResume(partFile, metaFile, absolute, normalizedExpected, maxPackageBytes)
         if (existing != null) {

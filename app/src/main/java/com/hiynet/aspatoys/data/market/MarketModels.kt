@@ -106,6 +106,8 @@ data class PackageDownloadResult(
     /** 下载到的哈希是否与市场登记的一致；市场没登记哈希时为 null。 */
     val sha256Matches: Boolean?,
     val expectedSha256: String = "",
+    /** 命中本地已完整落盘且 SHA-256 匹配的缓存，未发起网络下载。 */
+    val fromCache: Boolean = false,
 )
 
 /** 市场请求失败时抛出，消息直接面向用户。 */
