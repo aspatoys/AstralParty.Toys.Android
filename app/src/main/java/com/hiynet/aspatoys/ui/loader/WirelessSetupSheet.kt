@@ -218,7 +218,7 @@ internal fun WirelessSetupSheet(
 
     var autoStarted by remember { mutableStateOf(false) }
     LaunchedEffect(step) {
-        if (step == WirelessStep.START && autoStart && !autoStarted && !manager.busy) {
+        if (step == WirelessStep.START && autoStart && manager.automaticStartAllowed && !autoStarted && !manager.busy) {
             autoStarted = true
             start()
         }
