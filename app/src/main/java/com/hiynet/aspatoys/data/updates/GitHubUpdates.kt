@@ -85,10 +85,13 @@ class GitHubUpdates(
                 url.startsWith("https://cnb.cool/$CNB_ORG/$repoName/-/releases/download/")
             require(ok) { "更新文件不属于官方仓库。" }
         }
-        fun hash(file: File): String = file.inputStream().use { input ->
+        fun hash(file: File, cancel: HttpCancellation? = null): String = file.inputStream().use { input ->
             val digest = MessageDigest.getInstance("SHA-256")
             val buffer = ByteArray(64 * 1024)
-            while (true) { val n = input.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) }
+            while (true) {
+                cancel?.throwIfCancelled()
+                val n = input.read(buffer); if (n < 0) break; digest.update(buffer, 0, n)
+            }
             digest.digest().joinToString("") { "%02x".format(it) }
         }
         fun parseManifest(raw: String, repo: String, loader: Boolean): UpdateRelease {
@@ -154,12 +157,32 @@ class GitHubUpdates(
             } catch (second: Exception) { second.addSuppressed(first); throw second }
         }
     }
-    fun download(release: UpdateRelease, destination: File, cancel: HttpCancellation, progress: (Long, Long) -> Unit) {
+    fun download(release: UpdateRelease, destination: File, cancel: HttpCancellation, progress: (Long, Long) -> Unit): Boolean {
         verifyAssetUrl(release.url, if (release.name.endsWith(".apk")) APP_REPO else LOADER_REPO)
         val max = if (release.name.endsWith(".apk")) 256L * 1024 * 1024 else 512L * 1024 * 1024
         require(release.size in 0..max) { "更新包超过大小限制。" }
+        cancel.throwIfCancelled()
         destination.parentFile?.mkdirs()
         val temp = File(destination.path + ".part")
+        if (destination.isFile) {
+            val cachedSize = destination.length()
+            val sizeMatches = cachedSize in 1..max && (release.size == 0L || cachedSize == release.size)
+            if (sizeMatches) {
+                val cachedHash = try {
+                    hash(destination, cancel)
+                } catch (cancelled: com.hiynet.aspatoys.core.HttpCancelledException) {
+                    throw cancelled
+                } catch (_: java.io.IOException) {
+                    ""
+                }
+                if (cachedHash.equals(release.sha256, true)) {
+                    temp.delete()
+                    val total = if (release.size > 0) release.size else cachedSize
+                    progress(total, total)
+                    return true
+                }
+            }
+        }
         try {
             openResource(mapped(release.url), headers, cancel).use { response ->
                 var count = 0L
@@ -175,8 +198,9 @@ class GitHubUpdates(
                 } }
                 require(count > 0 && (release.size == 0L || count == release.size)) { "更新包下载不完整。" }
             }
-            check(hash(temp).equals(release.sha256, true)) { "更新包 SHA-256 不符，已拒绝使用。" }
+            check(hash(temp, cancel).equals(release.sha256, true)) { "更新包 SHA-256 不符，已拒绝使用。" }
             java.nio.file.Files.move(temp.toPath(), destination.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            return false
         } finally { temp.delete() }
     }
 }

@@ -89,6 +89,55 @@ class ModInstallerTest {
     }
 
     @Test
+    fun `install prunes multiple stale files via single deleteFiles batch`() {
+        val trackingFs = object : LoaderFs by fs {
+            var deleteFilesCalls = 0
+            var singleDeletes = 0
+            var existsChecks = 0
+
+            override fun exists(path: String): Boolean {
+                existsChecks++
+                return fs.exists(path)
+            }
+
+            override fun delete(path: String) {
+                singleDeletes++
+                fs.delete(path)
+            }
+
+            override fun deleteFiles(paths: List<String>): Int {
+                deleteFilesCalls++
+                return fs.deleteFiles(paths)
+            }
+        }
+        val trackedInstaller = ModInstaller(trackingFs)
+        val first = zipOf(
+            "DemoMod/DemoMod.dll" to byteArrayOf(1),
+            "DemoMod/DemoMod.json" to """{"id":"DemoMod","version":"1.0.0"}""".toByteArray(),
+            "DemoMod/old1.txt" to byteArrayOf(1),
+            "DemoMod/old2.txt" to byteArrayOf(2),
+            "DemoMod/old3.txt" to byteArrayOf(3),
+            "DemoMod/sub/old4.txt" to byteArrayOf(4),
+        )
+        trackedInstaller.install(first, layout, {})
+
+        trackingFs.deleteFilesCalls = 0
+        trackingFs.singleDeletes = 0
+        trackingFs.existsChecks = 0
+        val second = zipOf(
+            "DemoMod/DemoMod.dll" to byteArrayOf(1),
+            "DemoMod/DemoMod.json" to """{"id":"DemoMod","version":"1.1.0"}""".toByteArray(),
+        )
+        val result = trackedInstaller.install(second, layout, {})
+
+        assertEquals(4, result.removed)
+        assertEquals(1, trackingFs.deleteFilesCalls)
+        assertEquals(0, trackingFs.singleDeletes)
+        assertFalse(File(layout.modsRoot, "DemoMod/old1.txt").exists())
+        assertFalse(File(layout.modsRoot, "DemoMod/sub/old4.txt").exists())
+    }
+
+    @Test
     fun `install keeps an upgrade of a disabled mod in disabled mods`() {
         val dir = File(layout.disabledModsRoot, "OffMod").apply { mkdirs() }
         File(dir, "OffMod.dll").writeBytes(byteArrayOf(1))

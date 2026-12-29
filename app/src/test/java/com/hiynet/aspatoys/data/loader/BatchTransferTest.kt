@@ -242,4 +242,51 @@ class BatchTransferTest {
         assertEquals(listOf("assets/b.png", "z.txt"), fs.listTreeFiles("./tree-src", skipDotEntries = true))
         assertEquals(listOf(".dotdir/a.txt", ".hidden", "assets/b.png", "z.txt"), fs.listTreeFiles("./tree-src", skipDotEntries = false))
     }
+
+    @Test
+    fun deleteFilesBatchesRemovalsAndHandlesSpecialNamesInRealShell() {
+        val root = temp.newFolder("del-src")
+        val keep = File(root, "keep.txt").apply { writeText("keep") }
+        val f1 = File(root, "a'b \$(touch PWNED).txt").apply { writeText("1") }
+        val f2 = File(root, "old dir/nested.dat").apply { parentFile?.mkdirs(); writeText("2") }
+        val missing = File(root, "does-not-exist.txt")
+
+        var execCalls = 0
+        val fs = ShizukuLoaderFs(exec = { script ->
+            execCalls++
+            val p = shell(script)
+            val out = p.inputStream.use { it.readBytes() }.toString(Charsets.UTF_8)
+            assertEquals(0, p.waitFor())
+            out
+        })
+
+        val removed = fs.deleteFiles(
+            listOf(
+                f1.path.replace('\\', '/'),
+                f1.path.replace('\\', '/'),
+                f2.parentFile!!.path.replace('\\', '/'),
+                missing.path.replace('\\', '/'),
+            ),
+        )
+
+        assertEquals(2, removed)
+        assertEquals(1, execCalls)
+        assertFalse(f1.exists())
+        assertFalse(f2.parentFile!!.exists())
+        assertFalse("shell metacharacters must not execute", File(temp.root, "PWNED").exists())
+        assertTrue(keep.exists())
+    }
+
+    @Test
+    fun deleteFilesChunksLargeListsBelowMaxScriptBytes() {
+        val many = (0 until 450).map { i -> "/sdcard/Android/data/com.feimo.astralparty/files/CesiumLoader/mods/Demo/f_$i.bin" }
+        val chunks = BatchDeleteScript.chunk(many)
+        assertEquals(3, chunks.size)
+        assertTrue(chunks.all { it.toByteArray(Charsets.UTF_8).size <= BatchDeleteScript.MaxScriptBytes })
+
+        val longPaths = (0 until 120).map { i -> "/tmp/" + "长目录名".repeat(15) + "/item_$i.png" }
+        val longChunks = BatchDeleteScript.chunk(longPaths, maxScriptBytes = 10_000)
+        assertTrue(longChunks.size > 1)
+        assertTrue(longChunks.all { it.toByteArray(Charsets.UTF_8).size <= 10_000 })
+    }
 }

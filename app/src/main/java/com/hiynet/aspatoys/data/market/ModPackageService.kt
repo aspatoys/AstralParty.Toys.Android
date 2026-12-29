@@ -93,6 +93,7 @@ class ModPackageService(
         )
 
         val issues = mutableListOf<CheckIssue>()
+        if (result.fromCache) onPhase("cache")
         onPhase("verify")
         if (result.sha256Matches == false) {
             issues += CheckIssue(

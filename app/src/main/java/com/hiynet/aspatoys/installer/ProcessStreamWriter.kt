@@ -1,5 +1,7 @@
 package com.hiynet.aspatoys.installer
 
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.InputStream
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.CountDownLatch
@@ -44,7 +46,7 @@ object ProcessStreamWriter {
 
         var failure: Throwable? = null
         try {
-            process.inputStream.use { onStream(it) }
+            BufferedInputStream(process.inputStream, 64 * 1024).use { onStream(it) }
         } catch (error: Throwable) {
             failure = error
             runCatching { process.destroy() }
@@ -106,7 +108,12 @@ object ProcessStreamWriter {
         val stderr = drain(process.errorStream, errors)
         val stdout = drain(process.inputStream, output)
         var failure: Throwable? = null
-        try { process.outputStream.use { source.copyTo(it, 32 * 1024) } }
+        try {
+            BufferedOutputStream(process.outputStream, 64 * 1024).use { out ->
+                source.copyTo(out, 64 * 1024)
+                out.flush()
+            }
+        }
         catch (error: Exception) { failure = error }
         // Let an early-exiting child report why it closed stdin before destroying it.
         // ShizukuRemoteProcess implements waitFor(), but its timed API has a different name.

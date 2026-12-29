@@ -59,7 +59,7 @@ object ShellDaemon {
                 runCatching { Process.killProcess(oldPid) }
             }
         }
-        runCatching { pidFile.writeText("$myPid\n", Charsets.UTF_8) }
+        writeAtomically(pidFile, "$myPid\n")
 
         val server = try {
             ServerSocket(0, 32, InetAddress.getLoopbackAddress())
@@ -70,14 +70,7 @@ object ShellDaemon {
 
         val boundPort = server.localPort
         // Publish bound port atomically so bootstrap shell reader never observes a partial write.
-        val tmpPortFile = File("${portFile.path}.tmp")
-        runCatching {
-            tmpPortFile.writeText("$boundPort\n", Charsets.UTF_8)
-            if (!tmpPortFile.renameTo(portFile)) {
-                portFile.writeText("$boundPort\n", Charsets.UTF_8)
-                tmpPortFile.delete()
-            }
-        }
+        writeAtomically(portFile, "$boundPort\n")
 
         val running = AtomicBoolean(true)
         val pool = Executors.newCachedThreadPool { r ->
@@ -121,9 +114,30 @@ object ShellDaemon {
             }
         } finally {
             runCatching { server.close() }
-            runCatching { pidFile.delete() }
-            runCatching { portFile.delete() }
+            cleanupRuntimeFiles(pidFile, portFile, myPid)
             pool.shutdownNow()
+        }
+    }
+
+    internal fun cleanupRuntimeFiles(pidFile: File, portFile: File, myPid: Int) {
+        runCatching {
+            val recordedPid = pidFile.takeIf { it.isFile }?.readText(Charsets.UTF_8)?.trim()?.toIntOrNull()
+            // Only remove shared files if this daemon is still the owner; a replacement may already have taken over.
+            if (recordedPid == myPid) {
+                pidFile.delete()
+                portFile.delete()
+            }
+        }
+    }
+
+    private fun writeAtomically(target: File, content: String) {
+        val tmpFile = File("${target.path}.tmp")
+        runCatching {
+            tmpFile.writeText(content, Charsets.UTF_8)
+            if (!tmpFile.renameTo(target)) {
+                target.writeText(content, Charsets.UTF_8)
+                tmpFile.delete()
+            }
         }
     }
 

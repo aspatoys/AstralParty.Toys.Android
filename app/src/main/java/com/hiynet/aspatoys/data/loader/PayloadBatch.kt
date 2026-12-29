@@ -84,6 +84,11 @@ internal class PayloadBatch(
         fs.delete(path)
     }
 
+    override fun deleteFiles(paths: List<String>): Int {
+        paths.forEach(::invalidate)
+        return fs.deleteFiles(paths)
+    }
+
     override fun makeDirectories(path: String) {
         invalidate(path)
         fs.makeDirectories(path)

@@ -30,6 +30,20 @@ interface LoaderFs {
 
     fun delete(path: String)
 
+    /**
+     * 批量删除若干路径；返回实际存在并被删除的数量。
+     * 默认实现逐路径调用 [exists] + [delete]；[ShizukuLoaderFs] 会合并成少量 shell 调用。
+     */
+    fun deleteFiles(paths: List<String>): Int {
+        var removed = 0
+        for (path in paths.distinct()) {
+            if (!exists(path)) continue
+            delete(path)
+            removed++
+        }
+        return removed
+    }
+
     fun makeDirectories(path: String)
 
     /** 文件字节数；读不到时返回 0（不猜）。 */
@@ -180,6 +194,17 @@ class ShizukuLoaderFs(
 
     override fun delete(path: String) {
         ShizukuShell.exec("rm -rf " + q(path))
+    }
+
+    override fun deleteFiles(paths: List<String>): Int {
+        if (paths.isEmpty()) return 0
+        val normalized = paths.map { normalize(it) }.distinct()
+        var removed = 0
+        for (script in BatchDeleteScript.chunk(normalized)) {
+            removed += exec(script).trim().toIntOrNull()
+                ?: throw IllegalStateException("批量删除回执异常")
+        }
+        return removed
     }
 
     override fun makeDirectories(path: String) {
@@ -426,5 +451,60 @@ class ShizukuLoaderFs(
             android.util.Log.w("CesiumLoaderFs", lastError!!)
             null
         }
+    }
+}
+
+/** 分批合并 `rm -rf`，避免升级清理大量旧文件时逐文件派生进程。 */
+internal object BatchDeleteScript {
+    const val MaxFilesPerBatch = 200
+    const val MaxScriptBytes = 90_000
+
+    fun chunk(
+        paths: List<String>,
+        maxFiles: Int = MaxFilesPerBatch,
+        maxScriptBytes: Int = MaxScriptBytes,
+    ): List<String> {
+        if (paths.isEmpty()) return emptyList()
+        val scripts = mutableListOf<String>()
+        val current = mutableListOf<String>()
+
+        fun flush() {
+            if (current.isEmpty()) return
+            val script = build(current)
+            require(script.toByteArray(Charsets.UTF_8).size <= maxScriptBytes) { "单批删除清单过大" }
+            scripts += script
+            current.clear()
+        }
+
+        for (path in paths.distinct()) {
+            if (current.size >= maxFiles) flush()
+            current += path
+            val estimatedBytes = 256 + current.sumOf { it.toByteArray(Charsets.UTF_8).size * 2 + 8 }
+            if (current.size > 1 && estimatedBytes >= maxScriptBytes * 3 / 4) {
+                if (build(current).toByteArray(Charsets.UTF_8).size > maxScriptBytes) {
+                    current.removeAt(current.lastIndex)
+                    flush()
+                    current += path
+                }
+            }
+        }
+        flush()
+        return scripts
+    }
+
+    fun build(paths: List<String>): String {
+        require(paths.isNotEmpty()) { "删除列表为空" }
+        val args = paths.joinToString(" ") { ShizukuShell.quote(it) }
+        return """
+            n=0
+            set -- $args
+            for p do
+                if [ -e "${'$'}p" ] || [ -L "${'$'}p" ]; then
+                    rm -rf -- "${'$'}p" || exit 1
+                    n=${'$'}((n+1))
+                fi
+            done
+            printf '%s\n' "${'$'}n"
+        """.trimIndent()
     }
 }

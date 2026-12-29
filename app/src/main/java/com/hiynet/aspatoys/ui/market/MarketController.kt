@@ -606,6 +606,9 @@ class MarketController(
                         out.delete()
                         throw MarketException("下载到的文件与市场登记的 SHA-256 不一致，已拒绝安装。")
                     }
+                    if (dl.fromCache) {
+                        operation.status("已命中本地缓存（SHA-256 校验通过），跳过下载")
+                    }
                     out
                 }
 
@@ -1145,6 +1148,11 @@ class MarketController(
     }
 
     private fun onPhase(phase: String) {
+        if (phase == "cache") {
+            activeOperation?.status("已命中本地缓存（SHA-256 校验通过），跳过下载")
+            mainHandler.post { download = download?.copy(phase = DownloadState.Phase.VERIFY) }
+            return
+        }
         val mapped = when (phase) {
             "verify" -> DownloadState.Phase.VERIFY
             "inspect" -> DownloadState.Phase.INSPECT

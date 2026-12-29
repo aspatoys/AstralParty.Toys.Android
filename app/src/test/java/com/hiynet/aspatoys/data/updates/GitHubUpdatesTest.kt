@@ -192,9 +192,37 @@ class GitHubUpdatesTest {
         val body = "loader-bytes".toByteArray()
         val release = UpdateRelease("3.8.7", "p", "n", "cesium-loader.zip", loaderUrl, sha256(body), body.size.toLong())
         val destination = File(dir, "loader.zip")
-        updates(Server { body }).download(release, destination, HttpCancellation()) { _, _ -> }
+        val reused = updates(Server { body }).download(release, destination, HttpCancellation()) { _, _ -> }
+        assertFalse(reused)
         assertTrue(destination.readBytes().contentEquals(body))
         assertFalse(File(dir, "loader.zip.part").exists())
+    }
+
+    @Test fun `download reuses verified local cache without requesting network`() = withTemp { dir ->
+        val body = "cached-loader-bytes".toByteArray()
+        val release = UpdateRelease("3.8.7", "p", "n", "cesium-loader.zip", loaderUrl, sha256(body), body.size.toLong())
+        val destination = File(dir, "loader.zip").apply { writeBytes(body) }
+        val stalePart = File(dir, "loader.zip.part").apply { writeText("stale") }
+        val server = Server { error("must not request network on cache hit") }
+        var reported = 0L to 0L
+        val reused = updates(server).download(release, destination, HttpCancellation()) { count, total ->
+            reported = count to total
+        }
+        assertTrue(reused)
+        assertEquals(0, server.requested.size)
+        assertEquals(body.size.toLong() to body.size.toLong(), reported)
+        assertFalse(stalePart.exists())
+    }
+
+    @Test fun `download replaces stale local cache when hash or size mismatches`() = withTemp { dir ->
+        val fresh = "fresh-loader-bytes".toByteArray()
+        val release = UpdateRelease("3.8.7", "p", "n", "cesium-loader.zip", loaderUrl, sha256(fresh), fresh.size.toLong())
+        val destination = File(dir, "loader.zip").apply { writeText("old-corrupt") }
+        val server = Server { fresh }
+        val reused = updates(server).download(release, destination, HttpCancellation()) { _, _ -> }
+        assertFalse(reused)
+        assertEquals(1, server.requested.size)
+        assertTrue(destination.readBytes().contentEquals(fresh))
     }
 
     @Test fun `hash or length failure never publishes a partial file`() = withTemp { dir ->

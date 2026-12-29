@@ -131,9 +131,13 @@ class Updates private constructor(context: Context) {
         sources.cancel() // 不和真正的下载抢带宽
         withContext(Dispatchers.IO) {
             listener?.step("正在下载 ${release.version}…")
-            github.download(release, apkFile, cancel) { count, total ->
+            val reused = github.download(release, apkFile, cancel) { count, total ->
                 appStatus = "下载软件更新 ${if (total > 0) "${count * 100 / total}%" else "${count / 1024} KB"}"
                 listener?.download(count, total)
+            }
+            if (reused) {
+                appStatus = "已命中本地缓存，正在校验签名…"
+                listener?.step("已命中本地缓存（SHA-256 校验通过），跳过下载")
             }
             listener?.step("正在校验 SHA-256 和签名…")
             validateApk(apkFile, release)
@@ -267,10 +271,11 @@ class Updates private constructor(context: Context) {
                     check(fs.isAvailable()) { "请先在「概览」页连接 Shizuku / Root。" }
                     val started = System.nanoTime()
                     step("正在下载加载器 ${release.version}…")
-                    github.download(release, zipFile, cancel) { count, total ->
+                    val reused = github.download(release, zipFile, cancel) { count, total ->
                         loaderStatus = "下载加载器 ${if (total > 0) "${count * 100 / total}%" else "${count / 1024} KB"}"
                         listener?.download(count, total)
                     }
+                    if (reused) step("已命中本地缓存（SHA-256 校验通过），跳过下载")
                     val downloaded = System.nanoTime()
                     step("正在校验并解压发布包…")
                     val pkg = ManagedLoaderUpdate(fs).prepare(zipFile, release.version, stage) { step(it) }
