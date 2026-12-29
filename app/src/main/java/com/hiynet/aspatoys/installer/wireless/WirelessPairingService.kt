@@ -106,6 +106,8 @@ class WirelessPairingService : Service() {
                 WirelessShellManager.updateDiscoveredEndpoints(pairingEndpoint, connectEndpoint)
                 if (endpoint != null && WirelessShellManager.isPaired() && !WirelessShellManager.isAlive()) {
                     tryConnectOnDiscovery(endpoint)
+                } else if (pairingEndpoint == null) {
+                    updateNotification(buildSearchingNotification())
                 }
             }.apply { start() }
         }
@@ -192,14 +194,19 @@ class WirelessPairingService : Service() {
             Intent(this, WirelessPairingService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val subtitle = if (WirelessShellManager.isPaired()) {
-            "请开启「无线调试」开关，系统会自动连接；重新配对请点「使用配对码配对设备」。"
-        } else {
-            "请在「无线调试」中点击「使用配对码配对设备」，找到配对服务后可直接在通知栏输入。"
+        val detectedConnect = connectEndpoint
+        val (title, subtitle) = when {
+            WirelessShellManager.isPaired() ->
+                "正在等待无线调试…" to "请开启「无线调试」开关，系统会自动连接；重新配对请点「使用配对码配对设备」。"
+            detectedConnect != null ->
+                "已检测到无线调试（端口 ${detectedConnect.port}）" to
+                    "请点进「无线调试」→「使用配对码配对设备」，出现 6 位配对码后直接在通知栏输入。"
+            else ->
+                "正在等待无线调试…" to "请先开启「无线调试」，再点进「使用配对码配对设备」即可在通知栏输入配对码。"
         }
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_settings_storage)
-            .setContentTitle("正在等待无线调试…")
+            .setContentTitle(title)
             .setContentText(subtitle)
             .setStyle(Notification.BigTextStyle().bigText(subtitle))
             .setOngoing(true)

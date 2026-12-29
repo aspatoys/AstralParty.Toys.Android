@@ -111,6 +111,7 @@ internal object ShellDaemonProtocol {
         uid: Int,
         pid: Int,
         shellCommandFactory: (String) -> List<String> = { script -> listOf("sh", "-c", script) },
+        onAuthorizedExec: () -> Unit = {},
         onShutdown: () -> Unit = {},
     ) {
         val inp = DataInputStream(rawIn)
@@ -150,7 +151,10 @@ internal object ShellDaemonProtocol {
                 onShutdown()
             }
 
-            CMD_EXEC -> handleExec(inp, out, shellCommandFactory)
+            CMD_EXEC -> {
+                onAuthorizedExec()
+                handleExec(inp, out, shellCommandFactory)
+            }
             else -> writeError(out, "unknown command: $command")
         }
     }

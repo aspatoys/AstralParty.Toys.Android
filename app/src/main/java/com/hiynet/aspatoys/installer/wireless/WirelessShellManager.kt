@@ -5,8 +5,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
-import android.net.LocalSocket
-import android.net.LocalSocketAddress
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Handler
@@ -19,6 +17,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.security.SecureRandom
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -26,8 +27,9 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Coordinates APT's built-in wireless-debugging shell daemon:
- * - Persists RSA keypair, pairing state, and private 256-bit daemon auth token.
- * - Connects to `@aspatoys_shell_<uid>` for zero-prompt, Wi-Fi-independent shell execution.
+ * - Persists RSA keypair, pairing state, ephemeral loopback port, and private 256-bit auth token.
+ * - Connects to `127.0.0.1:<daemonPort>` for zero-prompt, Wi-Fi-independent, SELinux-Enforcing-safe
+ *   shell execution.
  * - Optionally leverages `WRITE_SECURE_SETTINGS` (self-granted once on first ADB connect) to
  *   auto-enable Wireless Debugging after a reboot when Wi-Fi is connected.
  */
@@ -36,6 +38,7 @@ object WirelessShellManager {
     private const val PREFS_NAME = "aspatoys_wireless"
     private const val KEY_PAIRED = "paired"
     private const val KEY_AUTH_TOKEN = "daemon_token"
+    private const val KEY_DAEMON_PORT = "daemon_port"
     private const val KEY_AUTO_ENABLE = "auto_enable_wifi_adb"
 
     @Volatile
@@ -121,9 +124,10 @@ object WirelessShellManager {
 
     fun currentDaemonInfo(): DaemonInfo? = cachedInfo
 
-    internal fun socketName(): String {
-        val uid = appContext?.applicationInfo?.uid ?: android.os.Process.myUid()
-        return "aspatoys_shell_$uid"
+    private fun savedDaemonPort(): Int = prefs?.getInt(KEY_DAEMON_PORT, -1) ?: -1
+
+    private fun saveDaemonPort(port: Int) {
+        prefs?.edit()?.putInt(KEY_DAEMON_PORT, port)?.apply()
     }
 
     internal fun updateDiscoveredEndpoints(pairing: AdbEndpoint?, connect: AdbEndpoint?) {
@@ -166,14 +170,17 @@ object WirelessShellManager {
     /** Starts a remote `sh -c <script>` process through the running private daemon. */
     fun startProcess(script: String): Process {
         check(isSupported()) { "内置无线调试需要 Android 11 或更高版本" }
+        val port = savedDaemonPort()
+        check(port in 1..65535) { "内置提权服务尚未启动，请先连接无线调试" }
         val token = getOrCreateTokenBytes()
-        val socket = LocalSocket()
+        val socket = Socket()
         return try {
-            socket.connect(LocalSocketAddress(socketName(), LocalSocketAddress.Namespace.ABSTRACT))
+            socket.tcpNoDelay = true
+            socket.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 1500)
             BuiltinRemoteProcess(
                 connection = socket,
-                rawIn = socket.inputStream,
-                rawOut = socket.outputStream,
+                rawIn = socket.getInputStream(),
+                rawOut = socket.getOutputStream(),
                 token = token,
                 script = script,
             )
@@ -204,26 +211,22 @@ object WirelessShellManager {
                 prefs?.edit()?.putBoolean(KEY_PAIRED, true)?.apply()
                 setBusy(true, "配对成功，正在启动内置服务…", clearError = false)
 
-                // After pairing, adbd keeps wireless debugging on; discover connect port and start daemon.
                 val connectTarget = resolveConnectEndpoint(timeoutMs = 6000)
                 val info = if (connectTarget != null) {
                     runCatching { bootstrapDaemonOverAdb(connectTarget.host, connectTarget.port, key) }.getOrNull()
                 } else null
 
                 if (info != null) {
-                    lastError = null
-                    statusText = "内置服务已就绪（uid ${info.uid}）"
+                    setFinishedSuccess("内置服务已就绪（uid ${info.uid}）")
                 } else {
-                    statusText = "配对成功，点击「连接内置服务」即可启动"
+                    setFinishedSuccess("配对成功，点击「一键启动内置服务」即可连接")
                 }
                 notifyStateChanged()
                 Result.success(info)
             } catch (error: Throwable) {
                 val msg = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
-                setError("配对失败：$msg")
+                setFinishedError("配对失败：$msg")
                 Result.failure(error)
-            } finally {
-                setBusy(false, statusText, clearError = false)
             }
         }
     }
@@ -237,16 +240,13 @@ object WirelessShellManager {
                 require(port in 1..65535) { "连接端口无效：$port" }
                 val key = createAdbKey()
                 val info = bootstrapDaemonOverAdb(host, port, key)
-                lastError = null
-                statusText = "内置服务已就绪（uid ${info.uid}）"
+                setFinishedSuccess("内置服务已就绪（uid ${info.uid}）")
                 notifyStateChanged()
                 Result.success(info)
             } catch (error: Throwable) {
                 val msg = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
-                setError("启动失败：$msg")
+                setFinishedError("启动失败：$msg")
                 Result.failure(error)
-            } finally {
-                setBusy(false, statusText, clearError = false)
             }
         }
     }
@@ -263,10 +263,13 @@ object WirelessShellManager {
         return synchronized(operationLock) {
             setBusy(true, "正在检测内置服务…", clearError = true)
             var enabledByUs = false
-            val ctx = appContext ?: return Result.failure(IllegalStateException("应用未初始化"))
+            val ctx = appContext ?: run {
+                setFinishedError("应用未初始化")
+                return Result.failure(IllegalStateException("应用未初始化"))
+            }
             try {
                 pingDaemon(timeoutMs = 800)?.let { existing ->
-                    statusText = "内置服务已就绪（uid ${existing.uid}）"
+                    setFinishedSuccess("内置服务已就绪（uid ${existing.uid}）")
                     notifyStateChanged()
                     return Result.success(existing)
                 }
@@ -302,19 +305,17 @@ object WirelessShellManager {
                 setBusy(true, "正在启动内置服务…", clearError = false)
                 val info = bootstrapDaemonOverAdb(target.host, target.port, createAdbKey())
                 prefs?.edit()?.putBoolean(KEY_PAIRED, true)?.apply()
-                lastError = null
-                statusText = "内置服务已就绪（uid ${info.uid}）"
+                setFinishedSuccess("内置服务已就绪（uid ${info.uid}）")
                 notifyStateChanged()
                 Result.success(info)
             } catch (error: Throwable) {
                 val msg = error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
-                setError(msg)
+                setFinishedError(msg)
                 Result.failure(error)
             } finally {
                 if (enabledByUs) {
                     runCatching { Settings.Global.putInt(ctx.contentResolver, "adb_wifi_enabled", 0) }
                 }
-                setBusy(false, statusText, clearError = false)
             }
         }
     }
@@ -322,20 +323,24 @@ object WirelessShellManager {
     fun stopDaemon() {
         Thread {
             synchronized(operationLock) {
-                runCatching {
-                    val token = getOrCreateTokenBytes()
-                    LocalSocket().use { socket ->
-                        socket.soTimeout = 1000
-                        socket.connect(LocalSocketAddress(socketName(), LocalSocketAddress.Namespace.ABSTRACT))
-                        val out = DataOutputStream(socket.outputStream)
-                        ShellDaemonProtocol.writeRequestHeader(out, token, ShellDaemonProtocol.CMD_SHUTDOWN)
-                        runCatching { DataInputStream(socket.inputStream).readByte() }
+                val port = savedDaemonPort()
+                if (port in 1..65535) {
+                    runCatching {
+                        val token = getOrCreateTokenBytes()
+                        Socket().use { socket ->
+                            socket.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 1000)
+                            socket.soTimeout = 1000
+                            val out = DataOutputStream(socket.getOutputStream())
+                            ShellDaemonProtocol.writeRequestHeader(out, token, ShellDaemonProtocol.CMD_SHUTDOWN)
+                            runCatching { DataInputStream(socket.getInputStream()).readByte() }
+                        }
                     }
                 }
+                saveDaemonPort(-1)
                 cachedAlive = false
                 cachedInfo = null
                 lastPingAtMs = System.currentTimeMillis()
-                statusText = "内置服务已停止"
+                setFinishedSuccess("内置服务已停止")
                 notifyStateChanged()
             }
         }.apply { isDaemon = true; start() }
@@ -346,8 +351,7 @@ object WirelessShellManager {
         val p = prefs ?: return
         PreferenceAdbKeyStore(p).clear()
         p.edit().putBoolean(KEY_PAIRED, false).apply()
-        lastError = null
-        statusText = "已重置配对密钥，请重新配对"
+        setFinishedSuccess("已重置配对密钥，请重新配对")
         notifyStateChanged()
     }
 
@@ -355,9 +359,9 @@ object WirelessShellManager {
         val ctx = checkNotNull(appContext) { "应用未初始化" }
         val pkg = ctx.packageName
         val uid = ctx.applicationInfo.uid
-        val sockName = socketName()
         val tokenHex = getOrCreateTokenHex()
         val pidFile = "/data/local/tmp/.aspatoys_shell_$uid.pid"
+        val portFile = "/data/local/tmp/.aspatoys_port_$uid"
         val daemonClass = ShellDaemon::class.java.name
 
         val script = buildString {
@@ -365,19 +369,21 @@ object WirelessShellManager {
             append("if [ -z \"\$APK\" ]; then APK=\$(pm path ").append(pkg).append(" | head -n 1 | sed 's/^package://'); fi; ")
             append("if [ -z \"\$APK\" ]; then echo 'ERR:apk_not_found'; exit 1; fi; ")
             append("umask 077; ")
+            append("rm -f '").append(portFile).append("' '").append(portFile).append(".tmp'; ")
             append("TOK=\"/data/local/tmp/.aspatoys_tok_\$\$\"; ")
             append("printf '%s\\n' '").append(tokenHex).append("' > \"\$TOK\"; ")
             append("if command -v setsid >/dev/null 2>&1; then ")
             append("setsid env CLASSPATH=\"\$APK\" app_process / ").append(daemonClass)
-            append(' ').append(uid).append(' ').append(sockName).append(" \"\$TOK\" '").append(pidFile)
+            append(' ').append(uid).append(" '").append(portFile).append("' \"\$TOK\" '").append(pidFile)
             append("' </dev/null >/dev/null 2>&1 & ")
             append("else ")
             append("nohup env CLASSPATH=\"\$APK\" app_process / ").append(daemonClass)
-            append(' ').append(uid).append(' ').append(sockName).append(" \"\$TOK\" '").append(pidFile)
+            append(' ').append(uid).append(" '").append(portFile).append("' \"\$TOK\" '").append(pidFile)
             append("' </dev/null >/dev/null 2>&1 & ")
             append("fi; ")
             append("pm grant ").append(pkg).append(" android.permission.WRITE_SECURE_SETTINGS >/dev/null 2>&1 || true; ")
-            append("echo 'LAUNCHED'")
+            append("i=0; while [ \$i -lt 50 ]; do [ -s '").append(portFile).append("' ] && break; sleep 0.1; i=\$((i+1)); done; ")
+            append("if [ -s '").append(portFile).append("' ]; then printf 'PORT:%s\\n' \"\$(cat '").append(portFile).append("')\"; else echo 'ERR:port_timeout'; fi")
         }
 
         val output = AdbClient(host, port, key).use { adb ->
@@ -387,17 +393,23 @@ object WirelessShellManager {
         if ("ERR:apk_not_found" in output) {
             throw IllegalStateException("系统未能解析本应用安装包路径")
         }
+        val boundPort = Regex("PORT:(\\d+)").find(output)?.groupValues?.get(1)?.toIntOrNull()
+            ?: throw IllegalStateException("内置服务未返回监听端口，请重试")
+        if (boundPort !in 1..65535) {
+            throw IllegalStateException("内置服务监听端口无效：$boundPort")
+        }
+        saveDaemonPort(boundPort)
 
         val deadline = System.currentTimeMillis() + 5000L
         while (System.currentTimeMillis() < deadline) {
-            pingDaemon(timeoutMs = 500)?.let { return it }
+            pingDaemon(timeoutMs = 600, explicitPort = boundPort)?.let { return it }
             try {
                 Thread.sleep(100)
             } catch (_: InterruptedException) {
                 break
             }
         }
-        throw IllegalStateException("已下发启动指令，但内置服务未能响应，请重试")
+        throw IllegalStateException("内置服务已监听端口 $boundPort，但心跳校验超时，请重试")
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
@@ -424,14 +436,21 @@ object WirelessShellManager {
         }
     }
 
-    private fun pingDaemon(timeoutMs: Int): DaemonInfo? {
+    private fun pingDaemon(timeoutMs: Int, explicitPort: Int = savedDaemonPort()): DaemonInfo? {
+        if (explicitPort !in 1..65535) {
+            cachedAlive = false
+            cachedInfo = null
+            lastPingAtMs = System.currentTimeMillis()
+            return null
+        }
         val token = runCatching { getOrCreateTokenBytes() }.getOrNull() ?: return null
         val info = runCatching {
-            LocalSocket().use { socket ->
+            Socket().use { socket ->
+                socket.tcpNoDelay = true
+                socket.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), explicitPort), timeoutMs)
                 socket.soTimeout = timeoutMs
-                socket.connect(LocalSocketAddress(socketName(), LocalSocketAddress.Namespace.ABSTRACT))
-                val out = DataOutputStream(socket.outputStream)
-                val inp = DataInputStream(socket.inputStream)
+                val out = DataOutputStream(socket.getOutputStream())
+                val inp = DataInputStream(socket.getInputStream())
                 ShellDaemonProtocol.writeRequestHeader(out, token, ShellDaemonProtocol.CMD_PING)
                 val resp = ShellDaemonProtocol.readPingResponse(inp)
                 if (resp.protocolVersion != ShellDaemonProtocol.PROTOCOL_VERSION) null else resp
@@ -482,8 +501,18 @@ object WirelessShellManager {
         }
     }
 
-    private fun setError(message: String) {
+    private fun setFinishedSuccess(text: String) {
         mainHandler.post {
+            busy = false
+            lastError = null
+            statusText = text
+            stateVersion++
+        }
+    }
+
+    private fun setFinishedError(message: String) {
+        mainHandler.post {
+            busy = false
             lastError = message
             statusText = message
             stateVersion++

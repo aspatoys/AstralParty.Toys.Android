@@ -1,22 +1,26 @@
 package com.hiynet.aspatoys.installer.wireless
 
-import android.net.LocalServerSocket
-import android.net.LocalSocket
 import android.os.Process
 import androidx.annotation.Keep
 import java.io.File
 import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Private persistent shell daemon launched via `app_process` under `shell` (uid 2000).
  *
- * Security model:
- * - Binds ONLY an abstract Unix domain socket (never TCP).
- * - Rejects any peer whose Linux `SO_PEERCRED` UID != APT's app UID.
- * - Requires a 256-bit random session token passed through a `0600` temp file (deleted immediately on boot).
- * - Zero hidden APIs: uses only standard `android.net.LocalServerSocket` + `java.lang.ProcessBuilder`.
+ * Transport & security model:
+ * - Binds ONLY to `127.0.0.1` on an ephemeral port (never `0.0.0.0`, zero LAN exposure).
+ * - Uses loopback TCP instead of a `shell`-owned Unix domain socket because SELinux Enforcing on
+ *   Android 10+ denies `untrusted_app` -> `shell:unix_stream_socket connectto`, whereas loopback
+ *   TCP between `untrusted_app` (with `INTERNET`) and `shell` is allowed on all Android versions.
+ * - Requires a 256-bit cryptographically random session token (passed via a `0600` temp file that
+ *   is unlinked immediately on boot) verified in constant time before any command is accepted.
+ * - Zero hidden APIs: uses only standard `java.net.ServerSocket` + `java.lang.ProcessBuilder`.
  */
 @Keep
 object ShellDaemon {
@@ -25,11 +29,10 @@ object ShellDaemon {
     @JvmStatic
     fun main(args: Array<String>) {
         if (args.size < 4) {
-            System.err.println("usage: ShellDaemon <allowedUid> <socketName> <tokenFile> <pidFile>")
+            System.err.println("usage: ShellDaemon <allowedUid> <portFile> <tokenFile> <pidFile>")
             kotlin.system.exitProcess(2)
         }
-        val allowedUid = args[0].toIntOrNull() ?: kotlin.system.exitProcess(2)
-        val socketName = args[1]
+        val portFile = File(args[1])
         val tokenFile = File(args[2])
         val pidFile = File(args[3])
 
@@ -44,7 +47,11 @@ object ShellDaemon {
             kotlin.system.exitProcess(3)
         }
 
-        // Terminate any stale previous daemon instance cleanly before binding the socket.
+        // Eagerly resolve protocol class while base.apk is guaranteed mounted.
+        @Suppress("UNUSED_VARIABLE")
+        val protocolMagic = ShellDaemonProtocol.MAGIC
+
+        // Terminate any stale previous daemon instance cleanly before publishing the new port.
         val myPid = Process.myPid()
         if (pidFile.isFile) {
             val oldPid = runCatching { pidFile.readText().trim().toIntOrNull() }.getOrNull()
@@ -54,9 +61,22 @@ object ShellDaemon {
         }
         runCatching { pidFile.writeText("$myPid\n", Charsets.UTF_8) }
 
-        val server = bindWithRetry(socketName) ?: run {
-            System.err.println("failed to bind local socket: $socketName")
+        val server = try {
+            ServerSocket(0, 32, InetAddress.getLoopbackAddress())
+        } catch (error: IOException) {
+            System.err.println("failed to bind loopback socket: ${error.message}")
             kotlin.system.exitProcess(4)
+        }
+
+        val boundPort = server.localPort
+        // Publish bound port atomically so bootstrap shell reader never observes a partial write.
+        val tmpPortFile = File("${portFile.path}.tmp")
+        runCatching {
+            tmpPortFile.writeText("$boundPort\n", Charsets.UTF_8)
+            if (!tmpPortFile.renameTo(portFile)) {
+                portFile.writeText("$boundPort\n", Charsets.UTF_8)
+                tmpPortFile.delete()
+            }
         }
 
         val running = AtomicBoolean(true)
@@ -67,7 +87,7 @@ object ShellDaemon {
         val uid = Process.myUid()
         try {
             while (running.get()) {
-                val client: LocalSocket = try {
+                val client: Socket = try {
                     server.accept()
                 } catch (_: IOException) {
                     if (!running.get()) break
@@ -75,17 +95,18 @@ object ShellDaemon {
                 }
                 pool.execute {
                     try {
-                        val peerUid = runCatching { client.peerCredentials.uid }.getOrDefault(-1)
-                        if (peerUid != allowedUid) {
-                            runCatching { client.close() }
-                            return@execute
-                        }
+                        client.tcpNoDelay = true
+                        // Short timeout during auth header read; cleared once streaming begins.
+                        client.soTimeout = 3000
+                        val rawIn = client.getInputStream()
+                        val rawOut = client.getOutputStream()
                         ShellDaemonProtocol.serveConnection(
-                            rawIn = client.inputStream,
-                            rawOut = client.outputStream,
+                            rawIn = rawIn,
+                            rawOut = rawOut,
                             expectedToken = token,
                             uid = uid,
                             pid = myPid,
+                            onAuthorizedExec = { runCatching { client.soTimeout = 0 } },
                             onShutdown = {
                                 running.set(false)
                                 runCatching { server.close() }
@@ -101,23 +122,9 @@ object ShellDaemon {
         } finally {
             runCatching { server.close() }
             runCatching { pidFile.delete() }
+            runCatching { portFile.delete() }
             pool.shutdownNow()
         }
-    }
-
-    private fun bindWithRetry(socketName: String): LocalServerSocket? {
-        repeat(25) {
-            try {
-                return LocalServerSocket(socketName)
-            } catch (_: IOException) {
-                try {
-                    Thread.sleep(100)
-                } catch (_: InterruptedException) {
-                    return null
-                }
-            }
-        }
-        return null
     }
 
     private fun decodeHex(hex: String): ByteArray {
