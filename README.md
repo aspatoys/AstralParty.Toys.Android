@@ -18,17 +18,19 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-4285F4?style=flat-square)
 
-[下载最新版](https://github.com/aspatoys/AstralParty.Toys.Android/releases/latest) · [发布说明](docs/release-notes/) · [安全策略](SECURITY.md) · [Windows 版本](https://github.com/higashitaniyume/AstralParty.Toys) · [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader)
+[下载最新版](https://github.com/aspatoys/AstralParty.Toys.Android/releases/latest) · [国内高速下载（CNB）](https://cnb.cool/aspatoys/AstralParty.Toys.Android/-/releases) · [发布说明](docs/release-notes/) · [安全策略](SECURITY.md) · [Windows 版本](https://github.com/higashitaniyume/AstralParty.Toys) · [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader)
 
 </div>
 
 ---
 
+> **国内高速下载**：[CNB 官方镜像](https://cnb.cool/aspatoys/AstralParty.Toys.Android/-/releases)
+
 适配 Android 的 MOD 管理工具，与 [Windows 版本](https://github.com/higashitaniyume/AstralParty.Toys) 配套使用。在手机上浏览与安装社区 MOD、编辑配置、管理卡牌方案，并与 Windows 版本无缝同步。
 
 ## 安装
 
-从 [Releases](https://github.com/aspatoys/AstralParty.Toys.Android/releases/latest) 下载最新 APK。
+从 [Releases](https://github.com/aspatoys/AstralParty.Toys.Android/releases/latest) 或 [CNB 国内高速下载](https://cnb.cool/aspatoys/AstralParty.Toys.Android/-/releases) 下载最新 APK。
 
 **系统要求**：
 - 最低可安装系统：Android 9（API 28）或更新版本，64 位设备（`arm64-v8a`）
