@@ -9,6 +9,7 @@ import android.net.NetworkRequest
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -16,18 +17,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.SecureRandom
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Coordinates APT's built-in wireless-debugging shell daemon:
  * - Persists RSA keypair, pairing state, ephemeral loopback port, and private 256-bit auth token.
- * - Connects to `127.0.0.1:<daemonPort>` for zero-prompt, Wi-Fi-independent, SELinux-Enforcing-safe
- *   shell execution.
+ * - Connects to `127.0.0.1:<daemonPort>` for local shell execution.
  * - Optionally leverages `WRITE_SECURE_SETTINGS` (self-granted once on first ADB connect) to
  *   auto-enable Wireless Debugging after a reboot when Wi-Fi is connected.
  *
@@ -61,9 +64,41 @@ object WirelessShellManager {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val operationLock = Any()
+    private val probeLock = Any()
     private val operating = AtomicBoolean(false)
     private val probing = AtomicBoolean(false)
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
+
+    @Volatile private var probeError: String? = null
+    @Volatile private var probeDenied = false
+    @Volatile private var setupDismissed = false
+    @Volatile private var pendingChoice: CompletableFuture<Boolean>? = null
+
+    internal var choosingDebugging by mutableStateOf(false)
+        private set
+
+    internal val restoreFailed: Boolean
+        get() = prefs?.getString("restore", null) in listOf("write_failed", "still_enabled", "unconfirmed")
+
+    internal val needsOfflineAdvice: Boolean
+        get() = prefs?.getString("usb_at_launch", null) != "true" &&
+            prefs?.getString("restore", null) != "verified"
+
+    internal fun diagnostics(context: Context): Map<String, Any?> = mapOf(
+        "adbEnabledAtLaunch" to prefs?.getString("usb_at_launch", null),
+        "adbWifiEnabled" to readWirelessDebugging(context),
+        "adbdPidAtLaunch" to prefs?.getInt("adbd_pid", -1),
+        "wirelessTransport" to "IPv4 loopback",
+        "wirelessDaemonBoot" to prefs?.getInt(KEY_DAEMON_BOOT, -1),
+        "wirelessCurrentBoot" to bootCount(),
+        "wirelessLastPid" to prefs?.getInt("launch_pid", -1),
+        "wirelessParentAtLaunch" to prefs?.getInt("launch_parent", -1),
+        "wirelessCgroupAtLaunch" to prefs?.getString("launch_cgroup", null),
+        "wirelessRestore" to prefs?.getString("restore", null),
+        "wirelessRestoreTimeMs" to prefs?.getLong("restore_time", 0L),
+        "wirelessLastDisconnect" to prefs?.getString("disconnect", null),
+        "wirelessLastProbeError" to probeError,
+    )
 
     /** Set while wireless debugging was switched on by us, so it gets switched off again afterwards. */
     @Volatile
@@ -179,48 +214,70 @@ object WirelessShellManager {
     fun isAlive(): Boolean {
         if (!isSupported()) return false
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            if (System.currentTimeMillis() - lastPingAtMs > 1500L) refresh()
+            if (SystemClock.elapsedRealtime() - lastPingAtMs > 1500L) refresh()
             return cachedInfo != null
         }
-        return probeSaved() != null
+        return checkSession() != null
     }
 
-    /** Re-checks the daemon in the background and tells everyone when it came up or went away. */
     fun refresh() {
-        if (!isSupported() || prefs == null || breaker.paused || !probing.compareAndSet(false, true)) return
+        if (!isSupported() || prefs == null || operating.get() || breaker.paused || !probing.compareAndSet(false, true)) return
         background {
             try {
-                val before = cachedInfo != null
-                val now = probeSaved() != null
-                // An operation in progress reports its own result.
-                if (before != now && !operating.get()) {
-                    if (before && !autoConnectSuspended) {
-                        postState { failure = WirelessFailure(WirelessFailureKind.SERVICE_LOST, "daemon stopped answering") }
-                    }
-                    notifyStateChanged()
-                }
+                checkSession()
             } finally {
                 probing.set(false)
             }
         }
     }
 
-    /** One slow answer under load must not look like a dead daemon: that would abort a running install. */
-    private fun probeSaved(): DaemonInfo? = breaker.check {
+    // Serialize foreground, loader and periodic checks. A stale failure cannot overwrite
+    // a subsequent successful start. Only a verified transition invalidates an install.
+    private fun checkSession(): DaemonInfo? = synchronized(probeLock) {
+        if (operating.get()) return cachedInfo
+        val before = cachedInfo
+        // Share negative results briefly across isServiceAlive / hasPermission and
+        // callers queued behind this same probe. Do not hold them through more retries.
+        if (before == null && lastPingAtMs != 0L && SystemClock.elapsedRealtime() - lastPingAtMs < 500) return null
+        val coldReconnect = lastPingAtMs == 0L && savedDaemonPort() in 1..65535
+        val current = breaker.check { probeSaved() }
+        if (operating.get()) return cachedInfo
+        applyProbe(current)
+        if ((before != current || coldReconnect) && !autoConnectSuspended) {
+            if (current == null) {
+                val reason = "probe: $probeError, wifiAdb=${appContext?.let(::readWirelessDebugging)}"
+                recordDisconnect(reason)
+                val kind = when {
+                    probeDenied -> WirelessFailureKind.LOCAL_BLOCKED
+                    coldReconnect && prefs?.getString("restore", null) == "probe_failed" -> WirelessFailureKind.LOST_AFTER_RESTORE
+                    else -> WirelessFailureKind.SERVICE_LOST
+                }
+                postState { failure = WirelessFailure(kind, reason) }
+            }
+            notifyStateChanged()
+        }
+        current
+    }
+
+    private fun probeSaved(): DaemonInfo? {
         val port = savedDaemonPort()
-        val info = checkLocalService(cachedInfo != null) { probe(port, it) }
-        applyProbe(info)
-        info
+        if (port !in 1..65535) return null
+        return retryWirelessProbe { probe(port, it) }
+    }
+
+    private fun recordDisconnect(reason: String) {
+        prefs?.edit()?.putString("disconnect", "${System.currentTimeMillis()} $reason")?.apply()
     }
 
     private fun applyProbe(info: DaemonInfo?) {
         if (info != null) breaker.reset()
+        val changed = cachedInfo != info
         cachedInfo = info
-        lastPingAtMs = System.currentTimeMillis()
-        if (alive != (info != null) || info != null && failure?.kind == WirelessFailureKind.SERVICE_LOST) {
-            postState {
-                alive = cachedInfo != null
-                if (alive && failure?.kind == WirelessFailureKind.SERVICE_LOST) failure = null
+        lastPingAtMs = SystemClock.elapsedRealtime()
+        if (changed || (info != null && failure?.kind in connectionFailures)) postState {
+            alive = cachedInfo != null
+            if (alive && failure?.kind in connectionFailures) {
+                failure = null
             }
         }
     }
@@ -231,13 +288,22 @@ object WirelessShellManager {
             val token = getOrCreateTokenBytes()
             Socket().use { socket ->
                 socket.tcpNoDelay = true
-                socket.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), timeoutMs)
+                socket.connect(InetSocketAddress(InetAddress.getByName(Loopback), port), timeoutMs)
                 socket.soTimeout = timeoutMs
                 val out = DataOutputStream(socket.getOutputStream())
                 val inp = DataInputStream(socket.getInputStream())
                 ShellDaemonProtocol.writeRequestHeader(out, token, ShellDaemonProtocol.CMD_PING)
-                ShellDaemonProtocol.readPingResponse(inp).takeIf { it.protocolVersion == ShellDaemonProtocol.PROTOCOL_VERSION }
+                ShellDaemonProtocol.readPingResponse(inp).also {
+                    check(it.protocolVersion == ShellDaemonProtocol.PROTOCOL_VERSION && it.uid == 2000 && it.pid > 1)
+                }
             }
+        }.onSuccess {
+            probeError = null
+            probeDenied = false
+        }.onFailure { error ->
+            val errno = generateSequence(error) { it.cause }.filterIsInstance<android.system.ErrnoException>().firstOrNull()?.errno
+            probeDenied = error is SecurityException || errno == android.system.OsConstants.EACCES || errno == android.system.OsConstants.EPERM
+            probeError = "${error.javaClass.simpleName} errno=${errno ?: "unknown"}"
         }.getOrNull()
     }
 
@@ -257,44 +323,52 @@ object WirelessShellManager {
         runCatching { Settings.Global.getInt(it.contentResolver, Settings.Global.BOOT_COUNT, -1) }.getOrNull()
     } ?: -1
 
+    // Retry only the TCP connect. Once a command has been sent it may have changed files.
+    private fun commandSocket(port: Int): Socket {
+        val address = InetSocketAddress(InetAddress.getByName(Loopback), port)
+        fun connect(): Socket {
+            val socket = Socket()
+            try {
+                socket.tcpNoDelay = true
+                socket.connect(address, 1500)
+                socket.soTimeout = 5000
+                return socket
+            } catch (error: Exception) {
+                runCatching { socket.close() }
+                throw error
+            }
+        }
+        return try {
+            connect()
+        } catch (_: IOException) {
+            Thread.sleep(200)
+            check(port == savedDaemonPort()) { "内置授权已更改" }
+            connect()
+        }
+    }
+
     /** Starts a remote `sh -c <script>` process through the running private daemon. */
     fun startProcess(script: String): Process {
         check(isSupported()) { "内置授权需要 Android 11 或更高版本" }
         val port = savedDaemonPort()
         check(port in 1..65535) { "内置授权还没启动，先回概览页启动它" }
         val token = getOrCreateTokenBytes()
+        var connection: Socket? = null
         return try {
-            val socket = retryLocalConnect {
-                val candidate = Socket()
-                try {
-                    candidate.tcpNoDelay = true
-                    candidate.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 1500)
-                    candidate
-                } catch (error: Throwable) {
-                    runCatching { candidate.close() }
-                    throw error
-                }
-            }
-            try {
-                BuiltinRemoteProcess(
-                    connection = socket,
-                    rawIn = socket.getInputStream(),
-                    rawOut = socket.getOutputStream(),
-                    token = token,
-                    script = script,
-                )
-            } catch (error: Throwable) {
-                runCatching { socket.close() }
-                throw error
-            }
-        } catch (error: java.io.IOException) {
-            if (probeSaved() != null) {
-                throw IllegalStateException("命令通信失败，内置服务仍在线，请检查操作结果后再试", error)
-            }
-            val lost = WirelessFailure(WirelessFailureKind.SERVICE_LOST, error.toString())
-            postState { failure = lost }
-            notifyStateChanged()
-            throw IllegalStateException("内置授权断开了（${error.message ?: error.javaClass.simpleName}），回概览页重新启动它", error)
+            val socket = commandSocket(port).also { connection = it }
+            BuiltinRemoteProcess(
+                connection = socket,
+                rawIn = socket.getInputStream(),
+                rawOut = socket.getOutputStream(),
+                token = token,
+                script = script,
+                onAccepted = { socket.soTimeout = 0 },
+            )
+        } catch (error: Throwable) {
+            runCatching { connection?.close() }
+            // A failed spawn or single reset does not prove the service died.
+            refresh()
+            throw IllegalStateException("内置命令启动失败（${error.javaClass.simpleName}），正在复查授权状态", error)
         }
     }
 
@@ -304,7 +378,7 @@ object WirelessShellManager {
      * One-tap start for an already paired phone:
      * 1. Already running → done.
      * 2. Wireless debugging already on → connect and start the daemon.
-     * 3. Otherwise, with `WRITE_SECURE_SETTINGS` and Wi-Fi, switch it on, start, and switch it off again.
+     * 3. Otherwise, temporarily enable debugging and verify the service after restoring it.
      */
     internal fun start(): Boolean = operate("正在启动…") {
         breaker.reset()
@@ -370,6 +444,8 @@ object WirelessShellManager {
 
     /** The user closed the setup sheet: do not leave a switch on that we turned on ourselves. */
     internal fun abandonSetup() {
+        setupDismissed = true
+        pendingChoice?.complete(false)
         if (!operating.get()) restoreDebugging()
     }
 
@@ -402,7 +478,7 @@ object WirelessShellManager {
             runCatching {
                 val token = getOrCreateTokenBytes()
                 Socket().use { socket ->
-                    socket.connect(InetSocketAddress(InetAddress.getLoopbackAddress(), port), 1000)
+                    socket.connect(InetSocketAddress(InetAddress.getByName(Loopback), port), 1000)
                     socket.soTimeout = 1000
                     val out = DataOutputStream(socket.getOutputStream())
                     ShellDaemonProtocol.writeRequestHeader(out, token, ShellDaemonProtocol.CMD_SHUTDOWN)
@@ -411,29 +487,90 @@ object WirelessShellManager {
             }
         }
         saveDaemonPort(-1)
-        applyProbe(null)
+        synchronized(probeLock) { applyProbe(null) }
+        recordDisconnect("user stop")
     }
 
     /** Runs [block] in the background unless another operation is still going. */
     private fun operate(text: String, block: () -> DaemonInfo): Boolean {
         if (!isSupported() || !operating.compareAndSet(false, true)) return false
+        setupDismissed = false
         postState {
             busy = true
             statusText = text
             failure = null
         }
         background {
-            val result = runCatching { synchronized(operationLock) { block() } }
-            val failed = result.exceptionOrNull()?.let(::wirelessFailureOf)
-            // These two need the user to look at that page or to answer the system prompt first.
-            if (failed?.kind != WirelessFailureKind.PORT_NOT_FOUND && failed?.kind != WirelessFailureKind.AUTO_ENABLE_BLOCKED) {
-                restoreDebugging()
+            synchronized(operationLock) {
+                val result = runCatching {
+                    val info = block()
+                    val restored = settleDebugging()
+                    if (restored) status("正在确认关闭无线调试后仍可用…")
+                    val port = savedDaemonPort()
+                    verifyWirelessSession(info, restored) { probe(port, it) }.also {
+                        if (restored) {
+                            recordRestore(when (readWirelessDebugging(requireContext())) {
+                                false -> "verified"
+                                true -> "still_enabled"
+                                null -> "unconfirmed"
+                            })
+                        }
+                    }
+                }
+                val failed = result.exceptionOrNull()?.let(::wirelessFailureOf)
+                if (failed != null) {
+                    if (failed.kind == WirelessFailureKind.LOST_AFTER_RESTORE) {
+                        recordRestore("probe_failed")
+                        recordDisconnect("after restore: $probeError")
+                    } else if (failed.kind in connectionFailures) {
+                        recordDisconnect("startup: $probeError")
+                    }
+                    // Manual port entry and the system authorization prompt still need the switch.
+                    if (setupDismissed || failed.kind !in listOf(WirelessFailureKind.PORT_NOT_FOUND, WirelessFailureKind.AUTO_ENABLE_BLOCKED)) {
+                        restoreDebugging()
+                    }
+                }
+                synchronized(probeLock) {
+                    if (result.isSuccess || failed?.kind in connectionFailures) {
+                        applyProbe(result.getOrNull())
+                    }
+                    operating.set(false)
+                }
+                if (setupDismissed) restoreDebugging()
+                finish(if (failed == null) "内置授权已就绪" else null, failed)
+                if (failed == null || failed.kind in connectionFailures) notifyStateChanged()
             }
-            operating.set(false)
-            finish(if (failed == null) "内置授权已就绪" else null, failed)
-            if (failed == null) notifyStateChanged()
         }
         return true
+    }
+
+    internal fun resolveDebugging(keepOn: Boolean) {
+        pendingChoice?.complete(keepOn)
+    }
+
+    private fun settleDebugging(): Boolean {
+        if (!closeDebuggingWhenDone) return false
+        val usb = prefs?.getString("usb_at_launch", null)?.toBooleanStrictOrNull()
+        if (!setupDismissed && needsDebuggingChoice(closeDebuggingWhenDone, usb, readWirelessDebugging(requireContext()))) {
+            val choice = CompletableFuture<Boolean>()
+            pendingChoice = choice
+            if (setupDismissed) choice.complete(false)
+            postState { choosingDebugging = true }
+            val keep = try {
+                choice.get(60, TimeUnit.SECONDS)
+            } catch (_: Exception) {
+                false
+            } finally {
+                pendingChoice = null
+                postState { choosingDebugging = false }
+            }
+            if (keep) {
+                closeDebuggingWhenDone = false
+                recordRestore("kept_by_user")
+                return false
+            }
+        }
+        return restoreDebugging()
     }
 
     private fun status(text: String) = postState { statusText = text }
@@ -481,10 +618,10 @@ object WirelessShellManager {
     }
 
     private fun awaitConnect(timeoutMs: Long, stop: () -> Boolean = { false }): AdbEndpoint? {
-        val deadline = System.currentTimeMillis() + timeoutMs
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
         while (true) {
             WirelessDiscovery.connect?.let { return it }
-            if (System.currentTimeMillis() >= deadline || stop()) return null
+            if (SystemClock.elapsedRealtime() >= deadline || stop()) return null
             Thread.sleep(100)
         }
     }
@@ -509,18 +646,26 @@ object WirelessShellManager {
         val written = runCatching { Settings.Global.putInt(context.contentResolver, AdbWifiEnabled, 1) }.getOrDefault(false)
         if (!written) throw WirelessException(WirelessFailureKind.AUTO_ENABLE_BLOCKED, "putInt refused")
         closeDebuggingWhenDone = true
+        WirelessDiscovery.restart(context)
         awaitConnect(2500)?.let { return it }
         // On a network it has not seen before, Android switches the setting back off and asks the user first.
         if (readWirelessDebugging(context) == false) status("如果弹出提示，勾选「始终允许」，再点「允许」")
+        WirelessDiscovery.restart(context)
         awaitConnect(12_000)?.let { return it }
         val kind = if (readWirelessDebugging(context) == true) WirelessFailureKind.PORT_NOT_FOUND else WirelessFailureKind.AUTO_ENABLE_BLOCKED
         throw WirelessException(kind, "no port after enabling")
     }
 
-    private fun restoreDebugging() {
-        if (!closeDebuggingWhenDone) return
+    private fun recordRestore(result: String) {
+        prefs?.edit()?.putString("restore", result)?.putLong("restore_time", System.currentTimeMillis())?.apply()
+    }
+
+    private fun restoreDebugging(): Boolean {
+        if (!closeDebuggingWhenDone) return false
         closeDebuggingWhenDone = false
-        appContext?.let { runCatching { Settings.Global.putInt(it.contentResolver, AdbWifiEnabled, 0) } }
+        val restored = runCatching { Settings.Global.putInt(requireContext().contentResolver, AdbWifiEnabled, 0) }.getOrDefault(false)
+        recordRestore(if (restored) "requested" else "write_failed")
+        return restored
     }
 
     // ---------------------------------------------------------------- bootstrap
@@ -542,62 +687,32 @@ object WirelessShellManager {
         val pkg = ctx.packageName
         val uid = ctx.applicationInfo.uid
         val tokenHex = getOrCreateTokenHex()
-        val pidFile = "/data/local/tmp/.aspatoys_shell_$uid.pid"
-        val portFile = "/data/local/tmp/.aspatoys_port_$uid"
-        val daemonClass = ShellDaemon::class.java.name
-
-        val script = buildString {
-            append("APK=\$(pm path ").append(pkg).append(" | grep 'base\\.apk\$' | head -n 1 | sed 's/^package://'); ")
-            append("if [ -z \"\$APK\" ]; then APK=\$(pm path ").append(pkg).append(" | head -n 1 | sed 's/^package://'); fi; ")
-            append("if [ -z \"\$APK\" ]; then echo 'ERR:apk_not_found'; exit 1; fi; ")
-            append("umask 077; ")
-            append("rm -f '").append(portFile).append("' '").append(portFile).append(".tmp'; ")
-            append("TOK=\"/data/local/tmp/.aspatoys_tok_\$\$\"; ")
-            append("printf '%s\\n' '").append(tokenHex).append("' > \"\$TOK\"; ")
-            append("if command -v setsid >/dev/null 2>&1; then ")
-            append("setsid env CLASSPATH=\"\$APK\" app_process / ").append(daemonClass)
-            append(' ').append(uid).append(" '").append(portFile).append("' \"\$TOK\" '").append(pidFile)
-            append("' </dev/null >/dev/null 2>&1 & ")
-            append("else ")
-            append("nohup env CLASSPATH=\"\$APK\" app_process / ").append(daemonClass)
-            append(' ').append(uid).append(" '").append(portFile).append("' \"\$TOK\" '").append(pidFile)
-            append("' </dev/null >/dev/null 2>&1 & ")
-            append("fi; ")
-            append("pm grant ").append(pkg).append(" android.permission.WRITE_SECURE_SETTINGS >/dev/null 2>&1 || true; ")
-            append("i=0; while [ \$i -lt 50 ]; do [ -s '").append(portFile).append("' ] && break; sleep 0.1; i=\$((i+1)); done; ")
-            append("if [ -s '").append(portFile).append("' ]; then printf 'PORT:%s\\n' \"\$(cat '").append(portFile).append("')\"; else echo 'ERR:port_timeout'; fi")
-        }
-
+        val script = wirelessBootstrapScript(pkg, uid, ShellDaemon::class.java.name)
         val output = try {
             AdbClient(endpoint.host, endpoint.port, key).use { adb ->
                 adb.connect()
-                adb.shellCommand(script)
+                adb.shellCommand(script, "$tokenHex\n".encodeToByteArray())
             }
         } catch (error: AdbStageException) {
             if (error.stage == AdbStage.CONNECT) WirelessDiscovery.forget(endpoint)
             throw error
         }
-        if ("ERR:apk_not_found" in output) {
-            throw WirelessException(WirelessFailureKind.SERVICE_START, "apk path not found")
-        }
-        val boundPort = Regex("PORT:(\\d+)").find(output)?.groupValues?.get(1)?.toIntOrNull()
-            ?.takeIf { it in 1..65535 }
-            ?: throw WirelessException(WirelessFailureKind.SERVICE_START, "no port in: ${output.takeLast(200)}")
+        val launch = parseWirelessLaunch(output)
+        val boundPort = launch.port
+        prefs?.edit()?.putString("usb_at_launch", launch.adbEnabled?.toString())
+            ?.putInt("adbd_pid", launch.adbdPid ?: -1)
+            ?.putInt("launch_pid", launch.pid)?.putInt("launch_parent", launch.ppid ?: -1)
+            ?.putString("launch_cgroup", launch.cgroup)?.apply()
+        recordRestore(if (closeDebuggingWhenDone) "pending" else "manual")
         saveDaemonPort(boundPort)
 
-        val deadline = System.currentTimeMillis() + 5000L
-        while (System.currentTimeMillis() < deadline) {
-            probe(boundPort, timeoutMs = 600)?.let {
-                applyProbe(it)
-                return it
-            }
-            try {
-                Thread.sleep(100)
-            } catch (_: InterruptedException) {
-                break
-            }
+        val deadline = SystemClock.elapsedRealtime() + 5000L
+        while (SystemClock.elapsedRealtime() < deadline) {
+            probe(boundPort, timeoutMs = 600)?.takeIf { it.pid == launch.pid }?.let { return it }
+            Thread.sleep(100)
         }
-        throw WirelessException(WirelessFailureKind.SERVICE_START, "daemon on port $boundPort did not answer")
+        val kind = if (probeDenied) WirelessFailureKind.LOCAL_BLOCKED else WirelessFailureKind.SERVICE_START
+        throw WirelessException(kind, "daemon did not answer: $probeError")
     }
 
     private fun createAdbKey(): AdbKey {
@@ -605,6 +720,7 @@ object WirelessShellManager {
         return AdbKey(PreferenceAdbKeyStore(p))
     }
 
+    @Synchronized
     private fun getOrCreateTokenHex(): String {
         val p = checkNotNull(prefs) { "应用未初始化" }
         val existing = p.getString(KEY_AUTH_TOKEN, null)
@@ -647,5 +763,8 @@ object WirelessShellManager {
         onStateChangedCallback?.invoke()
     }
 
+    private val connectionFailures = setOf(
+        WirelessFailureKind.SERVICE_LOST, WirelessFailureKind.LOST_AFTER_RESTORE, WirelessFailureKind.LOCAL_BLOCKED,
+    )
     private const val Loopback = "127.0.0.1"
 }

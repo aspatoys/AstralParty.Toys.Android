@@ -93,7 +93,7 @@ internal enum class WirelessFailureKind(val title: String, val message: String, 
         "系统没让自动打开无线调试", "手动打开一次开关就行，这边会自动接上。", WirelessRecovery.OPEN_WIRELESS_DEBUGGING,
     ),
     NO_WIFI(
-        "还没连上 Wi-Fi", "系统的无线调试要连着 Wi-Fi 才能打开，装好以后断开也没关系。", WirelessRecovery.CONNECT_WIFI,
+        "还没连上 Wi-Fi", "请先连上 Wi-Fi，再用无线调试启动内置授权。", WirelessRecovery.CONNECT_WIFI,
     ),
     TIMEOUT(
         "手机没有及时回应", "让无线调试保持打开，再试一次。", WirelessRecovery.RETRY,
@@ -101,8 +101,14 @@ internal enum class WirelessFailureKind(val title: String, val message: String, 
     SERVICE_START(
         "授权服务没能启动", "多半是系统一时没反应过来，再试一次。总是这样的话，可以改用 Shizuku 或 Root。", WirelessRecovery.RETRY,
     ),
+    LOCAL_BLOCKED(
+        "本机连接被拒绝", "请检查系统对本应用的联网和后台限制，再试一次。也可以改用 Shizuku 或 Root。", WirelessRecovery.RETRY,
+    ),
+    LOST_AFTER_RESTORE(
+        "关闭无线调试后连接中断", "系统可能同时停止了调试服务。可手动打开无线调试再启动。要断 Wi-Fi 或用流量保持授权，可先在开发者选项里打开 USB 调试（不用插线），只允许可信电脑连接。", WirelessRecovery.OPEN_WIRELESS_DEBUGGING,
+    ),
     SERVICE_LOST(
-        "内置授权断开了", "手机重启或系统清理后会这样，重新启动就好，不用再配对。", WirelessRecovery.RETRY,
+        "内置授权断开了", "重新启动即可，不用再配对。如果断开 Wi-Fi 或切流量就中断，可在开发者选项里打开 USB 调试（不用插线）后再试。只允许可信电脑连接。", WirelessRecovery.RETRY,
     ),
     SYSTEM_UNSUPPORTED(
         "这台手机用不了内置授权", "系统缺少需要的组件。可以改用 Shizuku 或 Root，功能完全一样。", WirelessRecovery.SWITCH_CHANNEL,

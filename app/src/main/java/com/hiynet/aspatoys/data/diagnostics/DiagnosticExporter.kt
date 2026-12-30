@@ -18,6 +18,7 @@ import com.hiynet.aspatoys.installer.LoaderInstaller
 import com.hiynet.aspatoys.installer.LoaderOwnership
 import com.hiynet.aspatoys.installer.RootShell
 import com.hiynet.aspatoys.installer.ShizukuShell
+import com.hiynet.aspatoys.installer.wireless.WirelessShellManager
 import com.hiynet.aspatoys.runtime.AndroidNativeRuntime
 import com.hiynet.aspatoys.ui.components.Operations
 import rikka.shizuku.Shizuku
@@ -449,13 +450,14 @@ object DiagnosticExporter {
         kv("serviceAlive", ShizukuShell.isServiceAlive())
         kv("permissionGranted", ShizukuShell.hasPermission())
         kv("rootLastError", RootShell.lastError ?: "(none)")
-        kv("wirelessSupported", com.hiynet.aspatoys.installer.wireless.WirelessShellManager.isSupported())
-        kv("wirelessPaired", com.hiynet.aspatoys.installer.wireless.WirelessShellManager.isPaired())
-        kv("wirelessDaemonUid", com.hiynet.aspatoys.installer.wireless.WirelessShellManager.currentDaemonInfo()?.uid ?: -1)
-        kv("wirelessDaemonPid", com.hiynet.aspatoys.installer.wireless.WirelessShellManager.currentDaemonInfo()?.pid ?: -1)
-        kv("wirelessWriteSecureSettings", com.hiynet.aspatoys.installer.wireless.WirelessShellManager.hasWriteSecureSettings())
-        kv("wirelessLastError", com.hiynet.aspatoys.installer.wireless.WirelessShellManager.lastError ?: "(none)")
-        kv("wirelessLastErrorDetail", com.hiynet.aspatoys.installer.wireless.WirelessShellManager.lastErrorDetail ?: "(none)")
+        kv("wirelessSupported", WirelessShellManager.isSupported())
+        kv("wirelessPaired", WirelessShellManager.isPaired())
+        kv("wirelessDaemonUid", WirelessShellManager.currentDaemonInfo()?.uid ?: -1)
+        kv("wirelessDaemonPid", WirelessShellManager.currentDaemonInfo()?.pid ?: -1)
+        WirelessShellManager.diagnostics(app).forEach { (key, value) -> kv(key, value) }
+        kv("wirelessWriteSecureSettings", WirelessShellManager.hasWriteSecureSettings())
+        kv("wirelessLastError", WirelessShellManager.lastError ?: "(none)")
+        kv("wirelessLastErrorDetail", WirelessShellManager.lastErrorDetail ?: "(none)")
         kv("wirelessEnvironment", com.hiynet.aspatoys.installer.wireless.inspectWireless(app))
         kv("shizukuApp", describePackage(app, "moe.shizuku.privileged.api"))
         kv("shizukuApiVersion", runCatching { Shizuku.getVersion() }.getOrElse { "unavailable (${it.message})" })

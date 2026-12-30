@@ -13,6 +13,8 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLProtocolException
 
@@ -93,14 +95,50 @@ class WirelessFailureTest {
     @Test
     fun droppingTheConnectionDuringAuthenticationAsksForANewPairing() = serving({ socket ->
         val input = DataInputStream(socket.getInputStream())
-        // CNXN + "host::\0"
-        input.readFully(ByteArray(AdbMessage.HEADER_LENGTH + 7))
+        val header = ByteArray(AdbMessage.HEADER_LENGTH).also(input::readFully)
+        input.readFully(ByteArray(ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).getInt(12)))
         socket.getOutputStream().write(AdbMessage(AdbProtocol.A_STLS, AdbProtocol.A_STLS_VERSION, 0, null as ByteArray?).toByteArray())
         socket.getOutputStream().flush()
         input.readFully(ByteArray(AdbMessage.HEADER_LENGTH))
         socket.close()
     }) { port ->
         assertEquals(WirelessFailureKind.AUTH_REJECTED, failureOf { AdbClient(Host, port, key(), 1500).use { it.connect() } })
+    }
+
+    @Test
+    fun bootstrapUsesRawShellAndReadsSplitFrames() {
+        var service = ""
+        var stdin = byteArrayOf()
+        serving({ socket ->
+            val input = DataInputStream(socket.getInputStream())
+            val output = socket.getOutputStream()
+            fun packet(): ByteArray {
+                val header = ByteArray(24).also(input::readFully)
+                val size = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN).getInt(12)
+                return ByteArray(size).also(input::readFully)
+            }
+            fun send(cmd: Int, bytes: ByteArray? = null) {
+                output.write(AdbMessage(cmd, 42, 1, bytes).toByteArray())
+            }
+            packet()
+            send(AdbProtocol.A_CNXN)
+            service = packet().decodeToString().trimEnd('\u0000')
+            send(AdbProtocol.A_OKAY)
+            stdin = packet()
+            send(AdbProtocol.A_OKAY)
+            // stderr, stdout and exit, deliberately split across ADB packets.
+            send(AdbProtocol.A_WRTE, byteArrayOf(2, 1))
+            packet()
+            send(AdbProtocol.A_WRTE, byteArrayOf(0, 0, 0, 88, 1, 2, 0, 0, 0, 79, 75, 3, 1, 0, 0, 0, 0))
+            packet()
+            send(AdbProtocol.A_CLSE)
+            packet()
+        }) { port ->
+            val result = AdbClient(Host, port, key()).use { it.connect(); it.shellCommand("echo OK", "test".encodeToByteArray()) }
+            assertEquals("shell,v2,raw:echo OK", service)
+            assertTrue(stdin.contentEquals(byteArrayOf(0, 4, 0, 0, 0) + "test".encodeToByteArray() + byteArrayOf(4, 0, 0, 0, 0)))
+            assertEquals("OK", result)
+        }
     }
 
     private fun key() = AdbKey(object : AdbKeyStore {

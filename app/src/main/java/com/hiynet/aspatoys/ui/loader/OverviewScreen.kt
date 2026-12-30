@@ -63,7 +63,6 @@ import com.hiynet.aspatoys.installer.FolderPackageResolver
 import com.hiynet.aspatoys.installer.LoaderInstaller
 import com.hiynet.aspatoys.installer.RootShell
 import com.hiynet.aspatoys.installer.ShizukuShell
-import com.hiynet.aspatoys.installer.wireless.WirelessFailureKind
 import com.hiynet.aspatoys.installer.wireless.WirelessPairingService
 import com.hiynet.aspatoys.installer.wireless.WirelessShellManager
 import com.hiynet.aspatoys.ui.components.DevelopersSection
@@ -144,8 +143,7 @@ fun OverviewScreen(
         rootError = RootShell.lastError,
         wirelessMode = wirelessMode,
         wirelessPaired = wirelessPaired,
-        // 「断开了」标题里已经说过，用默认的说明就好。
-        wirelessError = WirelessShellManager.failure?.takeIf { it.kind != WirelessFailureKind.SERVICE_LOST }?.summary,
+        wirelessError = WirelessShellManager.failure?.summary,
     )
     LaunchedEffect(Unit) { mods.onEnter() }
     // 内置授权可能随时被系统清掉：停在这一页时隔一会儿看一眼，断了马上换成「启动」。
