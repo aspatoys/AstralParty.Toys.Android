@@ -37,7 +37,7 @@ class DownloadSourcesTest {
     private val manifest = """
         {"version":"4.6.1","releaseTag":"modloader-4.6.1","releaseNotes":"",
          "packages":{"loaderZip":{"fileName":"cesium-loader.zip","sha256":"${"a".repeat(64)}","size":10,
-          "url":"https://github.com/higashitaniyume/CesiumLoader/releases/download/modloader-4.6.1/cesium-loader.zip"}}}
+          "url":"https://github.com/aspatoys/CesiumLoader/releases/download/modloader-4.6.1/cesium-loader.zip"}}}
     """.trimIndent().toByteArray()
 
     /** 每读一次过去 [stepNanos] 的假网络；[size] 是文件大小。 */

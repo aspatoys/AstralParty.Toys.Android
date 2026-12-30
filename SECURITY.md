@@ -82,5 +82,5 @@
 
 如果您发现的问题位于 Windows 桌面端或 CesiumLoader 核心/SDK，请前往对应仓库报告：
 
-- **AstralParty.Toys（Windows 桌面端）**：[higashitaniyume/AstralParty.Toys — SECURITY.md](https://github.com/higashitaniyume/AstralParty.Toys/blob/master/SECURITY.md)
-- **CesiumLoader（加载器与 SDK）**：[higashitaniyume/CesiumLoader — SECURITY.md](https://github.com/higashitaniyume/CesiumLoader/blob/master/SECURITY.md)
+- **AstralParty.Toys（Windows 桌面端）**：[aspatoys/AstralParty.Toys — SECURITY.md](https://github.com/aspatoys/AstralParty.Toys/blob/master/SECURITY.md)
+- **CesiumLoader（加载器与 SDK）**：[aspatoys/CesiumLoader — SECURITY.md](https://github.com/aspatoys/CesiumLoader/blob/master/SECURITY.md)

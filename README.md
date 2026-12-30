@@ -18,7 +18,7 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square&logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-4285F4?style=flat-square)
 
-[下载最新版](https://github.com/aspatoys/AstralParty.Toys.Android/releases/latest) · [国内高速下载（CNB）](https://cnb.cool/aspatoys/AstralParty.Toys.Android/-/releases) · [发布说明](docs/release-notes/) · [安全策略](SECURITY.md) · [Windows 版本](https://github.com/higashitaniyume/AstralParty.Toys) · [CesiumLoader](https://github.com/higashitaniyume/CesiumLoader)
+[下载最新版](https://github.com/aspatoys/AstralParty.Toys.Android/releases/latest) · [国内高速下载（CNB）](https://cnb.cool/aspatoys/AstralParty.Toys.Android/-/releases) · [发布说明](docs/release-notes/) · [安全策略](SECURITY.md) · [Windows 版本](https://github.com/aspatoys/AstralParty.Toys) · [CesiumLoader](https://github.com/aspatoys/CesiumLoader)
 
 </div>
 
@@ -26,7 +26,7 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 
 > **国内高速下载**：[CNB 官方镜像](https://cnb.cool/aspatoys/AstralParty.Toys.Android/-/releases)
 
-适配 Android 的 MOD 管理工具，与 [Windows 版本](https://github.com/higashitaniyume/AstralParty.Toys) 配套使用。在手机上浏览与安装社区 MOD、编辑配置、管理卡牌方案，并与 Windows 版本无缝同步。
+适配 Android 的 MOD 管理工具，与 [Windows 版本](https://github.com/aspatoys/AstralParty.Toys) 配套使用。在手机上浏览与安装社区 MOD、编辑配置、管理卡牌方案，并与 Windows 版本无缝同步。
 
 ## 安装
 
@@ -55,13 +55,13 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 | 加载器管理 | 一键安装或更新 CesiumLoader（支持沿用已注入缓存与官方 CNB 国内镜像源）；查看加载器版本与运行状态；变速率调整与游戏内悬浮窗 |
 | 出厂重置 | 清除所有 MOD 配置与加载器设置，恢复游戏原始状态（谨慎使用） |
 
-内置 CesiumLoader 随附 28 个模组：自由相机、回合倒计时、战斗胜率助手、内容补丁引擎（ContentPatcherMod）、PVE 面板、游戏卡死监测、组队大厅桥接、移动端悬浮窗（CesiumOverlayMod）、自动感谢、快捷短语、帧率解锁等。详见 [加载器文档](https://github.com/higashitaniyume/CesiumLoader#内置模组)。
+内置 CesiumLoader 随附 28 个模组：自由相机、回合倒计时、战斗胜率助手、内容补丁引擎（ContentPatcherMod）、PVE 面板、游戏卡死监测、组队大厅桥接、移动端悬浮窗（CesiumOverlayMod）、自动感谢、快捷短语、帧率解锁等。详见 [加载器文档](https://github.com/aspatoys/CesiumLoader#内置模组)。
 
 变速范围为 **1–10 倍**，建议不超过 3 倍；倍率会影响动画与网络超时。
 
 ## 与 Windows 版本的协作
 
-本项目是 [AstralParty.Toys](https://github.com/higashitaniyume/AstralParty.Toys) 的 Android 官方端口，两个版本功能对比如下（✅ 支持　⚠️ 部分支持　❌ 不支持　— 不适用）：
+本项目是 [AstralParty.Toys](https://github.com/aspatoys/AstralParty.Toys) 的 Android 官方端口，两个版本功能对比如下（✅ 支持　⚠️ 部分支持　❌ 不支持　— 不适用）：
 
 | 功能模块 | Windows | Android |
 | --- | --- | --- |
@@ -201,4 +201,4 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 
 原创代码以 [GNU AGPL-3.0](LICENSE) 发布。Copyright © 2026 Yume Higashitani。
 
-内嵌的 Astral Party 协议程序集与游戏素材归原权利人所有，不属于本项目的授权范围。CesiumLoader 各组件遵循其自身许可，详见 [加载器许可说明](https://github.com/higashitaniyume/CesiumLoader#许可)。
+内嵌的 Astral Party 协议程序集与游戏素材归原权利人所有，不属于本项目的授权范围。CesiumLoader 各组件遵循其自身许可，详见 [加载器许可说明](https://github.com/aspatoys/CesiumLoader#许可)。

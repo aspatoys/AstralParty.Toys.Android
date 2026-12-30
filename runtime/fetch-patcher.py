@@ -13,7 +13,7 @@ PACKAGE_SHA256 = "c32697ab6e014bc1cfbcb5eec12fb66c66904c2722522708b6be844348bb08
 TAG = f"modloader-{PACKAGE_VERSION}"
 FILE_NAME = f"{PACKAGE_ID}.{PACKAGE_VERSION}.nupkg"
 URLS = (
-    f"https://github.com/higashitaniyume/CesiumLoader/releases/download/{TAG}/{FILE_NAME}",
+    f"https://github.com/aspatoys/CesiumLoader/releases/download/{TAG}/{FILE_NAME}",
     f"https://cnb.cool/aspatoys/CesiumLoader/-/releases/download/{TAG}/{FILE_NAME}",
 )
 

@@ -19,7 +19,7 @@ import java.security.MessageDigest
 /** Exercises production [GitHubUpdates] parsing, mirror mapping and download with an injected transport. */
 class GitHubUpdatesTest {
     private val sha = "a".repeat(64)
-    private val loaderUrl = "https://github.com/higashitaniyume/CesiumLoader/releases/download/modloader-3.8.7/cesium-loader-3.8.7.zip"
+    private val loaderUrl = "https://github.com/aspatoys/CesiumLoader/releases/download/modloader-3.8.7/cesium-loader-3.8.7.zip"
     private val apkUrl = "https://github.com/aspatoys/AstralParty.Toys.Android/releases/download/v1.3.0/aspatoys-1.3.0.apk"
 
     private fun resource(body: ByteArray) = HttpResource(200, body.size.toLong(), "application/json", ByteArrayInputStream(body)) {}
@@ -48,7 +48,7 @@ class GitHubUpdatesTest {
 
     private fun api(tag: String = "modloader-3.8.7", digest: String? = "sha256:$sha", prerelease: Boolean = false,
                     extraAssets: String = "") = """
-        {"tag_name":"$tag","html_url":"https://github.com/higashitaniyume/CesiumLoader/releases/tag/$tag","body":"b",
+        {"tag_name":"$tag","html_url":"https://github.com/aspatoys/CesiumLoader/releases/tag/$tag","body":"b",
          "draft":false,"prerelease":$prerelease,
          "assets":[{"name":"cesium-loader.zip","browser_download_url":"$loaderUrl","size":10${digest?.let { ",\"digest\":\"$it\"" } ?: ""}}$extraAssets]}
     """.trimIndent()
@@ -60,7 +60,7 @@ class GitHubUpdatesTest {
         assertEquals(sha, release.sha256)
         assertEquals("cesium-loader-3.8.7.zip", release.name)
         assertEquals(10L, release.size)
-        assertEquals("https://github.com/higashitaniyume/CesiumLoader/releases/tag/modloader-3.8.7", release.page)
+        assertEquals("https://github.com/aspatoys/CesiumLoader/releases/tag/modloader-3.8.7", release.page)
     }
 
     @Test fun `apk manifest uses the android package and rejects foreign hosts`() {
@@ -69,7 +69,7 @@ class GitHubUpdatesTest {
         assertEquals(apkUrl, apk.url)
         for (bad in listOf(
             manifest(key = "androidApk", url = apkUrl),
-            manifest(url = "http://github.com/higashitaniyume/CesiumLoader/releases/download/x/y.zip"),
+            manifest(url = "http://github.com/aspatoys/CesiumLoader/releases/download/x/y.zip"),
             manifest(url = "https://evil.example/CesiumLoader/releases/download/x/y.zip"),
             manifest(hash = "zz"),
             manifest(version = "not-a-version"),
@@ -100,6 +100,16 @@ class GitHubUpdatesTest {
         assertTrue(GitHubUpdates.newer("3.10.0", "3.9.9"))
         assertFalse(GitHubUpdates.newer("3.8.7", "3.8.7"))
         assertFalse(GitHubUpdates.newer("garbage", "3.8.6"))
+    }
+
+    @Test fun `loader manifest with the pre-migration repository is mapped to the current one`() {
+        val legacyLoaderUrl = "https://github.com/higashitaniyume/CesiumLoader/releases/download/modloader-3.8.7/cesium-loader-3.8.7.zip"
+        val server = Server { manifest(version = "3.8.7", url = legacyLoaderUrl) }
+        val release = updates(server).check(true)
+        assertEquals(loaderUrl, release.url)
+        assertEquals("https://github.com/aspatoys/CesiumLoader/releases/latest/download/version.json", server.requested.single())
+        val foreign = manifest(url = legacyLoaderUrl.replace("higashitaniyume", "someone"))
+        try { GitHubUpdates.parseManifest(foreign, GitHubUpdates.LOADER_REPO, true); fail("accepted foreign repo") } catch (_: IllegalArgumentException) { }
     }
 
     @Test fun `apk manifest with the pre-migration repository is mapped to the current one`() {
@@ -152,7 +162,7 @@ class GitHubUpdatesTest {
         val server = Server { manifest() }
         val release = updates(server) { "gh-proxy" to "" }.check(true)
         assertEquals("3.8.7", release.version)
-        assertEquals("https://gh-proxy.com/https://github.com/higashitaniyume/CesiumLoader/releases/latest/download/version.json", server.requested.single())
+        assertEquals("https://gh-proxy.com/https://github.com/aspatoys/CesiumLoader/releases/latest/download/version.json", server.requested.single())
     }
 
     @Test fun `api fallback feeds download url hash and version`() {
@@ -161,11 +171,11 @@ class GitHubUpdatesTest {
         assertEquals("3.8.7", release.version)
         assertEquals(loaderUrl, release.url)
         assertEquals(sha, release.sha256)
-        assertTrue(server.requested[1].endsWith("api.github.com/repos/higashitaniyume/CesiumLoader/releases/latest"))
+        assertTrue(server.requested[1].endsWith("api.github.com/repos/aspatoys/CesiumLoader/releases/latest"))
     }
 
     @Test fun `api fallback reads the sha256 sidecar when the digest is absent`() {
-        val checksum = "https://github.com/higashitaniyume/CesiumLoader/releases/download/modloader-3.8.7/cesium-loader.zip.sha256"
+        val checksum = "https://github.com/aspatoys/CesiumLoader/releases/download/modloader-3.8.7/cesium-loader.zip.sha256"
         val server = Server { url ->
             when {
                 url.contains("version.json") -> HttpStatusException(500, "x")

@@ -74,8 +74,8 @@ internal fun AboutSettings(settings: AppSettings, bottomInset: Dp, onBack: () ->
 
         ToysGroup(title = "开源仓库") {
             ToysRow("安卓版 Toys", subtitle = "就是这个应用。", onClick = { openUrl("https://github.com/aspatoys/AstralParty.Toys.Android") })
-            ToysRow("桌面版 Toys", subtitle = "Windows 上的工具箱。", onClick = { openUrl("https://github.com/higashitaniyume/AstralParty.Toys") })
-            ToysRow("CesiumLoader", subtitle = "加载器和模组 SDK。", onClick = { openUrl("https://github.com/higashitaniyume/CesiumLoader") })
+            ToysRow("桌面版 Toys", subtitle = "Windows 上的工具箱。", onClick = { openUrl("https://github.com/aspatoys/AstralParty.Toys") })
+            ToysRow("CesiumLoader", subtitle = "加载器和模组 SDK。", onClick = { openUrl("https://github.com/aspatoys/CesiumLoader") })
         }
 
         ToysGroup { ToysRow("开源许可", value = "AGPL-3.0") }

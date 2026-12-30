@@ -152,8 +152,8 @@ class AspatoysProtocolTest {
     @Test
     fun `withInternalOrigin tags external http urls and leaves ineligible urls alone`() {
         assertEquals(
-            "https://github.com/higashitaniyume/AstralParty.Toys?from=app.aspatoys.hiynet.localhost",
-            AspatoysProtocol.withInternalOrigin("https://github.com/higashitaniyume/AstralParty.Toys"),
+            "https://github.com/aspatoys/AstralParty.Toys?from=app.aspatoys.hiynet.localhost",
+            AspatoysProtocol.withInternalOrigin("https://github.com/aspatoys/AstralParty.Toys"),
         )
         assertEquals(
             "https://wiki.biligame.com/starengine/%E9%A6%96%E9%A1%B5?from=app.aspatoys.hiynet.localhost",

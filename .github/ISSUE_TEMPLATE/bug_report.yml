@@ -10,7 +10,7 @@ body:
         感谢反馈！移动端问题受机型、系统 ROM 与 Shizuku / Root 权限差异影响较大，提交时请尽量使用应用内置的「**分享诊断日志**」功能并上传 ZIP 压缩包。
 
         > **分流提示**：
-        > - 如果是**Windows 桌面端工具箱**问题，请移步 [AstralParty.Toys 仓库](https://github.com/higashitaniyume/AstralParty.Toys/issues/new/choose)；
+        > - 如果是**Windows 桌面端工具箱**问题，请移步 [AstralParty.Toys 仓库](https://github.com/aspatoys/AstralParty.Toys/issues/new/choose)；
         > - 如果是**第三方市场模组自身问题**，请优先联系对应模组作者；
         > - **安全漏洞**请勿公开提交，请走 [私密漏洞上报通道](https://github.com/aspatoys/AstralParty.Toys.Android/security/advisories/new)。
 

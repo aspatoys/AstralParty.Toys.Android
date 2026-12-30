@@ -23,9 +23,10 @@ class GitHubUpdates(
     },
 ) {
     companion object {
-        const val LOADER_REPO = "higashitaniyume/CesiumLoader"
+        const val LOADER_REPO = "aspatoys/CesiumLoader"
         const val APP_REPO = "aspatoys/AstralParty.Toys.Android"
-        /** 仓库迁移前的名字。发行清单仍写这个地址（2.1.1 及更早版本只认它），解析时换成 [APP_REPO]，不依赖 GitHub 跳转。 */
+        /** 仓库迁移前的名字。旧版加载器清单及现行安卓清单（2.1.1 及更早版本只认旧地址）仍可能写它，解析时换成当前仓库。 */
+        private const val LEGACY_LOADER_REPO = "higashitaniyume/CesiumLoader"
         private const val LEGACY_APP_REPO = "higashitaniyume/AstralParty.Toys.Android"
         const val CNB_ORG = "aspatoys"
         const val LOADER_PACKAGE = "https://github.com/$LOADER_REPO/releases/latest/download/cesium-loader.zip"
@@ -101,8 +102,13 @@ class GitHubUpdates(
             val pkg = (root["packages"] as? JsonObject)?.get(if (loader) "loaderZip" else "androidApk") as? JsonObject
                 ?: error("清单没有对应平台的更新包。")
             val url = pkg.string("url").let { raw ->
-                val legacy = "https://github.com/$LEGACY_APP_REPO/releases/download/"
-                if (repo == APP_REPO && raw.startsWith(legacy)) "https://github.com/$APP_REPO/releases/download/" + raw.removePrefix(legacy) else raw
+                val legacyApp = "https://github.com/$LEGACY_APP_REPO/releases/download/"
+                val legacyLoader = "https://github.com/$LEGACY_LOADER_REPO/releases/download/"
+                when {
+                    repo == APP_REPO && raw.startsWith(legacyApp) -> "https://github.com/$APP_REPO/releases/download/" + raw.removePrefix(legacyApp)
+                    repo == LOADER_REPO && raw.startsWith(legacyLoader) -> "https://github.com/$LOADER_REPO/releases/download/" + raw.removePrefix(legacyLoader)
+                    else -> raw
+                }
             }
             verifyAssetUrl(url, repo)
             val sha = pkg.string("sha256").lowercase()

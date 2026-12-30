@@ -20,7 +20,7 @@ permissions:
   contents: write
 
 env:
-  LOADER_REPO: higashitaniyume/CesiumLoader
+  LOADER_REPO: aspatoys/CesiumLoader
   # 恢复已经部署过的旧版缓存时仍需保留旧版对应的产物。
   PAYLOAD_TAG: payload
   # 固定随包加载器版本：发行版不能因为上游又发了新版就悄悄换掉 SDK 与内置模组。
