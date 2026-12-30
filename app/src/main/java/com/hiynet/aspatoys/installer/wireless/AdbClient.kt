@@ -47,7 +47,7 @@ internal class AdbClient(
             raw.connect(InetSocketAddress(host, port), timeoutMs)
             input = DataInputStream(raw.getInputStream())
             output = DataOutputStream(raw.getOutputStream())
-            write(A_CNXN, A_VERSION, A_MAXDATA, "host::")
+            write(A_CNXN, A_VERSION, A_MAXDATA, "host::features=shell_v2")
             read()
         }
         adbStage(AdbStage.AUTH) { authenticate(raw, first) }
@@ -80,24 +80,38 @@ internal class AdbClient(
         check(msg.command == A_CNXN) { "ADB 握手未通过（请先完成无线调试配对）" }
     }
 
-    fun shellCommand(command: String): String = adbStage(AdbStage.SHELL) { runShell(command) }
+    fun shellCommand(command: String, stdin: ByteArray = byteArrayOf()): String =
+        adbStage(AdbStage.SHELL) { runShell(command, stdin) }
 
-    private fun runShell(command: String): String {
+    private fun runShell(command: String, stdin: ByteArray): String {
         val localId = 1
-        write(A_OPEN, localId, 0, "shell:$command")
+        // Without v2 even exec: may be converted to a raw-mode PTY by adbd.
+        write(A_OPEN, localId, 0, "shell,v2,raw:$command")
         val collected = ByteArrayOutputStream()
 
         var msg = read()
         when (msg.command) {
             A_OKAY -> {
+                // Never put the token in the command line (adbd logs shell commands).
+                if (stdin.isNotEmpty()) {
+                    require(stdin.size <= A_MAXDATA - 10)
+                    val frame = ByteBuffer.allocate(10 + stdin.size).order(ByteOrder.LITTLE_ENDIAN)
+                        .put(0).putInt(stdin.size).put(stdin) // stdin
+                        .put(4).putInt(0).array() // close stdin, without closing stdout/stderr
+                    write(A_WRTE, localId, msg.arg0, frame)
+                }
                 while (true) {
                     msg = read()
                     val remoteId = msg.arg0
                     when (msg.command) {
                         A_WRTE -> {
-                            msg.data?.let { if (it.isNotEmpty()) collected.write(it) }
+                            msg.data?.let {
+                                require(collected.size() + it.size <= 64 * 1024) { "ADB 启动响应过长" }
+                                collected.write(it)
+                            }
                             write(A_OKAY, localId, remoteId)
                         }
+                        A_OKAY -> Unit // stdin acknowledged
                         A_CLSE -> {
                             write(A_CLSE, localId, remoteId)
                             break
@@ -109,7 +123,21 @@ internal class AdbClient(
             A_CLSE -> write(A_CLSE, localId, msg.arg0)
             else -> error("打开 ADB shell 通道失败：0x${msg.command.toUInt().toString(16)}")
         }
-        return collected.toString(Charsets.UTF_8.name())
+        // A_WRTE boundaries need not coincide with shell v2 frame boundaries.
+        val frames = ByteBuffer.wrap(collected.toByteArray()).order(ByteOrder.LITTLE_ENDIAN)
+        val stdout = ByteArrayOutputStream()
+        while (frames.hasRemaining()) {
+            val id = frames.get().toInt()
+            val size = frames.int
+            require(size in 0..frames.remaining()) { "ADB shell 数据不完整" }
+            when (id) {
+                1 -> stdout.write(frames.array(), frames.position(), size)
+                2 -> Unit // stderr can contain private paths or command text
+                3 -> check(size == 1 && frames.get(frames.position()).toInt() == 0) { "启动脚本执行失败" }
+            }
+            frames.position(frames.position() + size)
+        }
+        return stdout.toString(Charsets.UTF_8.name())
     }
 
     private fun write(command: Int, arg0: Int, arg1: Int, data: ByteArray? = null) {

@@ -105,11 +105,11 @@ private fun stepTitle(step: WirelessStep) = when (step) {
 
 private fun stepIntro(step: WirelessStep) = when (step) {
     WirelessStep.UNSUPPORTED -> "内置授权要 Android 11 或更高版本。改用 Shizuku 或 Root，功能完全一样。"
-    WirelessStep.WIFI -> "授权要用到系统的「无线调试」，它只在连着 Wi-Fi 时能打开。不耗流量，装好以后断开也没关系。"
+    WirelessStep.WIFI -> "启动内置授权要用到系统的「无线调试」，先连上 Wi-Fi。"
     WirelessStep.DEVELOPER_OPTIONS -> "手机默认把它藏了起来，点几下就会出现，不影响平时使用。"
     WirelessStep.PAIR -> "只用做这一次，不用另外装应用。"
     WirelessStep.START -> "手机每次重启后要启动一次，不用再配对。"
-    WirelessStep.READY -> "断开 Wi-Fi、关掉无线调试都不影响。手机重启后，回概览页再点一下启动就行。"
+    WirelessStep.READY -> "日常使用通过本机通信。手机重启或系统停止调试服务后，回概览页再启动一次。"
 }
 
 /** 三段进度、标题和一句说明。 */
@@ -339,7 +339,7 @@ internal fun PairStep(
                     "点「使用配对码配对设备」，屏幕上会出现 6 位数字，窗口先别关",
                     "记住数字，从屏幕顶部往下拉，在通知里点「输入配对码」，填好发送",
                 ),
-                note = "如果停在「开发者选项」，往下找到「无线调试」，点文字就能进去。",
+                note = "如果停在「开发者选项」，顺手把「USB 调试」打开（不用插线，断 Wi-Fi 用流量也能保持授权），再往下点「无线调试」文字进去。",
             )
             ToysPrimaryButton(if (busy) "正在处理…" else "去打开无线调试", onOpenDebugging, enabled = !busy)
         } else {
@@ -377,6 +377,7 @@ private fun InAppPairing(
                     "打开「无线调试」，再点「使用配对码配对设备」",
                     "窗口别关，把里面的 6 位数字填到下面",
                 ),
+                note = "如果停在「开发者选项」，顺手把「USB 调试」打开（不用插线，断 Wi-Fi 用流量也能保持授权），再往下进「无线调试」。",
             )
             ToysPillButton("打开无线调试", onOpenDebugging, enabled = !busy)
         }
@@ -456,9 +457,16 @@ internal fun StartStep(
 }
 
 @Composable
-internal fun ReadyStep(onDone: () -> Unit) {
+internal fun ReadyStep(offlineAdvice: Boolean, restoreFailed: Boolean, onDeveloperOptions: () -> Unit, onDone: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         LiveStatus("内置授权正在运行", done = true)
+        if (restoreFailed) {
+            Text("系统未确认关闭无线调试。请在开发者选项里检查开关。")
+        }
+        if (offlineAdvice) {
+            Text("断开 Wi-Fi 或关闭无线调试时，部分手机会停止授权。要离线使用，可先手动开启 USB 调试并保持开启，无需接线。只允许可信电脑连接。")
+        }
+        if (restoreFailed || offlineAdvice) ToysPillButton("去开发者选项", onDeveloperOptions)
         ToysPrimaryButton("完成", onDone)
     }
 }
@@ -486,7 +494,7 @@ internal fun WirelessSetupFooter(
                         auto = it
                         WirelessShellManager.autoEnableWirelessDebugging = it
                     },
-                    subtitle = "启动好了会自动关掉。有的手机不允许，那就要自己打开一次。",
+                    subtitle = "只恢复应用自己打开的开关。如果关闭可能中断授权，会先询问。",
                     subtitleMaxLines = 3,
                 )
                 if (running) ToysRow("停止内置授权", subtitle = "停止后暂时不能装模组，随时可以再启动。", enabled = enabled, onClick = onStop, trailing = {})

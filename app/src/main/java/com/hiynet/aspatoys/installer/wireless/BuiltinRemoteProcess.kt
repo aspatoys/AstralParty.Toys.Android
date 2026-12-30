@@ -29,6 +29,7 @@ internal class BuiltinRemoteProcess(
     rawOut: OutputStream,
     token: ByteArray,
     script: String,
+    onAccepted: () -> Unit = {},
 ) : Process() {
 
     private val inp = DataInputStream(BufferedInputStream(rawIn, ShellDaemonProtocol.SOCKET_IN_BUFFER_BYTES))
@@ -59,6 +60,7 @@ internal class BuiltinRemoteProcess(
                 val msg = ByteArray(len).also { inp.readFully(it) }.toString(Charsets.UTF_8)
                 throw IOException("内置服务无法启动命令：$msg")
             }
+            onAccepted()
         } catch (error: Throwable) {
             runCatching { connection.close() }
             throw error

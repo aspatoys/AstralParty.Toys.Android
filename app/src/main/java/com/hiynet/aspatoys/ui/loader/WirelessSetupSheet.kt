@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -53,6 +55,7 @@ import com.hiynet.aspatoys.installer.wireless.wirelessStep
 import com.hiynet.aspatoys.ui.components.ConfirmDialog
 import com.hiynet.aspatoys.ui.components.Snackbars
 import com.hiynet.aspatoys.ui.components.Toasts
+import com.hiynet.aspatoys.ui.components.ToysAlertDialog
 import com.hiynet.aspatoys.ui.components.ToysBottomSheet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -125,13 +128,13 @@ internal fun WirelessSetupSheet(
     )
     val route = pairRoute(chosenRoute, environment.notifications, notificationsRefused, splitScreen)
 
-    DisposableEffect(context) {
+    DisposableEffect(context, alive) {
         val owner = Any()
-        WirelessDiscovery.acquire(context, owner)
+        if (!alive) WirelessDiscovery.acquire(context, owner)
         onDispose { WirelessDiscovery.release(owner) }
     }
-    LaunchedEffect(environment.localNetwork) {
-        if (environment.localNetwork && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && manager.connectPort == null) {
+    LaunchedEffect(environment.localNetwork, alive) {
+        if (!alive && environment.localNetwork && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && manager.connectPort == null) {
             WirelessDiscovery.restart(context)
         }
     }
@@ -140,9 +143,10 @@ internal fun WirelessSetupSheet(
 
     // 打开时就已经授权好了，说明是进来看看或改选项的，不要自己收起。
     val aliveAtOpen = remember { manager.isAlive() }
-    LaunchedEffect(alive) {
-        if (alive && !aliveAtOpen) {
+    LaunchedEffect(alive, busy) {
+        if (alive && !busy && !aliveAtOpen) {
             WirelessPairingService.stop(context)
+            if (manager.needsOfflineAdvice || manager.restoreFailed) return@LaunchedEffect
             delay(ReadyMillis)
             currentOnReady()
         }
@@ -297,7 +301,14 @@ internal fun WirelessSetupSheet(
                     onOpenDebugging = ::openDebugging,
                     onConnect = { manager.connect(parsePort(debugPort)) },
                 )
-                WirelessStep.READY -> ReadyStep(onDone = { if (aliveAtOpen) close() else currentOnReady() })
+                WirelessStep.READY -> ReadyStep(
+                    offlineAdvice = manager.needsOfflineAdvice,
+                    restoreFailed = manager.restoreFailed,
+                    onDeveloperOptions = {
+                        if (!SystemPages.openDeveloperOptions(context)) Toasts.show(context, "请在设置里搜索「开发者选项」。")
+                    },
+                    onDone = { if (aliveAtOpen) close() else currentOnReady() },
+                )
             }
             WirelessSetupFooter(
                 manageable = paired || alive,
@@ -309,6 +320,18 @@ internal fun WirelessSetupSheet(
                 onSwitchMode = onSwitchMode,
             )
         }
+    }
+
+    if (manager.choosingDebugging) {
+        ToysAlertDialog(
+            onDismissRequest = { manager.resolveDebugging(false) },
+            title = { Text("现在关闭无线调试？") },
+            text = {
+                Text("应用刚临时打开了无线调试。未确认 USB 调试已开启，关闭无线调试或断开 Wi-Fi 可能中断授权。仅在可信网络上保留无线调试。取消或 60 秒未选择会关闭并复查。")
+            },
+            confirmButton = { TextButton(onClick = { manager.resolveDebugging(false) }) { Text("关闭并复查") } },
+            dismissButton = { TextButton(onClick = { manager.resolveDebugging(true) }) { Text("这次保留") } },
+        )
     }
 
     if (confirmReset) {

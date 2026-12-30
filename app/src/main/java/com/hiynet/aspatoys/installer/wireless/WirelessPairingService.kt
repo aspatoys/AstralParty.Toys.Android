@@ -166,7 +166,11 @@ class WirelessPairingService : Service() {
     )
 
     private fun showSuccess() {
-        val text = "授权完成，点这里回到应用继续。"
+        val text = when {
+            WirelessShellManager.restoreFailed -> "请回应用检查无线调试开关。"
+            WirelessShellManager.needsOfflineAdvice -> "授权完成。要断开 Wi-Fi，请先回应用查看离线使用说明。"
+            else -> "授权完成，点这里回到应用继续。"
+        }
         val notification = Notification.Builder(this, WirelessNoticeChannel)
             .setSmallIcon(R.drawable.ic_check)
             .setContentTitle("可以了")

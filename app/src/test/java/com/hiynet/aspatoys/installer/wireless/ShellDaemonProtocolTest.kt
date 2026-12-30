@@ -142,6 +142,64 @@ class ShellDaemonProtocolTest {
     }
 
     @Test
+    fun serviceStoppedByRestoreFailsRealLoopbackRecheck() {
+        withLoopbackDaemon(shellFactory = ::crossPlatformEchoFactory) { port, token ->
+            fun ping() = Socket(InetAddress.getLoopbackAddress(), port).use {
+                ShellDaemonProtocol.writeRequestHeader(DataOutputStream(it.getOutputStream()), token, ShellDaemonProtocol.CMD_PING)
+                ShellDaemonProtocol.readPingResponse(DataInputStream(it.getInputStream()))
+            }
+            val before = ping()
+            var stopped = false
+            val failure = runCatching {
+                verifyWirelessSession(before, restored = true, pause = {
+                    if (!stopped) {
+                        Socket(InetAddress.getLoopbackAddress(), port).use { socket ->
+                            socket.soTimeout = 2000
+                            ShellDaemonProtocol.writeRequestHeader(
+                                DataOutputStream(socket.getOutputStream()), token, ShellDaemonProtocol.CMD_SHUTDOWN,
+                            )
+                            assertEquals(0, socket.getInputStream().read())
+                            assertEquals(-1, socket.getInputStream().read())
+                        }
+                        stopped = true
+                    }
+                }) { runCatching { ping() }.getOrNull() }
+            }.exceptionOrNull()
+            assertTrue(stopped)
+            assertEquals(WirelessFailureKind.LOST_AFTER_RESTORE, (failure as WirelessException).kind)
+        }
+    }
+
+    @Test(timeout = 30000)
+    fun reconnectAndStreamMoreThanTheEntireStdoutQueueWhileProbing() {
+        val windows = System.getProperty("os.name").orEmpty().startsWith("Windows")
+        val copy = if (windows) {
+            "[Console]::OpenStandardInput().CopyTo([Console]::OpenStandardOutput()); [Console]::Error.Write('done')"
+        } else {
+            "cat; printf done >&2"
+        }
+        val payload = ByteArray(6 * 1024 * 1024 + 13) { (it * 31).toByte() }
+        withLoopbackDaemon(shellFactory = ::crossPlatformEchoFactory) { port, token ->
+            fun connect() = Socket(InetAddress.getLoopbackAddress(), port)
+            fun ping() = connect().use {
+                ShellDaemonProtocol.writeRequestHeader(DataOutputStream(it.getOutputStream()), token, ShellDaemonProtocol.CMD_PING)
+                ShellDaemonProtocol.readPingResponse(DataInputStream(it.getInputStream()))
+            }
+            val before = ping()
+            val socket = connect()
+            val proc = BuiltinRemoteProcess(socket, socket.getInputStream(), socket.getOutputStream(), token, copy)
+            val writer = java.util.concurrent.FutureTask { proc.outputStream.use { it.write(payload) } }
+            Thread(writer).apply { isDaemon = true; start() }
+            assertEquals(before, ping())
+            assertArrayEquals(payload, proc.inputStream.use { it.readBytes() })
+            writer.get()
+            assertEquals("done", proc.errorStream.use { it.readBytes() }.decodeToString())
+            assertEquals(0, proc.waitFor())
+            assertEquals(before, ping())
+        }
+    }
+
+    @Test
     fun remoteProcessPreservesRawBinaryStdoutBytes() {
         val isWindows = System.getProperty("os.name").orEmpty().lowercase().contains("win")
         val script = if (isWindows) {
@@ -213,23 +271,66 @@ class ShellDaemonProtocolTest {
     }
 
     @Test
-    fun cleanupRuntimeFilesOnlyDeletesWhenPidMatchesOwner() {
-        val pidFile = temp.newFile("daemon.pid")
-        val portFile = temp.newFile("daemon.port")
+    fun acquireDaemonLockReusesMatchingTokenAndReplacesStaleTokenSafely() {
+        val lockFile = temp.newFile("aspatoys-lock-test.lock")
+        java.io.RandomAccessFile(lockFile, "rw").use { raf ->
+            // 1) Matching token reuses existing daemon without terminating it.
+            val signals = mutableListOf<Pair<Int, Boolean>>()
+            val reused = acquireDaemonLock(
+                readEndpoint = { "41234 5555" },
+                expectedProcessName = "aspatoys_shell_10068",
+                myPid = 6666,
+                tryLock = { null },
+                canReuse = { port, pid -> port == 41234 && pid == 5555 },
+                isOurProcess = { _, _ -> true },
+                terminateProcess = { pid, force -> signals += pid to force },
+                pause = {},
+            )
+            assertEquals(DaemonLockResult.Reused("41234 5555"), reused)
+            assertTrue(signals.isEmpty())
 
-        pidFile.writeText("1234\n")
-        portFile.writeText("45678\n")
-        ShellDaemon.cleanupRuntimeFiles(pidFile, portFile, myPid = 999)
-        assertTrue("New daemon pid file must survive old daemon exit", pidFile.exists())
-        assertTrue("New daemon port file must survive old daemon exit", portFile.exists())
+            // 2) Mismatched token + verified cmdline terminates old daemon and acquires lock.
+            var released = false
+            val replaced = acquireDaemonLock(
+                readEndpoint = { "41234 5555" },
+                expectedProcessName = "aspatoys_shell_10068",
+                myPid = 6666,
+                tryLock = { if (released) raf.channel.tryLock() else null },
+                canReuse = { _, _ -> false },
+                isOurProcess = { pid, name -> pid == 5555 && name == "aspatoys_shell_10068" },
+                terminateProcess = { pid, force ->
+                    signals += pid to force
+                    released = true
+                },
+                pause = {},
+            )
+            assertTrue(replaced is DaemonLockResult.Acquired)
+            (replaced as DaemonLockResult.Acquired).lock.release()
+            assertEquals(listOf(5555 to false), signals)
 
-        pidFile.writeText("not-a-pid\n")
-        ShellDaemon.cleanupRuntimeFiles(pidFile, portFile, myPid = 999)
-        assertTrue("Corrupt pid file must not cause port deletion", portFile.exists())
+            // 3) Mismatched token + unrelated cmdline NEVER signals the PID.
+            signals.clear()
+            val refused = acquireDaemonLock(
+                readEndpoint = { "41234 5555" },
+                expectedProcessName = "aspatoys_shell_10068",
+                myPid = 6666,
+                tryLock = { null },
+                canReuse = { _, _ -> false },
+                isOurProcess = { _, _ -> false },
+                terminateProcess = { pid, force -> signals += pid to force },
+                pause = {},
+            )
+            assertEquals(DaemonLockResult.Unavailable, refused)
+            assertTrue(signals.isEmpty())
+        }
+    }
 
-        pidFile.writeText("999\n")
-        ShellDaemon.cleanupRuntimeFiles(pidFile, portFile, myPid = 999)
-        assertTrue("Owner pid file should be removed", !pidFile.exists())
-        assertTrue("Owner port file should be removed", !portFile.exists())
+    @Test
+    fun matchesProcessCmdlineChecksExactArgv0() {
+        assertTrue(matchesProcessCmdline("aspatoys_shell_10068\u0000--extra".toByteArray(), "aspatoys_shell_10068"))
+        assertTrue(!matchesProcessCmdline("aspatoys_shell_10069\u0000".toByteArray(), "aspatoys_shell_10068"))
+        assertTrue(!matchesProcessCmdline("sh\u0000-c\u0000aspatoys_shell_10068".toByteArray(), "aspatoys_shell_10068"))
+        assertEquals(45678 to 1234, parseEndpointLine("45678 1234\n"))
+        assertEquals(null, parseEndpointLine("0 1234"))
     }
 }

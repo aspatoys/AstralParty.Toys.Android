@@ -159,8 +159,7 @@ internal object ShellDaemonProtocol {
             }
 
             CMD_EXEC -> {
-                onAuthorizedExec()
-                handleExec(inp, out, shellCommandFactory)
+                handleExec(inp, out, shellCommandFactory, onAuthorizedExec)
             }
             else -> writeError(out, "unknown command: $command")
         }
@@ -170,6 +169,7 @@ internal object ShellDaemonProtocol {
         inp: DataInputStream,
         out: DataOutputStream,
         shellCommandFactory: (String) -> List<String>,
+        onAuthorizedExec: () -> Unit,
     ) {
         val scriptLen = inp.readInt()
         if (scriptLen < 0 || scriptLen > MAX_SCRIPT_BYTES) {
@@ -179,6 +179,7 @@ internal object ShellDaemonProtocol {
         val scriptBytes = ByteArray(scriptLen)
         inp.readFully(scriptBytes)
         val script = scriptBytes.toString(Charsets.UTF_8)
+        onAuthorizedExec()
 
         val process = try {
             ProcessBuilder(shellCommandFactory(script)).start()
@@ -244,8 +245,10 @@ internal object ShellDaemonProtocol {
             runCatching { process.destroyForcibly() }
             -1
         }
+        // Do not report success if backpressure prevented delivery of the tail.
         stdoutThread.join(10_000)
         stderrThread.join(10_000)
+        if (stdoutThread.isAlive || stderrThread.isAlive) return
         synchronized(outLock) {
             runCatching { writeExitFrame(out, exitCode) }
         }

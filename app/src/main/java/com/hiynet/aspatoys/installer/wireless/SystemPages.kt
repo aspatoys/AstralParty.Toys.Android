@@ -41,6 +41,9 @@ internal object SystemPages {
         return openAboutPhone(context)
     }
 
+    fun openDeveloperOptions(context: Context): Boolean =
+        open(context, Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+
     fun openAboutPhone(context: Context): SystemPage = when {
         open(context, Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)) -> SystemPage.ABOUT_PHONE
         open(context, Intent(Settings.ACTION_SETTINGS)) -> SystemPage.SETTINGS
