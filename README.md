@@ -1,6 +1,6 @@
 <div align="center">
 
-# AstralParty.Toys.Android
+# AstralParty.Toys.Android — 吉星派对（Astral Party）工具箱安卓版
 
 ## 感谢您选择 AstralParty.Toys.Android！
 
@@ -26,7 +26,7 @@ MOD 管理 · 卡牌方案 · 游戏变速 · 与 Windows 版无缝协作
 
 > **国内高速下载**：[CNB 官方镜像](https://cnb.cool/aspatoys/AstralParty.Toys.Android/-/releases)
 
-适配 Android 的 MOD 管理工具，与 [Windows 版本](https://github.com/aspatoys/AstralParty.Toys) 配套使用。在手机上浏览与安装社区 MOD、编辑配置、管理卡牌方案，并与 Windows 版本无缝同步。
+适配 Android 的《吉星派对 / Astral Party》MOD 管理工具，与 [Windows 版本](https://github.com/aspatoys/AstralParty.Toys) 配套使用。在手机上浏览与安装社区 MOD、编辑配置、管理卡牌方案，并与 Windows 版本无缝同步。
 
 ## 安装
 
